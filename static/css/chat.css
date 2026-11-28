@@ -1773,3 +1773,66 @@ body.privacy-mode :is(.img-wrap, .review-thumb, .composite-cell, .charsheet-thum
   .charsheet-source { grid-template-columns: 1fr auto; }
   .charsheet-source .charsheet-label { grid-column: 1 / -1; }
 }
+
+/* /prompts — XML prompt tree editor (prompts.js) */
+.ptree-wrap { display: flex; flex-direction: column; gap: 6px; min-width: min(560px, 100%); }
+.ptree-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-right: 26px; }
+.ptree-head strong { font-family: var(--font-display); letter-spacing: 0.04em; }
+.ptree-btn {
+  background: var(--g-900); border: 1px solid var(--g-700); color: var(--g-200);
+  border-radius: 6px; padding: 3px 10px; font-size: 0.8rem; cursor: pointer;
+  font-family: var(--font-display);
+}
+.ptree-btn:hover { border-color: var(--neon); color: var(--neon); }
+.ptree-hint { color: var(--g-600); font-size: 0.75rem; }
+.ptree {
+  border: 1px solid var(--g-800); border-radius: 8px; background: var(--g-950);
+  padding: 4px 0; min-height: 48px; max-height: 60vh; overflow-y: auto;
+  outline: none; user-select: none;
+}
+.ptree:focus { border-color: var(--g-600); }
+.ptree-empty { color: var(--g-600); font-size: 0.85rem; padding: 10px 12px; }
+.ptree-row {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 3px 8px 3px 6px; cursor: default; font-size: 0.86rem;
+  border-top: 2px solid transparent; border-bottom: 2px solid transparent;
+}
+.ptree-row:hover { background: var(--g-850); }
+.ptree-row.selected { background: color-mix(in srgb, var(--neon) 14%, transparent); }
+.ptree-toggle {
+  flex: 0 0 1em; color: var(--g-400); cursor: pointer; text-align: center;
+}
+.ptree-name {
+  font-family: var(--font-display); font-weight: 700; color: var(--neon);
+  font-size: 0.95rem; white-space: nowrap;
+}
+.ptree-tag {
+  flex: 0 0 auto; color: var(--neon-2); font-family: ui-monospace, monospace; font-size: 0.78rem;
+  border: 1px solid color-mix(in srgb, var(--neon-2) 40%, transparent);
+  border-radius: 4px; padding: 0 5px; white-space: nowrap;
+}
+.ptree-count { color: var(--g-600); font-size: 0.75rem; }
+.ptree-text {
+  color: var(--g-100); min-width: 0; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: pre-wrap;
+}
+.ptree-text-empty { color: var(--g-600); font-style: italic; }
+.ptree-edit, .ptree-rename {
+  flex: 1; min-width: 0; background: var(--g-900); color: var(--g-100);
+  border: 1px solid var(--neon); border-radius: 4px; padding: 2px 6px;
+  font: inherit; resize: none; overflow: hidden; user-select: text;
+}
+.ptree-rename { flex: 0 1 220px; }
+.ptree-rename-error { border-color: var(--danger); }
+.ptree-row.ptree-drop-before { border-top-color: var(--neon); }
+.ptree-row.ptree-drop-after { border-bottom-color: var(--neon); }
+.ptree-row.ptree-drop-inside { background: color-mix(in srgb, var(--neon) 25%, transparent); }
+.ptree-status { font-size: 0.78rem; color: var(--g-400); min-height: 1em; }
+.ptree-status-ok { color: var(--ok); }
+.ptree-status-error { color: var(--danger); }
+
+/* showTextDialog (prompts.js): a page-level modal reusing the i2i dialog card. */
+.img-i2i-dialog.text-dialog { position: fixed; z-index: 10001; border-radius: 0; }
+.text-dialog-wide { max-width: 640px; }
+.text-dialog-wide .text-dialog-input { font-family: ui-monospace, monospace; font-size: 0.8rem; min-height: 200px; }
+.text-dialog-error { color: var(--danger); font-size: 0.8rem; min-height: 1em; }

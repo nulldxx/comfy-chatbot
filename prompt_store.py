@@ -1,0 +1,153 @@
+"""The /prompts tree editor's database: one XML document on the encrypted volume.
+
+Shape (see ADR/prompt-tree-editor.md)::
+
+    <prompts>
+      <prompt name="A house in wales">
+        <location>A welsh valley with a stormy sky</location>
+        <shots><shot>A view of a cottage</shot></shots>
+      </prompt>
+    </prompts>
+
+Rules, enforced by ``validate`` and mirrored client-side in
+``static/js/prompt_tree.js`` (change them together):
+
+* the root is ``<prompts>``; its children are all ``<prompt name="…">`` with a
+  non-empty name, and ``prompt`` appears nowhere else;
+* text only on leaves — an element with children carries no text;
+* no attributes except ``name`` on ``<prompt>``;
+* no DOCTYPE / entity declarations (so no entity-expansion attacks), and at most
+  ``PROMPTS_MAX_BYTES``.
+
+The whole document is replaced on every save, guarded by an optimistic
+``revision`` (sha256 of the stored bytes) so two tabs can't silently overwrite
+each other. **No in-memory cache**, for the same reason as ``seed_store``: the
+output volume mounts lazily, and a cache filled from the empty stand-in directory
+would stick for the life of the process.
+"""
+
+import hashlib
+import re
+import threading
+import xml.etree.ElementTree as ET
+
+from config import PROMPTS_FILE, PROMPTS_MAX_BYTES
+from persistence import atomic_write_text
+
+EMPTY_XML = "<prompts />\n"
+TAG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+_FORBIDDEN_RE = re.compile(r"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
+
+_lock = threading.Lock()
+
+
+class Conflict(Exception):
+    """The stored document moved on since ``base_revision`` was read."""
+
+    def __init__(self, xml_text, revision):
+        super().__init__("prompts changed elsewhere")
+        self.xml = xml_text
+        self.revision = revision
+
+
+def revision_of(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _read():
+    try:
+        text = PROMPTS_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = EMPTY_XML
+    return text
+
+
+def load():
+    """Return ``(xml_text, revision)``; a missing file is an empty ``<prompts />``."""
+    text = _read()
+    return text, revision_of(text)
+
+
+def _check_element(el, depth, path):
+    where = f"{path}/{el.tag}"
+    if not isinstance(el.tag, str) or not TAG_RE.match(el.tag):
+        raise ValueError(f"Invalid tag name at {path}: {el.tag!r}")
+    if depth == 1:
+        if el.tag != "prompt":
+            raise ValueError(f"Top-level nodes must be <prompt>, found <{el.tag}>")
+        name = (el.get("name") or "").strip()
+        if not name:
+            raise ValueError("Every <prompt> needs a non-empty name attribute")
+        extra = set(el.attrib) - {"name"}
+        where = f"/prompt[{name}]"
+    else:
+        if el.tag == "prompt":
+            raise ValueError(f"<prompt> is only allowed at the top level ({where})")
+        extra = set(el.attrib)
+    if extra:
+        raise ValueError(f"Unexpected attribute(s) {sorted(extra)} on <{el.tag}> ({where})")
+    children = list(el)
+    if children:
+        if (el.text or "").strip() or any((c.tail or "").strip() for c in children):
+            raise ValueError(f"<{el.tag}> has both text and child nodes ({where}); "
+                             "text is only allowed on leaf nodes")
+        for c in children:
+            _check_element(c, depth + 1, where)
+
+
+def validate(xml_text):
+    """Check ``xml_text`` against the rules above; raise ``ValueError`` if it fails."""
+    if not isinstance(xml_text, str):
+        raise ValueError("xml must be a string")
+    if len(xml_text.encode("utf-8")) > PROMPTS_MAX_BYTES:
+        raise ValueError(f"Prompt database too large (max {PROMPTS_MAX_BYTES} bytes)")
+    if _FORBIDDEN_RE.search(xml_text):
+        raise ValueError("DOCTYPE and ENTITY declarations are not allowed")
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as e:
+        raise ValueError(f"Malformed XML: {e}") from None
+    if root.tag != "prompts":
+        raise ValueError(f"Root element must be <prompts>, found <{root.tag}>")
+    if root.attrib:
+        raise ValueError("<prompts> takes no attributes")
+    if (root.text or "").strip():
+        raise ValueError("<prompts> may only contain <prompt> nodes")
+    for el in root:
+        if (el.tail or "").strip():
+            raise ValueError("<prompts> may only contain <prompt> nodes")
+        _check_element(el, 1, "")
+    return xml_text
+
+
+def count_prompts(xml_text):
+    """Number of top-level <prompt> nodes in an already-validated document."""
+    return len(ET.fromstring(xml_text))
+
+
+def save(xml_text, base_revision):
+    """Validate and store ``xml_text``; return its revision.
+
+    Raises ``ValueError`` (invalid) or ``Conflict`` (stale ``base_revision``).
+    ``OSError`` from the write propagates.
+    """
+    validate(xml_text)
+    if not xml_text.endswith("\n"):
+        xml_text += "\n"
+    with _lock:
+        current = _read()
+        current_rev = revision_of(current)
+        if base_revision != current_rev:
+            raise Conflict(current, current_rev)
+        atomic_write_text(PROMPTS_FILE, xml_text)
+    return revision_of(xml_text)
+
+
+def replace(xml_text):
+    """Store ``xml_text`` unconditionally (settings restore). Validates first."""
+    validate(xml_text)
+    if not xml_text.endswith("\n"):
+        xml_text += "\n"
+    with _lock:
+        atomic_write_text(PROMPTS_FILE, xml_text)
+    return revision_of(xml_text)

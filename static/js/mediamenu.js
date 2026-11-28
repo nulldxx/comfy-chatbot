@@ -161,7 +161,11 @@ function inspectMedia(url) {
 
 // --- menu ------------------------------------------------------------------
 
-function openMediaMenu(url, x, y) {
+// Generic menu shell shared by the media menu and the /prompts tree (prompts.js):
+// create, measure, clamp into the viewport, dismiss on Escape / outside click /
+// scroll / resize / blur. `build(api)` adds rows via api.row(label, onClick,
+// {enabled}) and may use api.run(btn, promise, okLabel) and api.dismiss().
+export function openContextMenu({ title, x, y, build }) {
   closeMediaMenu();
 
   const menu = document.createElement('div');
@@ -169,10 +173,12 @@ function openMediaMenu(url, x, y) {
   // Measured before it is placed, so it can be clamped into the viewport.
   menu.style.visibility = 'hidden';
 
-  const head = document.createElement('div');
-  head.className = 'media-menu-head';
-  head.textContent = url.split('/').pop();
-  menu.appendChild(head);
+  if (title) {
+    const head = document.createElement('div');
+    head.className = 'media-menu-head';
+    head.textContent = title;
+    menu.appendChild(head);
+  }
 
   const dismiss = () => {
     document.removeEventListener('keydown', onKey, true);
@@ -181,13 +187,11 @@ function openMediaMenu(url, x, y) {
     window.removeEventListener('resize', dismiss);
     window.removeEventListener('blur', dismiss);
     menu.remove();
-    openMenu = null;
+    if (openMenu === dismiss) openMenu = null;
   };
   const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); dismiss(); } };
   const onOutside = e => { if (!menu.contains(e.target)) dismiss(); };
 
-  // `run` keeps the menu up just long enough to show the outcome, so a copy that
-  // failed says so instead of vanishing as if it had worked.
   function row(label, onClick, { enabled = true } = {}) {
     const btn = document.createElement('button');
     btn.className = 'media-menu-item';
@@ -198,6 +202,8 @@ function openMediaMenu(url, x, y) {
     return btn;
   }
 
+  // `run` keeps the menu up just long enough to show the outcome, so a copy that
+  // failed says so instead of vanishing as if it had worked.
   function run(btn, promise, okLabel) {
     btn.disabled = true;
     Promise.resolve(promise)
@@ -206,54 +212,7 @@ function openMediaMenu(url, x, y) {
                      setTimeout(dismiss, 1200); });
   }
 
-  const video = isVideoUrl(url);
-
-  row(video ? 'Save video' : 'Save image', () => { saveMedia(url); dismiss(); });
-
-  if (!video && canCopyImages()) {
-    row('Copy image', btn => run(
-      btn,
-      // Older Firefox rejects a promise-valued ClipboardItem; the address is a
-      // useful answer rather than a dead end.
-      copyImage(url).catch(() => copyAddress(url)),
-      'Copied ✓'));
-  } else {
-    row(video ? 'Copy video address' : 'Copy image address',
-        btn => run(btn, copyAddress(url), 'Copied ✓'));
-  }
-
-  if (isArchiveUrl(url)) {
-    // seed_store is keyed on gallery filenames, and archiving renames — so an
-    // archived file never has a recorded seed. Say so rather than asking.
-    row('No seed (archived)', () => {}, { enabled: false });
-  } else {
-    // Fetched on open so the row can say up front whether there is a seed to take,
-    // rather than failing after the click.
-    const seedRow = row('Copy seed…', () => {}, { enabled: false });
-    fetch('/api/image-seed/' + encodeURIComponent(url.split('/').pop()))
-      .then(r => r.ok ? r.json() : Promise.reject(new Error('unavailable')))
-      .then(data => {
-        if (data.seed == null) { seedRow.textContent = 'No seed recorded'; return; }
-        const shown = data.seed.length > 12 ? data.seed.slice(0, 12) + '…' : data.seed;
-        seedRow.textContent = 'Copy seed ' + shown;
-        seedRow.title = data.seed;
-        seedRow.disabled = false;
-        seedRow.onclick = () => {
-          // Same one-shot pin /getseed sets: consumed by the next t2i / i2v / t2v
-          // run in runGeneration, then cleared. Kept a string all the way to the
-          // server — a 64-bit seed does not survive a JS Number.
-          state.reuseSeed = data.seed;
-          dismiss();
-          addMessage('bot', `🎲 The next generation (t2i, i2v or t2v) will reuse seed ` +
-            `<code>${escapeHtml(data.seed)}</code> from ` +
-            `<code>${escapeHtml(url.split('/').pop())}</code>. ` +
-            `It reverts to random seeds afterwards.`);
-        };
-      })
-      .catch(() => { seedRow.textContent = 'Seed unavailable'; });
-  }
-
-  row('Inspect…', () => { dismiss(); inspectMedia(url); });
+  build({ row, run, dismiss, menu });
 
   document.body.appendChild(menu);
   const pos = clampMenuPosition(x, y, menu.offsetWidth, menu.offsetHeight,
@@ -273,6 +232,60 @@ function openMediaMenu(url, x, y) {
   }, 0);
 
   openMenu = dismiss;
+  return dismiss;
+}
+
+function openMediaMenu(url, x, y) {
+  openContextMenu({ title: url.split('/').pop(), x, y, build: ({ row, run, dismiss }) => {
+    const video = isVideoUrl(url);
+
+    row(video ? 'Save video' : 'Save image', () => { saveMedia(url); dismiss(); });
+
+    if (!video && canCopyImages()) {
+      row('Copy image', btn => run(
+        btn,
+        // Older Firefox rejects a promise-valued ClipboardItem; the address is a
+        // useful answer rather than a dead end.
+        copyImage(url).catch(() => copyAddress(url)),
+        'Copied ✓'));
+    } else {
+      row(video ? 'Copy video address' : 'Copy image address',
+          btn => run(btn, copyAddress(url), 'Copied ✓'));
+    }
+
+    if (isArchiveUrl(url)) {
+      // seed_store is keyed on gallery filenames, and archiving renames — so an
+      // archived file never has a recorded seed. Say so rather than asking.
+      row('No seed (archived)', () => {}, { enabled: false });
+    } else {
+      // Fetched on open so the row can say up front whether there is a seed to take,
+      // rather than failing after the click.
+      const seedRow = row('Copy seed…', () => {}, { enabled: false });
+      fetch('/api/image-seed/' + encodeURIComponent(url.split('/').pop()))
+        .then(r => r.ok ? r.json() : Promise.reject(new Error('unavailable')))
+        .then(data => {
+          if (data.seed == null) { seedRow.textContent = 'No seed recorded'; return; }
+          const shown = data.seed.length > 12 ? data.seed.slice(0, 12) + '…' : data.seed;
+          seedRow.textContent = 'Copy seed ' + shown;
+          seedRow.title = data.seed;
+          seedRow.disabled = false;
+          seedRow.onclick = () => {
+            // Same one-shot pin /getseed sets: consumed by the next t2i / i2v / t2v
+            // run in runGeneration, then cleared. Kept a string all the way to the
+            // server — a 64-bit seed does not survive a JS Number.
+            state.reuseSeed = data.seed;
+            dismiss();
+            addMessage('bot', `🎲 The next generation (t2i, i2v or t2v) will reuse seed ` +
+              `<code>${escapeHtml(data.seed)}</code> from ` +
+              `<code>${escapeHtml(url.split('/').pop())}</code>. ` +
+              `It reverts to random seeds afterwards.`);
+          };
+        })
+        .catch(() => { seedRow.textContent = 'Seed unavailable'; });
+    }
+
+    row('Inspect…', () => { dismiss(); inspectMedia(url); });
+  } });
 }
 
 export function initMediaMenu() {

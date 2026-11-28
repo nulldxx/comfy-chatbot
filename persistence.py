@@ -18,11 +18,16 @@ from config import IMAGES_DIR, MEDIA_EXTS
 sessions_write_lock = threading.Lock()
 
 
+def atomic_write_text(path, text):
+    """Write ``text`` to ``path`` atomically (temp file + replace)."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def atomic_write_json(path, data):
     """Write ``data`` as pretty JSON to ``path`` atomically (temp file + replace)."""
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps(data, indent=2))
 
 
 def slugify(name):

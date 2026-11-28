@@ -72,6 +72,7 @@ from persistence import (
     save_session, session_delete_preview, sessions_dir, slugify,
 )
 import seed_store
+import prompt_store
 import media_metadata
 import character_sheet
 import auth_store
@@ -2529,7 +2530,8 @@ def serve_image(filename):
 def api_settings_backup():
     """Stream a ZIP of every server-side settings file for backup.
 
-    Bundles macros.json, aliases.json and servers.json (top-level) plus the
+    Bundles macros.json, aliases.json, servers.json and prompts.xml (the
+    /prompts database) at top level, plus the
     entire sessions/ directory. Absent files are skipped — each may legitimately
     not exist yet. The zip is built in memory and returned as an attachment.
     """
@@ -2541,6 +2543,7 @@ def api_settings_backup():
                 (default_macro_file(), "default-macro.json"),
                 (aliases_file(), "aliases.json"),
                 (COMFY_WORKFLOW_DIR / "servers.json", "servers.json"),
+                (prompt_store.PROMPTS_FILE, "prompts.xml"),
             ]:
                 if Path(path).is_file():
                     zf.write(path, arcname)
@@ -2691,7 +2694,7 @@ def _handle_restore_zip(raw, fname, apply):
     except zipfile.BadZipFile:
         return jsonify({"error": "Not a valid ZIP file"}), 400
 
-    macros = aliases = servers = default_macro = None
+    macros = aliases = servers = default_macro = prompts_xml = None
     sessions = []  # list of (stem, data)
     for member in zf.namelist():
         base = member.rsplit("/", 1)[-1]
@@ -2703,6 +2706,11 @@ def _handle_restore_zip(raw, fname, apply):
             aliases = _load_json_bytes(zf.read(member))
         elif "/" not in member and base == "servers.json":
             servers = _load_json_bytes(zf.read(member))
+        elif "/" not in member and base == "prompts.xml":
+            try:
+                prompts_xml = prompt_store.validate(zf.read(member).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                prompts_xml = None
         elif member.startswith("sessions/") and base.endswith(".json"):
             data = _load_json_bytes(zf.read(member))
             if isinstance(data, dict):
@@ -2715,18 +2723,22 @@ def _handle_restore_zip(raw, fname, apply):
         "aliases": len(aliases) if isinstance(aliases, dict) else 0,
         "servers": len(servers.get("servers", [])) if isinstance(servers, dict) else 0,
         "sessions": len(sessions),
+        "prompts": prompt_store.count_prompts(prompts_xml) if prompts_xml else 0,
     }
     if not any(counts.values()) and not default_macro_name:
         return jsonify({"detected": {"kind": "unknown", "name": fname}})
 
     summary = (f"a settings backup ({counts['macros']} macros, "
                f"{counts['aliases']} aliases, {counts['servers']} servers, "
-               f"{counts['sessions']} sessions)")
+               f"{counts['sessions']} sessions, {counts['prompts']} prompts)")
     if not apply:
         return jsonify({"detected": {"kind": "backup", "counts": counts,
                                      "summary": summary, "name": fname}})
 
     restored = {"macros": 0, "aliases": 0, "servers": 0, "sessions": []}
+    if prompts_xml:
+        prompt_store.replace(prompts_xml)
+        restored["prompts"] = counts["prompts"]
     if isinstance(macros, dict):
         restored["macros"] = _restore_macros(macros)
     if isinstance(aliases, dict):
@@ -3891,6 +3903,42 @@ def api_alias_delete(alias_from):
     except OSError as e:
         return jsonify({"error": f"Could not save aliases: {e}"}), 500
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Prompt tree editor (/prompts) — see prompt_store.py
+# ---------------------------------------------------------------------------
+
+@app.route("/api/prompts")
+@login_required
+@requires_output_storage
+def api_prompts():
+    try:
+        xml_text, revision = prompt_store.load()
+    except OSError as e:
+        return jsonify({"error": f"Could not read prompts: {e}"}), 500
+    return jsonify({"xml": xml_text, "revision": revision})
+
+
+@app.route("/api/prompts", methods=["PUT"])
+@login_required
+@requires_output_storage
+def api_prompts_save():
+    data = request.get_json(silent=True) or {}
+    xml_text = data.get("xml")
+    base = data.get("base_revision")
+    if not isinstance(xml_text, str) or not isinstance(base, str):
+        return jsonify({"error": "xml and base_revision are required"}), 400
+    try:
+        revision = prompt_store.save(xml_text, base)
+    except prompt_store.Conflict as c:
+        return jsonify({"error": "Prompts changed elsewhere",
+                        "xml": c.xml, "revision": c.revision}), 409
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except OSError as e:
+        return jsonify({"error": f"Could not save prompts: {e}"}), 500
+    return jsonify({"ok": True, "revision": revision})
 
 
 # ---------------------------------------------------------------------------

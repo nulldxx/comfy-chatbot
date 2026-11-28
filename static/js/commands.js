@@ -15,6 +15,7 @@ import { renderArchiveBrowser } from './archive.js';
 import { renderVideoStoryTable, notifyVideoStoryChanged } from './story.js';
 import { openCharacterSheet, notifyCharacterSheetChanged } from './charsheet.js';
 import { isPrivacyMode, setPrivacyMode } from './privacy.js';
+import { renderPromptsEditor } from './prompts.js';
 
 // Fetch the alternate models a workflow offers. `kind` names its directory family
 // (see WORKFLOW_KIND_DIRS server-side); a workflow with no alternates — and any failure —
@@ -2270,6 +2271,12 @@ export function makeCommandHandler(deps) {
       return;
     }
 
+    if (cmd === '/prompts') {
+      addMessage('user', escapeHtml(raw), raw);
+      renderPromptsEditor();
+      return;
+    }
+
     if (cmd === '/getseed') {
       addMessage('user', escapeHtml(raw), raw);
       fetch('/api/last-seed')
@@ -2782,6 +2789,7 @@ export function makeCommandHandler(deps) {
         { sig: '/macro-set-default', desc: 'choose a default macro for the 🤖 button on images — clicking 🤖 runs that macro with the image URL substituted for <code>&lt;PARAM&gt;</code>', notes: 'pass a name (e.g. <code>/macro-set-default warmup</code>) to set it directly without the picker' },
         { sig: '/multi-prompt', desc: 'generate images for multiple prompts; paste one prompt per line (Shift+Enter between lines)', notes: 'runs server-side — keeps going and records to the chat if you close the tab &nbsp;·&nbsp; a failed step pauses for ⟳ retry' },
         { sig: '/privacy', desc: 'toggle privacy mode — covers every image and video in the chat and its grids with an opaque panel that lifts while the mouse is over it; type it again to turn it off', notes: 'remembered per browser, not per chat &nbsp;·&nbsp; the lightbox and slideshow are not masked &nbsp;·&nbsp; on touch screens a tap reveals an item' },
+        { sig: '/prompts', desc: 'open the prompt database — a tree of named prompts whose structure you build yourself (location, camera-angle, shots…), stored as XML on the encrypted volume', notes: 'right-click a node: Add, Duplicate, Copy (XML), Cut, Paste, Copy text, Rename, Delete &nbsp;·&nbsp; right-click empty space to add a prompt &nbsp;·&nbsp; double-click a leaf to edit its text (Enter saves, Shift+Enter new line) &nbsp;·&nbsp; text only on leaf nodes &nbsp;·&nbsp; drag rows to reorder or move them into other nodes; drop one on the chat box to insert its text &nbsp;·&nbsp; Ctrl+C / Ctrl+X / Ctrl+V on the focused tree copy, cut and paste XML; external XML must escape <code>&lt;</code> in text as <code>&amp;lt;</code>' },
         { sig: '/purge', desc: 'free GPU memory on the active ComfyUI server' },
         { sig: '/review <n>', desc: 'grid of the last N images, oldest first' },
         { sig: '/review-all', desc: 'grid of every image, oldest first (tap to view, trash to delete)' },

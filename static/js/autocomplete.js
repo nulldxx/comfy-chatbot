@@ -66,6 +66,7 @@ export const SLASH_COMMANDS = [
   { cmd: '/macro-list',                   desc: 'list all defined macros',                                                            args: ''  },
   { cmd: '/macro-set-default',            desc: 'choose the default macro for the 🤖 image button (optionally pass a name to skip the picker)', args: '[name]'  },
   { cmd: '/multi-prompt',                 desc: 'generate images for multiple prompts (one per line)',                                args: '\n' },
+  { cmd: '/prompts',                      desc: 'open the XML prompt database (tree editor)',                                         args: ''  },
   { cmd: '/purge',                        desc: 'free GPU memory on active server',                                                   args: ''  },
   { cmd: '/review',                       desc: 'grid of the last N images, oldest first',                                            args: ' ' },
   { cmd: '/review-all',                   desc: 'grid of every image (tap to view, trash to delete)',                                 args: ''  },

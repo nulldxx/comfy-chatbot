@@ -1,0 +1,228 @@
+import {
+  parseXml, parsePromptDocument, parseFragment, serialisePromptXml, serialiseNode,
+  joinPromptText, normaliseTagName, insertAt, removeAt, moveNode, moveError,
+  duplicateAt, setTextAt, renameAt, prepareForTarget, placementError, countNodes, getAt, dropPlacement, cloneNode,
+} from '../../static/js/prompt_tree.js';
+
+const EXAMPLE = `<?xml version="1.0"?>
+<prompts>
+  <!-- a comment -->
+  <prompt name="A house in wales">
+    <location>A welsh valley with a stormy sky</location>
+    <camera-angle>Wide angle</camera-angle>
+    <shots>
+      <shot>A view of a cottage</shot>
+      <shot>A view past a chimney stack up into the mist</shot>
+    </shots>
+  </prompt>
+  <prompt name="Tom &amp; Jerry &quot;cat&quot;">
+    <style>Cartoon &lt;lora:toon:0.8&gt;</style>
+    <empty/>
+  </prompt>
+</prompts>`;
+
+const doc = () => parsePromptDocument(EXAMPLE);
+
+describe('parsing', () => {
+  test('parses the example document', () => {
+    const roots = doc();
+    expect(roots).toHaveLength(2);
+    expect(roots[0].name).toBe('A house in wales');
+    expect(roots[0].children.map(c => c.tag)).toEqual(['location', 'camera-angle', 'shots']);
+    expect(roots[0].children[2].children[1].text).toBe('A view past a chimney stack up into the mist');
+    expect(roots[1].name).toBe('Tom & Jerry "cat"');
+    expect(roots[1].children[0].text).toBe('Cartoon <lora:toon:0.8>');
+    expect(roots[1].children[1]).toEqual({ tag: 'empty', text: '', children: [] });
+  });
+
+  test('round-trips through the serialiser', () => {
+    const xml = serialisePromptXml(doc());
+    expect(xml).toContain('<style>Cartoon &lt;lora:toon:0.8&gt;</style>');
+    expect(xml).toContain('<prompt name="Tom &amp; Jerry &quot;cat&quot;">');
+    expect(xml).toContain('    <empty />');
+    expect(parsePromptDocument(xml)).toEqual(doc());
+  });
+
+  test('empty database', () => {
+    expect(parsePromptDocument('<prompts/>')).toEqual([]);
+    expect(serialisePromptXml([])).toBe('<prompts />\n');
+  });
+
+  test('CDATA and numeric references', () => {
+    const [el] = parseXml('<a><![CDATA[x < y]]> &#65;&#x42;</a>');
+    expect(el.text).toBe('x < y AB');
+  });
+
+  test.each([
+    ['<a>', /Missing <\/a>/],
+    ['<a></b>', /Expected <\/a>/],
+    ['<a>x & y</a>', /Bare '&'/],
+    ['<a>&nbsp;</a>', /Unknown entity/],
+    ['<!DOCTYPE a><a/>', /DOCTYPE/],
+    ['hello <a/>', /Text outside/],
+    ['<a b=c/>', /quoted value/],
+    ['<a>raw <lora:x:1></a>', /Expected a tag name|Missing|Expected/],
+  ])('rejects malformed XML %s', (src, re) => {
+    expect(() => parseXml(src)).toThrow(re);
+  });
+
+  test.each([
+    ['<x/>', /single <prompts>/],
+    ['<prompts><shot>a</shot></prompts>', /Top-level nodes must be <prompt/],
+    ['<prompts><prompt>a</prompt></prompts>', /needs a name/],
+    ['<prompts><prompt name="a"><prompt name="b"/></prompt></prompts>', /only allowed at the top level/],
+    ['<prompts><prompt name="a"><x>t<y/></x></prompt></prompts>', /both text and child/],
+  ])('rejects rule violations %s', (src, re) => {
+    expect(() => parsePromptDocument(src)).toThrow(re);
+  });
+
+  test('drops extra attributes', () => {
+    const [p] = parsePromptDocument('<prompts><prompt name="a" id="1"><x k="v">t</x></prompt></prompts>');
+    expect(serialiseNode(p)).toBe('<prompt name="a">\n  <x>t</x>\n</prompt>');
+  });
+});
+
+describe('joinPromptText', () => {
+  test('joins leaves as sentences', () => {
+    const [house] = doc();
+    expect(joinPromptText(house)).toBe(
+      'A welsh valley with a stormy sky. Wide angle. A view of a cottage. ' +
+      'A view past a chimney stack up into the mist.');
+    expect(joinPromptText(house.children[2])).toBe(
+      'A view of a cottage. A view past a chimney stack up into the mist.');
+  });
+
+  test('keeps existing punctuation and trailing tags, skips empty leaves', () => {
+    const roots = parsePromptDocument(
+      '<prompts><prompt name="p"><a>Hi!</a><b/><c>Ok.</c><d>x &lt;lora:t:1&gt;</d><e>end</e></prompt></prompts>');
+    expect(joinPromptText(roots[0])).toBe('Hi! Ok. x <lora:t:1> end.');
+  });
+
+  test('countNodes', () => { expect(countNodes(doc()[0])).toBe(6); });
+});
+
+describe('normaliseTagName', () => {
+  test('lower-cases and hyphenates', () => {
+    expect(normaliseTagName('  Camera Angle ')).toBe('camera-angle');
+  });
+  test.each(['', '1abc', 'a<b', 'prompt', 'Prompts'])('rejects %p', v => {
+    expect(() => normaliseTagName(v)).toThrow();
+  });
+});
+
+describe('tree operations', () => {
+  test('insertAt does not mutate and respects placement rules', () => {
+    const roots = doc();
+    const before = JSON.stringify(roots);
+    const out = insertAt(roots, [0], 1, [{ tag: 'mood', text: 'gloomy', children: [] }]);
+    expect(out[0].children[1].tag).toBe('mood');
+    expect(JSON.stringify(roots)).toBe(before);
+    expect(() => insertAt(roots, [], 0, [{ tag: 'mood', text: '', children: [] }])).toThrow(/top level/);
+    expect(() => insertAt(roots, [0, 0], 0, [{ tag: 'x', text: '', children: [] }])).toThrow(/has text/);
+    expect(() => insertAt(roots, [0], 0, [{ tag: 'prompt', name: 'n', text: '', children: [] }]))
+      .toThrow(/only sit at the top level/);
+  });
+
+  test('removeAt', () => {
+    expect(removeAt(doc(), [0, 2, 0])[0].children[2].children).toHaveLength(1);
+  });
+
+  test('moveNode reorders siblings using pre-move indices', () => {
+    // move location (0) to after camera-angle (index 2 in the pre-move list)
+    const { roots, path } = moveNode(doc(), [0, 0], [0], 2);
+    expect(roots[0].children.map(c => c.tag)).toEqual(['camera-angle', 'location', 'shots']);
+    expect(path).toEqual([0, 1]);
+  });
+
+  test('moveNode across prompts and to the end of a later sibling', () => {
+    const { roots } = moveNode(doc(), [0, 2, 1], [1], undefined);
+    expect(roots[0].children[2].children).toHaveLength(1);
+    expect(roots[1].children.at(-1).text).toBe('A view past a chimney stack up into the mist');
+    // a node moving into a later sibling: indices shift as it is removed
+    const r2 = moveNode(doc(), [0, 0], [0, 2], 0).roots;
+    expect(r2[0].children.map(c => c.tag)).toEqual(['camera-angle', 'shots']);
+    expect(r2[0].children[1].children[0].tag).toBe('location');
+  });
+
+  test('moveNode reorders prompts at the top level', () => {
+    const { roots } = moveNode(doc(), [1], [], 0);
+    expect(roots.map(r => r.name)).toEqual(['Tom & Jerry "cat"', 'A house in wales']);
+  });
+
+  test('moveError vetoes illegal drops', () => {
+    const roots = doc();
+    expect(moveError(roots, [0, 2], [0, 2, 0])).toMatch(/inside itself/);
+    expect(moveError(roots, [0, 2], [0, 2])).toMatch(/inside itself/);
+    expect(moveError(roots, [0, 0], [])).toMatch(/top level/);
+    expect(moveError(roots, [1], [0])).toMatch(/only sit at the top level/);
+    expect(moveError(roots, [0, 2, 0], [0, 1])).toMatch(/has text/);
+    expect(moveError(roots, [0, 2, 0], [1])).toBeNull();
+  });
+
+  test('duplicateAt renames prompts and inserts after', () => {
+    const { roots, path } = duplicateAt(doc(), [0]);
+    expect(roots.map(r => r.name)).toEqual(['A house in wales', 'A house in wales (copy)', 'Tom & Jerry "cat"']);
+    expect(path).toEqual([1]);
+    const d2 = duplicateAt(doc(), [0, 2, 0]);
+    expect(d2.roots[0].children[2].children.map(c => c.text))
+      .toEqual(['A view of a cottage', 'A view of a cottage', 'A view past a chimney stack up into the mist']);
+    expect(d2.path).toEqual([0, 2, 1]);
+  });
+
+  test('setTextAt only on leaves', () => {
+    expect(getAt(setTextAt(doc(), [0, 1], ' Close up '), [0, 1]).text).toBe('Close up');
+    expect(() => setTextAt(doc(), [0, 2], 'x')).toThrow(/leaf/);
+  });
+
+  test('renameAt', () => {
+    expect(renameAt(doc(), [0], ' New ')[0].name).toBe('New');
+    expect(renameAt(doc(), [0, 1], 'Camera')[0].children[1].tag).toBe('camera');
+    expect(() => renameAt(doc(), [0], '  ')).toThrow();
+    expect(() => renameAt(doc(), [0, 1], 'prompt')).toThrow(/reserved/);
+  });
+});
+
+describe('prepareForTarget', () => {
+  const roots = doc();
+
+  test('top level accepts prompts and unwraps <prompts>', () => {
+    const nodes = parseFragment('<prompts><prompt name="x"><a>1</a></prompt></prompts><prompt name="y"/>');
+    expect(prepareForTarget(roots, nodes, []).map(n => n.name)).toEqual(['x', 'y']);
+  });
+
+  test('top level refuses non-prompt nodes', () => {
+    expect(() => prepareForTarget(roots, parseFragment('<shot>a</shot>'), [])).toThrow(/top level/);
+  });
+
+  test('below the top level a prompt contributes its children', () => {
+    const nodes = parseFragment('<prompt name="x"><a>1</a><b>2</b></prompt><c>3</c>');
+    expect(prepareForTarget(roots, nodes, [0]).map(n => n.tag)).toEqual(['a', 'b', 'c']);
+  });
+
+  test('refuses pasting into a text leaf, and invalid content', () => {
+    expect(() => prepareForTarget(roots, parseFragment('<a>1</a>'), [0, 0])).toThrow(/has text/);
+    expect(() => prepareForTarget(roots, parseFragment('<a>t<b/></a>'), [0])).toThrow(/both text/);
+    expect(placementError(roots, parseFragment('<a/>'), [9])).toMatch(/no longer exists/);
+  });
+
+  test('parseFragment needs at least one element', () => {
+    expect(() => parseFragment('  <!-- nothing -->  ')).toThrow(/Nothing to paste/);
+  });
+});
+
+describe('dropPlacement & uids', () => {
+  test('zones', () => {
+    const roots = doc();
+    expect(dropPlacement(roots, [0, 1], 'before')).toEqual({ parent: [0], index: 1 });
+    expect(dropPlacement(roots, [0, 1], 'after')).toEqual({ parent: [0], index: 2 });
+    expect(dropPlacement(roots, [0, 2], 'inside')).toEqual({ parent: [0, 2], index: 2 });
+  });
+
+  test('cloneNode keeps uids; duplicates and pastes get none; serialiser ignores them', () => {
+    const roots = doc();
+    roots[0].uid = 7;
+    expect(cloneNode(roots[0]).uid).toBe(7);
+    expect(duplicateAt(roots, [0]).roots[1].uid).toBeUndefined();
+    expect(serialiseNode(roots[0])).not.toContain('uid');
+  });
+});

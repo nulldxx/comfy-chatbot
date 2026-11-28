@@ -428,7 +428,7 @@ function importSettingsFile(file) {
       if (det.kind === 'macros')  warn = ' This will replace all your macros.';
       else if (det.kind === 'aliases') warn = ' This will replace all your prompt aliases.';
       else if (det.kind === 'servers') warn = ' This will replace your server list.';
-      else if (det.kind === 'backup')  warn = ' This will replace your macros, aliases and servers.';
+      else if (det.kind === 'backup')  warn = ' This will replace your macros, aliases, servers and (if included) /prompts database.';
       bubble.innerHTML = `Detected ${escapeHtml(summary)} in <code>${escapeHtml(file.name)}</code>.${escapeHtml(warn)}<br>Type <code>y</code> to restore or <code>n</code> to cancel.`;
       scrollBottom();
       state.pendingConfirm = (answer) => {
@@ -450,6 +450,7 @@ function importSettingsFile(file) {
             if (r.aliases != null) parts.push(`${r.aliases} aliases`);
             if (r.servers != null) parts.push(`${r.servers} servers`);
             if (r.sessions && r.sessions.length) parts.push(`${r.sessions.length} sessions`);
+            if (r.prompts != null) parts.push(`${r.prompts} prompts`);
             const kind = res.kind;
             const needsReload = kind === 'backup' || kind === 'servers' || kind === 'session';
             applyBubble.innerHTML =

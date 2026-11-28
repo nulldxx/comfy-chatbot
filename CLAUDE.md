@@ -411,6 +411,42 @@ work). See `ADR/privacy-mode.md`.
 - A new inline media container needs adding to the CSS selector list to be masked. The
   lightbox and slideshow are intentionally left unmasked.
 
+### Prompt tree editor (`/prompts`, `prompts.js`, `prompt_tree.js`, `prompt_store.py`)
+
+`/prompts` opens a tree editor over a user-structured prompt database. The database is
+one XML document at `PROMPTS_FILE` (`IMAGES_DIR/.prompts.xml`, on the encrypted volume):
+`<prompts>` holds `<prompt name="…">` nodes, and below them the user adds whatever tags
+they like. See `ADR/prompt-tree-editor.md`.
+
+- **Rules live in two places, so change them together**: `prompt_store.validate`
+  (server) and `prompt_tree.js` (client). They are:
+  - top level is only `<prompt name>`, and `prompt` appears nowhere else;
+  - tags are XML names;
+  - **text only on leaves**;
+  - no other attributes;
+  - no DOCTYPE or ENTITY declarations, and at most 2 MiB.
+- **`prompt_tree.js` is pure** (a hand-written XML parser, because Jest has no
+  DOMParser). It holds the serialiser, `joinPromptText` (Copy text: leaf texts as
+  sentences) and copy-on-write path operations, and it is unit-tested. Nodes carry an
+  editor-only `uid`, never serialised, so expanded and selected state survive edits.
+- **Save is whole-document with an optimistic revision**: `PUT /api/prompts
+  {xml, base_revision}` answers 200, 400 (invalid) or **409** with the current copy. On a
+  409 the server copy wins. Both routes use `@requires_output_storage`, and there is no
+  in-memory cache (lazy mount).
+- **Clipboard works over plain HTTP**: Ctrl+C/X/V on the focused tree go through the
+  `copy`/`cut`/`paste` events. The menu's Paste falls back to a paste dialog when
+  `clipboard.readText` is absent.
+- **Pasting whole `<prompt>`s always lands at the top level**, so copy-then-paste
+  duplicates a prompt.
+- **Drag & drop** uses HTML5 DnD: the top or bottom quarter of a row drops before or
+  after it, the middle drops inside. The drag also carries `text/plain`, so a node
+  dropped on the chat box inserts its text.
+- **The right-click menu shell is shared**: `openContextMenu` in `mediamenu.js` now
+  serves both the media menu and the tree.
+- **Not session state**: it is global, like macros. It is included in
+  `/api/settings-backup` as `prompts.xml`, and a backup-ZIP restore restores it.
+- Externally written XML must escape `<` in text, as in `&lt;lora:x:1&gt;`.
+
 ### Generation progress bars (`comfy_progress.py`)
 
 The generation bubble used to show an indeterminate marquee for the whole render.

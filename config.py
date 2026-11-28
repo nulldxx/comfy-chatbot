@@ -170,6 +170,11 @@ SEEDS_FILE = IMAGES_DIR / '.seeds.json'
 # image no longer exists, then oldest-first — so archiving (which moves files out of
 # IMAGES_DIR) self-heals with no hook of its own.
 SEED_STORE_MAX = 5000
+# The /prompts tree editor's database: one XML document (<prompts><prompt name=…>…)
+# on the encrypted output volume. Dot-prefixed so galleries and archives skip it.
+# See prompt_store.py.
+PROMPTS_FILE = IMAGES_DIR / '.prompts.xml'
+PROMPTS_MAX_BYTES = 2 * 1024 * 1024
 
 # Archive config — the /archive-* commands copy images into an encrypted volume
 # and then delete the originals (move semantics). The container is unprivileged
