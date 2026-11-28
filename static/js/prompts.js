@@ -18,7 +18,8 @@ import { copyText, openContextMenu } from './mediamenu.js';
 import {
   parsePromptDocument, parseFragment, serialisePromptXml, serialiseNode, joinPromptText,
   normaliseTagName, insertAt, removeAt, moveNode, moveError, duplicateAt, setTextAt,
-  renameAt, prepareForTarget, countNodes, getAt, dropPlacement,
+  renameAt, prepareForTarget, countNodes, getAt, dropPlacement, setDisabledAt,
+  isEffectivelyDisabled,
 } from './prompt_tree.js';
 
 const NODE_DND_TYPE = 'application/x-comfy-prompt-node';
@@ -252,21 +253,25 @@ function renderTree(ed) {
     return;
   }
   const frag = document.createDocumentFragment();
-  const walk = (list, prefix, depth) => {
+  const walk = (list, prefix, depth, off) => {
     list.forEach((node, k) => {
       const path = [...prefix, k];
-      frag.appendChild(renderRow(node, depth));
-      if (node.children.length && expanded.has(node.uid)) walk(node.children, path, depth + 1);
+      const nodeOff = off || !!node.disabled;
+      frag.appendChild(renderRow(node, depth, nodeOff));
+      if (node.children.length && expanded.has(node.uid)) walk(node.children, path, depth + 1, nodeOff);
     });
   };
-  walk(roots, [], 0);
+  walk(roots, [], 0, false);
   tree.appendChild(frag);
 }
 
-function renderRow(node, depth) {
+// `off`: the node or an ancestor is disabled.
+function renderRow(node, depth, off) {
   const row = document.createElement('div');
   row.className = 'ptree-row' + (node.tag === 'prompt' ? ' ptree-prompt' : '') +
+                  (off ? ' ptree-disabled' : '') +
                   (node.uid === selectedUid ? ' selected' : '');
+  if (node.disabled) row.title = 'Disabled — left out of Copy and Copy text';
   row.dataset.uid = node.uid;
   row.draggable = true;
   row.style.paddingLeft = `${6 + depth * 18}px`;
@@ -456,9 +461,19 @@ function duplicate(uid) {
   });
 }
 
-function nodeXml(uid) {
+// `forCopy` leaves disabled descendants out; null if the node is itself
+// (effectively) disabled, since there is nothing to copy. Cut stays lossless.
+function nodeXml(uid, { forCopy = false } = {}) {
   const path = pathOfUid(uid);
-  return path ? serialiseNode(getAt(roots, path)) : null;
+  if (!path) return null;
+  if (forCopy && isEffectivelyDisabled(roots, path)) return null;
+  return serialiseNode(getAt(roots, path), '', { omitDisabled: forCopy });
+}
+
+function toggleDisabled(uid) {
+  const path = pathOfUid(uid);
+  if (!path) return;
+  attempt(() => commit(setDisabledAt(roots, path, !getAt(roots, path).disabled)));
 }
 
 function remove(uid) {
@@ -515,7 +530,7 @@ async function pasteFromMenu(uid) {
 }
 
 function copyNode(uid, btn, run) {
-  const xml = nodeXml(uid);
+  const xml = nodeXml(uid, { forCopy: true });
   if (xml == null) return;
   clipboardXml = xml;
   run(btn, copyText(xml), 'Copied ✓');
@@ -529,10 +544,11 @@ function openNodeMenu(ed, uid, x, y) {
   const node = getAt(roots, path);
   const title = node.tag === 'prompt' ? node.name : `<${node.tag}>`;
   const ro = !!broken;
+  const off = isEffectivelyDisabled(roots, path);
   openContextMenu({ title, x, y, build: ({ row, run, dismiss }) => {
     row('Add…', () => { dismiss(); addChild(uid); }, { enabled: !ro && !node.text });
     row('Duplicate', () => { dismiss(); duplicate(uid); }, { enabled: !ro });
-    row('Copy', btn => copyNode(uid, btn, run));
+    row('Copy', btn => copyNode(uid, btn, run), { enabled: !off });
     row('Cut', btn => {
       const xml = nodeXml(uid);
       clipboardXml = xml;
@@ -541,8 +557,12 @@ function openNodeMenu(ed, uid, x, y) {
         .catch(() => { btn.textContent = 'Failed'; btn.classList.add('media-menu-fail'); });
     }, { enabled: !ro });
     row('Paste', () => { dismiss(); pasteFromMenu(uid); }, { enabled: !ro });
-    const text = joinPromptText(node);
+    const text = off ? '' : joinPromptText(node);
     row('Copy text', btn => run(btn, copyText(text), 'Copied ✓'), { enabled: !!text });
+    if (node.tag !== 'prompt') {
+      row(node.disabled ? 'Enable' : 'Disable', () => { dismiss(); toggleDisabled(uid); },
+          { enabled: !ro });
+    }
     row('Rename…', () => { dismiss(); startRename(ed, uid); }, { enabled: !ro });
     const n = countNodes(node);
     let armed = n === 1;
@@ -661,7 +681,8 @@ function wireEditor(ed) {
     dragUid = info.uid;
     e.dataTransfer.setData(NODE_DND_TYPE, String(info.uid));
     // Dropped on the chat input (or any text box) this is the node's prompt text.
-    e.dataTransfer.setData('text/plain', joinPromptText(info.node));
+    e.dataTransfer.setData('text/plain',
+      isEffectivelyDisabled(roots, info.path) ? '' : joinPromptText(info.node));
     e.dataTransfer.effectAllowed = 'copyMove';
   });
   tree.addEventListener('dragover', e => {
@@ -709,8 +730,8 @@ function installDocListeners() {
   const onCopy = cut => e => {
     const ed = focusedEditor();
     if (!ed || ed.editing || selectedUid == null) return;
-    const xml = nodeXml(selectedUid);
-    if (xml == null) return;
+    const xml = nodeXml(selectedUid, { forCopy: !cut });
+    if (xml == null) { e.preventDefault(); setStatus('That node is disabled — nothing to copy.'); return; }
     e.preventDefault();
     e.clipboardData.setData('text/plain', xml);
     clipboardXml = xml;

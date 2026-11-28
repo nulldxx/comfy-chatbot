@@ -75,11 +75,17 @@ class TestValidate(unittest.TestCase):
             "<prompts><prompt name='a'><x><y/>tail</x></prompt></prompts>": "both text",
             "<prompts><prompt name='a' id='1'/></prompts>": "attribute",
             "<prompts><prompt name='a'><x k='v'/></prompt></prompts>": "attribute",
+            "<prompts><prompt name='a' disabled='true'/></prompts>": "attribute",
+            "<prompts><prompt name='a'><x disabled='yes'/></prompt></prompts>": "disabled must be",
         }
         for xml, msg in cases.items():
             with self.subTest(xml=xml):
                 with self.assertRaisesRegex(ValueError, msg):
                     prompt_store.validate(xml)
+
+    def test_disabled_attribute_allowed_below_top_level(self):
+        xml = "<prompts><prompt name='a'><x disabled='true'><y disabled='true'>t</y></x></prompt></prompts>"
+        self.assertEqual(prompt_store.validate(xml), xml)
 
     def test_size_cap(self):
         big = "<prompts><prompt name='a'><x>" + "y" * (2 * 1024 * 1024) + "</x></prompt></prompts>"

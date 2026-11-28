@@ -15,7 +15,8 @@ Rules, enforced by ``validate`` and mirrored client-side in
 * the root is ``<prompts>``; its children are all ``<prompt name="…">`` with a
   non-empty name, and ``prompt`` appears nowhere else;
 * text only on leaves — an element with children carries no text;
-* no attributes except ``name`` on ``<prompt>``;
+* no attributes except ``name`` on ``<prompt>`` and ``disabled="true"`` on nodes
+  below it (kept in the database, left out of the editor's Copy / Copy text);
 * no DOCTYPE / entity declarations (so no entity-expansion attacks), and at most
   ``PROMPTS_MAX_BYTES``.
 
@@ -83,7 +84,9 @@ def _check_element(el, depth, path):
     else:
         if el.tag == "prompt":
             raise ValueError(f"<prompt> is only allowed at the top level ({where})")
-        extra = set(el.attrib)
+        extra = set(el.attrib) - {"disabled"}
+        if "disabled" in el.attrib and el.get("disabled") != "true":
+            raise ValueError(f'disabled must be "true" on <{el.tag}> ({where})')
     if extra:
         raise ValueError(f"Unexpected attribute(s) {sorted(extra)} on <{el.tag}> ({where})")
     children = list(el)

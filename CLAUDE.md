@@ -423,7 +423,7 @@ they like. See `ADR/prompt-tree-editor.md`.
   - top level is only `<prompt name>`, and `prompt` appears nowhere else;
   - tags are XML names;
   - **text only on leaves**;
-  - no other attributes;
+  - no other attributes, except `disabled="true"` below the top level;
   - no DOCTYPE or ENTITY declarations, and at most 2 MiB.
 - **`prompt_tree.js` is pure** (a hand-written XML parser, because Jest has no
   DOMParser). It holds the serialiser, `joinPromptText` (Copy text: leaf texts as
@@ -446,6 +446,10 @@ they like. See `ADR/prompt-tree-editor.md`.
 - **Not session state**: it is global, like macros. It is included in
   `/api/settings-backup` as `prompts.xml`, and a backup-ZIP restore restores it.
 - Externally written XML must escape `<` in text, as in `&lt;lora:x:1&gt;`.
+- **Disable / Enable** (right-click, any node but a top-level `<prompt>`) sets
+  `disabled="true"`. The node is kept and saved, but **Copy** and **Copy text** (and
+  drag-to-chat text) leave it out; Cut, Duplicate and Copy all XML stay lossless. See
+  `ADR/prompt-tree-disable-node.md`.
 
 ### Generation progress bars (`comfy_progress.py`)
 

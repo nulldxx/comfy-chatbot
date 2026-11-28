@@ -23,7 +23,7 @@ Rules, enforced on both sides (`prompt_store.validate` and
 - The root's children are all `<prompt name="…">`, each with a non-empty name. `prompt` appears nowhere else.
 - Tag names are XML names. The UI lowercases them and turns spaces into `-`.
 - **Text only on leaves.** A node with children has no text.
-- No attributes besides `<prompt name>`. The client drops others when it parses; the server rejects them.
+- No attributes besides `<prompt name>` and `disabled="true"` below the top level (see `ADR/prompt-tree-disable-node.md`). The client drops others when it parses; the server rejects them.
 - No DOCTYPE or ENTITY declarations, and at most 2 MiB.
 
 ### Server (`prompt_store.py`, `app.py`)

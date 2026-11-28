@@ -10,10 +10,12 @@
 //     </prompt>
 //   </prompts>
 //
-// In memory each element is a node `{ tag, name?, text, children }`. `name` only
-// on <prompt>. The rules (mirrored server-side in prompt_store.py — change them
-// together): top level is all <prompt name="…">, `prompt` appears nowhere else,
-// tag names are XML names, and text only on leaves.
+// In memory each element is a node `{ tag, name?, disabled?, text, children }`.
+// `name` only on <prompt>; `disabled: true` (stored as disabled="true") only below
+// the top level — a disabled node is kept but left out of Copy and Copy text. The
+// rules (mirrored server-side in prompt_store.py — change them together): top level
+// is all <prompt name="…">, `prompt` appears nowhere else, tag names are XML names,
+// and text only on leaves.
 //
 // The XML parser is hand-written because Jest runs in node with no DOMParser, and
 // the format is a small subset anyway (no namespaces, no DTDs).
@@ -147,11 +149,12 @@ export function parseXml(src) {
   return out;
 }
 
-// Raw element → model node. Drops every attribute except <prompt name>, and
-// trims text (pretty-printed XML indents it).
+// Raw element → model node. Drops every attribute except <prompt name> and
+// disabled="true", and trims text (pretty-printed XML indents it).
 function toNode(raw) {
   const node = { tag: raw.tag, text: raw.text.trim(), children: raw.children.map(toNode) };
   if (raw.tag === 'prompt') node.name = (raw.attrs.name || '').trim();
+  if (raw.attrs.disabled === 'true' && raw.tag !== 'prompt') node.disabled = true;
   return node;
 }
 
@@ -185,6 +188,7 @@ function checkNode(node, depth, where) {
       throw new Error(`Top-level nodes must be <prompt name="…">, found <${node.tag}>`);
     }
     if (!node.name) throw new Error('Every <prompt> needs a name');
+    if (node.disabled) throw new Error(`A top-level <prompt> can't be disabled ("${node.name}")`);
     where = `in "${node.name}"`;
   } else if (node.tag === 'prompt') {
     throw new Error(`<prompt> is only allowed at the top level (${where})`);
@@ -206,10 +210,14 @@ export function validateTree(nodes, depth = 0) {
 const escText = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escAttr = s => escText(s).replace(/"/g, '&quot;');
 
-export function serialiseNode(node, indent = '') {
-  const open = node.tag === 'prompt' ? `<prompt name="${escAttr(node.name || '')}"` : `<${node.tag}`;
-  if (node.children.length) {
-    const inner = node.children.map(c => serialiseNode(c, indent + '  ')).join('\n');
+// `omitDisabled` leaves disabled descendants out (Copy); the node itself is
+// always written. Without it the output is lossless (saving, Cut).
+export function serialiseNode(node, indent = '', { omitDisabled = false } = {}) {
+  let open = node.tag === 'prompt' ? `<prompt name="${escAttr(node.name || '')}"` : `<${node.tag}`;
+  if (node.disabled && !omitDisabled) open += ' disabled="true"';
+  const kids = omitDisabled ? node.children.filter(c => !c.disabled) : node.children;
+  if (kids.length) {
+    const inner = kids.map(c => serialiseNode(c, indent + '  ', { omitDisabled })).join('\n');
     return `${indent}${open}>\n${inner}\n${indent}</${node.tag}>`;
   }
   if (!node.text) return `${indent}${open} />`;
@@ -223,7 +231,9 @@ export function serialisePromptXml(roots) {
 
 // --- text join ("Copy text") ----------------------------------------------
 
+// Disabled subtrees contribute nothing (including when `node` itself is one).
 export function leafTexts(node) {
+  if (node.disabled) return [];
   if (!node.children.length) return node.text.trim() ? [node.text.trim()] : [];
   return node.children.flatMap(leafTexts);
 }
@@ -266,6 +276,7 @@ export function normaliseTagName(input) {
 export function cloneNode(node) {
   const c = { tag: node.tag, text: node.text, children: node.children.map(cloneNode) };
   if (node.name !== undefined) c.name = node.name;
+  if (node.disabled) c.disabled = true;
   if (node.uid !== undefined) c.uid = node.uid;
   return c;
 }
@@ -274,6 +285,7 @@ export function cloneNode(node) {
 export function freshCopy(node) {
   const c = { tag: node.tag, text: node.text, children: node.children.map(freshCopy) };
   if (node.name !== undefined) c.name = node.name;
+  if (node.disabled) c.disabled = true;
   return c;
 }
 
@@ -388,6 +400,24 @@ export function setTextAt(roots, path, text) {
   if (node.children.length) throw new Error('Text is only allowed on leaf nodes');
   node.text = String(text).trim();
   return out;
+}
+
+// Disable or re-enable the node at `path`. Top-level prompts can't be disabled.
+export function setDisabledAt(roots, path, disabled) {
+  if (path.length < 2) throw new Error("A top-level prompt can't be disabled");
+  const out = cloneTree(roots);
+  const node = getAt(out, path);
+  if (!node) throw new Error('That node no longer exists');
+  if (disabled) node.disabled = true; else delete node.disabled;
+  return out;
+}
+
+// True if the node at `path` or any ancestor is disabled.
+export function isEffectivelyDisabled(roots, path) {
+  for (let k = 1; k <= path.length; k++) {
+    if (getAt(roots, path.slice(0, k))?.disabled) return true;
+  }
+  return false;
 }
 
 // Rename: a <prompt>'s name attribute, or any other node's tag.

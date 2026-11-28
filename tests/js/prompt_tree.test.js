@@ -2,6 +2,7 @@ import {
   parseXml, parsePromptDocument, parseFragment, serialisePromptXml, serialiseNode,
   joinPromptText, normaliseTagName, insertAt, removeAt, moveNode, moveError,
   duplicateAt, setTextAt, renameAt, prepareForTarget, placementError, countNodes, getAt, dropPlacement, cloneNode,
+  setDisabledAt, isEffectivelyDisabled,
 } from '../../static/js/prompt_tree.js';
 
 const EXAMPLE = `<?xml version="1.0"?>
@@ -224,5 +225,63 @@ describe('dropPlacement & uids', () => {
     expect(cloneNode(roots[0]).uid).toBe(7);
     expect(duplicateAt(roots, [0]).roots[1].uid).toBeUndefined();
     expect(serialiseNode(roots[0])).not.toContain('uid');
+  });
+});
+
+describe('disabled nodes', () => {
+  const SRC = `<prompts>
+  <prompt name="p">
+    <location>Wales</location>
+    <shots disabled="true">
+      <shot>Hidden</shot>
+    </shots>
+    <style>
+      <a disabled="true">Gone</a>
+      <b>Kept</b>
+    </style>
+  </prompt>
+</prompts>`;
+
+  test('round-trips disabled="true" losslessly', () => {
+    const roots = parsePromptDocument(SRC);
+    expect(roots[0].children[1].disabled).toBe(true);
+    expect(roots[0].children[0].disabled).toBeUndefined();
+    expect(serialisePromptXml(roots)).toBe(SRC + '\n');
+  });
+
+  test('Copy (omitDisabled) leaves disabled subtrees out', () => {
+    const roots = parsePromptDocument(SRC);
+    const xml = serialiseNode(roots[0], '', { omitDisabled: true });
+    expect(xml).not.toMatch(/disabled|Hidden|Gone|<shots/);
+    expect(xml).toContain('<b>Kept</b>');
+  });
+
+  test('Copy text skips disabled subtrees', () => {
+    const roots = parsePromptDocument(SRC);
+    expect(joinPromptText(roots[0])).toBe('Wales. Kept.');
+    expect(joinPromptText(roots[0].children[1])).toBe('');
+  });
+
+  test('setDisabledAt toggles, refuses top level, and is copy-on-write', () => {
+    const roots = doc();
+    const out = setDisabledAt(roots, [0, 0], true);
+    expect(getAt(out, [0, 0]).disabled).toBe(true);
+    expect(getAt(roots, [0, 0]).disabled).toBeUndefined();
+    expect(getAt(setDisabledAt(out, [0, 0], false), [0, 0]).disabled).toBeUndefined();
+    expect(() => setDisabledAt(roots, [0], true)).toThrow(/top-level/);
+  });
+
+  test('isEffectivelyDisabled follows ancestors', () => {
+    const roots = parsePromptDocument(SRC);
+    expect(isEffectivelyDisabled(roots, [0, 1, 0])).toBe(true);
+    expect(isEffectivelyDisabled(roots, [0, 2, 1])).toBe(false);
+  });
+
+  test('duplicate and clone keep the flag; a disabled <prompt> attribute is dropped', () => {
+    const roots = parsePromptDocument(SRC);
+    expect(cloneNode(roots[0].children[1]).disabled).toBe(true);
+    expect(duplicateAt(roots, [0, 1]).roots[0].children[2].disabled).toBe(true);
+    const [p] = parseFragment('<prompt name="x" disabled="true"><a/></prompt>');
+    expect(p.disabled).toBeUndefined();
   });
 });
