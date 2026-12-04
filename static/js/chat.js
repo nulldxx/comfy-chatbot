@@ -1632,6 +1632,7 @@ function doRecordSave() {
         text2videoWorkflow: state.currentText2VideoWorkflow,
         t2vMode: state.t2vMode,
         inpaintingWorkflow: state.currentInpaintingWorkflow,
+        removalWorkflow: state.currentRemovalWorkflow,
         resolution: state.currentResolution,
         generationSteps: state.currentGenerationSteps,
         iterations: state.iterations,
@@ -1708,6 +1709,7 @@ function restoreSession(data) {
   // can't leave the mode on from whatever the previous chat had.
   state.t2vMode = (s.t2vMode !== undefined) ? !!s.t2vMode : false;
   if (s.inpaintingWorkflow  !== undefined) state.currentInpaintingWorkflow  = s.inpaintingWorkflow;
+  if (s.removalWorkflow     !== undefined) state.currentRemovalWorkflow     = s.removalWorkflow;
   if (s.resolution          !== undefined) state.currentResolution         = s.resolution;
   if (s.generationSteps     !== undefined) state.currentGenerationSteps    = s.generationSteps;
   if (s.iterations          !== undefined) state.iterations                = s.iterations;

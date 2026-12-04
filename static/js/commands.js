@@ -37,6 +37,7 @@ export function makeCommandHandler(deps) {
     state.currentText2VideoWorkflow = null;
     state.t2vMode = false;
     state.currentInpaintingWorkflow = null;
+    state.currentRemovalWorkflow = null;
     state.lastFaceDetailPrompt = null;
     state.lastVideoMeta = null;
     state.lastInpaintingPrompt = null;
