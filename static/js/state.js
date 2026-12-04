@@ -1,4 +1,6 @@
-import { DEFAULT_VIDEO_SETTINGS } from './utils.js';
+import {
+  DEFAULT_VIDEO_SETTINGS, FACE_MULTI_DEFAULT_MARGIN, normalizeFaceMultiPrompts, clampFaceMultiMargin,
+} from './utils.js';
 
 export const DEFAULT_DENOISE = { face: 0.35, image2image: 0.30, inpaint: 0.45, upscale: 0.15 };
 
@@ -150,76 +152,169 @@ export function countReferenceFiles(refs) {
   }, 0);
 }
 
-export const state = {
-  // Server & workflow selections (null = use backend default)
-  currentServer:               null,
-  currentWorkflow:             null,
-  currentFaceWorkflow:         null,
-  currentUpscaleWorkflow:      null,
-  currentImage2ImageWorkflow:  null,
-  currentImage2VideoWorkflow:  null,
-  currentText2VideoWorkflow:   null,
-  currentInpaintingWorkflow:   null,
-  currentRemovalWorkflow:      null,
+// ---------------------------------------------------------------------------
+// Session settings
+// ---------------------------------------------------------------------------
+// One descriptor per user setting. The initial state, session save and restore,
+// /settings-save and /settings-restore, and newChat all loop over this table, so
+// adding a setting means adding an entry here and nowhere else.
+//
+//   field    property of `state`
+//   key      name in a saved session (and a snapshot). Saved chats depend on it.
+//   def      factory for the default value
+//   copy     clones or normalises a value on its way in or out
+//   absent   what loading a session without the key does: 'keep' the current value
+//            (the default) or 'reset' it, for anything that must not leak in from
+//            the previous chat
+//   legacy   reads the value from an older session shape when the key is absent
+//   snapshot false leaves it out of /settings-save
 
-  // Face-detail "super" mode: when >1, the face icon runs N detailer
-  // variations and shows a tile picker instead of a single before/after slider.
-  faceSuperN:                  1,
+const asIs = v => v;
+const toBool = v => !!v;
+const copyList = v => v.slice();
+
+function setting(field, key, def, options = {}) {
+  return { field, key, def, copy: asIs, absent: 'keep', legacy: null, snapshot: true, ...options };
+}
+
+const nothing = () => null;
+const off = () => false;
+const emptyList = () => [];
+
+export const SETTINGS = [
+  // Server & workflow selections (null = use backend default)
+  setting('currentServer',              'server',              nothing, { snapshot: false }),
+  setting('currentWorkflow',            'workflow',            nothing),
+  setting('currentFaceWorkflow',        'faceWorkflow',        nothing),
+  setting('currentUpscaleWorkflow',     'upscaleWorkflow',     nothing),
+  setting('currentImage2ImageWorkflow', 'image2imageWorkflow', nothing),
+  setting('currentImage2VideoWorkflow', 'image2videoWorkflow', nothing),
+  setting('currentText2VideoWorkflow',  'text2videoWorkflow',  nothing),
+  setting('currentInpaintingWorkflow',  'inpaintingWorkflow',  nothing),
+  setting('currentRemovalWorkflow',     'removalWorkflow',     nothing),
 
   // Text-to-video mode (/t2v): while on, a plain chat prompt is generated as a
   // video by the text2video workflow instead of an image by the t2i one.
-  t2vMode:                     false,
-
-  // Prompt overrides
-  lastFaceDetailPrompt:        null,
-  // Multi-face face-detail (👥): one remembered prompt per face slot (null =
-  // start from the face-detail dialog's prompt) and the crop margin in px.
-  // Per chat: saved with the session, in /settings-save, reset by newChat.
-  faceMultiPrompts:            [null, null, null, null],
-  faceMultiMargin:             20,
-
-  // Metadata of the most recent image2video launch ({prompt, action, audio}), used by
-  // the metadata editor's Clone button. null = no video generated yet in this chat.
-  lastVideoMeta:               null,
-  lastInpaintingPrompt:        null,
-  extraPrompt:                 null,
+  setting('t2vMode', 't2vMode', off, { copy: toBool, absent: 'reset' }),
 
   // Generation settings
-  currentResolution:           { width: 1365, height: 768 },
-  currentGenerationSteps:      null,
-  currentDenoise:              { ...DEFAULT_DENOISE },
-  currentVideoSettings:        { ...DEFAULT_VIDEO_SETTINGS },
-  videoLock:                   'fps',
+  setting('currentResolution', 'resolution', () => ({ width: 1365, height: 768 }),
+          { copy: v => (v ? { ...v } : v) }),
+  setting('currentGenerationSteps', 'generationSteps', nothing),
+  setting('currentDenoise', 'currentDenoise', () => ({ ...DEFAULT_DENOISE }),
+          { copy: v => ({ ...DEFAULT_DENOISE, ...v }) }),
+  setting('currentVideoSettings', 'videoSettings', () => ({ ...DEFAULT_VIDEO_SETTINGS }),
+          { copy: v => ({ ...DEFAULT_VIDEO_SETTINGS, ...v }) }),
+  setting('videoLock', 'videoLock', () => 'fps'),
   // Sampler-steps override for video (image2video / text2video). null = leave the
   // video workflow's own steps untouched. Kept separate from currentGenerationSteps
   // (still images) since video graphs have their own step budgets.
-  currentVideoSteps:           null,
+  setting('currentVideoSteps', 'videoSteps', nothing),
+  setting('iterations', 'iterations', () => 1),
+
+  // Replacements and override prompts
+  setting('sequenceReplacements',      'sequenceReplacements',      emptyList, { copy: copyList }),
+  setting('image2imageReplacements',   'image2imageReplacements',   emptyList, { copy: copyList }),
+  setting('image2imageOverridePrompt', 'image2imageOverridePrompt', nothing),
+  setting('image2videoReplacements',   'image2videoReplacements',   emptyList, { copy: copyList }),
+  setting('image2videoOverridePrompt', 'image2videoOverridePrompt', nothing),
+  setting('faceDetailReplacements',    'faceDetailReplacements',    emptyList, { copy: copyList }),
+  setting('extraPrompt',               'extraPrompt',               nothing),
+
+  // Reference assets (the /references table). image slot 1 is the LTX face-ID
+  // identity reference (falls back to the triggered image when null); slots 2/3 and
+  // the video/audio slots drive MiniMax H3 (R2V) workflows. Images hold gallery
+  // /images/ URLs; video may be a gallery or /references-file/ URL; audio is always
+  // a /references-file/ URL. Each slot also carries an enable flag (references.enabled)
+  // so a reference can be switched off — costing nothing, sent as empty — without
+  // being thrown away. See newReferences() for the shape. It replaced the single
+  // refImageUrl, which old sessions still carry.
+  setting('references', 'references', newReferences, {
+    copy: cloneReferences,
+    absent: 'reset',
+    legacy: saved => (saved.refImageUrl ? { images: [saved.refImageUrl] } : undefined),
+  }),
+
+  // Face detail. faceSuperN > 1: the face icon runs N detailer variations and shows
+  // a tile picker instead of a single before/after slider.
+  setting('faceSuperN', 'faceSuperN', () => 1, { absent: 'reset' }),
+  // Multi-face editor (👥): one remembered prompt per face slot (null = start from
+  // the face-detail dialog's prompt) and the crop margin in px.
+  setting('faceMultiPrompts', 'faceMultiPrompts', () => normalizeFaceMultiPrompts(null),
+          { copy: normalizeFaceMultiPrompts, absent: 'reset' }),
+  setting('faceMultiMargin', 'faceMultiMargin', () => FACE_MULTI_DEFAULT_MARGIN,
+          { copy: clampFaceMultiMargin, absent: 'reset' }),
+
+  // Automatic follow-up passes. The last two default off on load because they queue
+  // renders by themselves.
+  setting('autoFaceDetail',    'autoFaceDetail',    off),
+  setting('autoVideoSequence', 'autoVideoSequence', off,   // /video-sequence-auto: image2video every shot
+          { copy: toBool, absent: 'reset' }),
+  setting('videoStoryAuto',    'videoStoryAuto',    off,   // /video-story-auto: press ⏭ while rows remain
+          { copy: toBool, absent: 'reset' }),
+
+  // Remembered prompts
+  setting('lastFaceDetailPrompt', 'lastFaceDetailPrompt', nothing),
+  // Metadata of the most recent image2video launch ({prompt, action, audio}), used by
+  // the metadata editor's Clone button. null = no video generated yet in this chat.
+  setting('lastVideoMeta',        'lastVideoMeta',        nothing),
+  setting('lastInpaintingPrompt', 'lastInpaintingPrompt', nothing),
+];
+
+const snapshotted = () => SETTINGS.filter(s => s.snapshot);
+
+// Fresh default values, keyed by state field.
+export function defaultSettings() {
+  return Object.fromEntries(SETTINGS.map(s => [s.field, s.def()]));
+}
+
+export function resetSettings(target) {
+  Object.assign(target, defaultSettings());
+}
+
+// The `settings` block of a saved session.
+export function saveSettings(source) {
+  return Object.fromEntries(SETTINGS.map(s => [s.key, s.copy(source[s.field])]));
+}
+
+export function loadSettings(target, saved) {
+  for (const s of SETTINGS) {
+    let value = saved[s.key];
+    if (value === undefined && s.legacy) value = s.legacy(saved);
+    if (value !== undefined) target[s.field] = s.copy(value);
+    else if (s.absent === 'reset') target[s.field] = s.def();
+  }
+}
+
+// /settings-save and /settings-restore. The stack lives only in memory, so a
+// snapshot always holds every key it is read for.
+export function takeSnapshot(source) {
+  return Object.fromEntries(snapshotted().map(s => [s.key, s.copy(source[s.field])]));
+}
+
+export function applySnapshot(target, snapshot) {
+  for (const s of snapshotted()) target[s.field] = s.copy(snapshot[s.key]);
+}
+
+export const state = {
+  // Every user setting; see SETTINGS above.
+  ...defaultSettings(),
+
   // One-shot seed reuse (/getseed): when set, the next primary generation
   // (t2i / i2v / t2v) is submitted with this seed instead of a random one, then
   // this is cleared. null = randomize as usual.
   reuseSeed:                   null,
-  iterations:                  1,
   iterationsFromSequence:      false,
 
-  // Replacement & override state
-  sequenceReplacements:        [],
   lastSequence:                null,
   // /video-story: { master, clipSeconds, items: [{description, soundscape, music}],
   // cursor } — cursor is the row last used (-1 = none). null = no story active, which
   // also hides the ⏭ next-clip button on videos. Chat content, like lastSequence.
   videoStory:                  null,
-  videoStoryAuto:              false,   // /video-story-auto: press ⏭ automatically while rows remain
   // /character-sheet table: { source, prompts: {key}, results: {key: url} } (see
   // normalizeCharacterSheet in utils.js). null = never opened in this chat. Chat content,
-  // like videoStory: saved with the session, reset by newChat, not in /settings-save.
+  // like videoStory: saved with the session, reset by newChat, not a setting.
   characterSheet:              null,
-  image2imageReplacements:     [],
-  image2imageOverridePrompt:   null,
-  image2videoReplacements:     [],
-  image2videoOverridePrompt:   null,
-  faceDetailReplacements:      [],
-  autoFaceDetail:              false,
-  autoVideoSequence:           false,   // /video-sequence-auto: image2video every shot
 
   // Session image tracking
   sessionImages:               [],
@@ -237,15 +332,6 @@ export const state = {
 
   // Image2video end-frame selection
   lastFrameUrl:                null,
-
-  // Reference assets (the /references table). image slot 1 is the LTX face-ID
-  // identity reference (falls back to the triggered image when null); slots 2/3 and
-  // the video/audio slots drive MiniMax H3 (R2V) workflows. Images hold gallery
-  // /images/ URLs; video may be a gallery or /references-file/ URL; audio is always
-  // a /references-file/ URL. Each slot also carries an enable flag (references.enabled)
-  // so a reference can be switched off — costing nothing, sent as empty — without
-  // being thrown away. See newReferences() for the shape.
-  references:                  newReferences(),
 
   // Active slideshow controller (keyboard navigation target)
   activeSlideshowCtrl:         null,

@@ -23,7 +23,7 @@ A `SETTINGS` table in `state.js`, one descriptor per setting:
 * `snapshot: false` leaves it out of `/settings-save` (only `server`).
 
 Helpers over the table: `defaultSettings`, `resetSettings`, `saveSettings`,
-`loadSettings`, `snapshotSettings`, `applySnapshot`. It lives in `state.js`
+`loadSettings`, `takeSnapshot`, `applySnapshot`. It lives in `state.js`
 because the defaults build `state`, and a separate module would be a cycle.
 
 The snapshot stack is in memory only, so a snapshot always has every key and the
