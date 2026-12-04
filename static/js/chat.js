@@ -1,11 +1,11 @@
 import {
   escapeHtml, parseJsonResponse, expandAliases, applyReplacements,
-  deriveFaceDetailPrompt, isVideoUrl, DEFAULT_VIDEO_SETTINGS,
+  deriveFaceDetailPrompt, isVideoUrl,
   buildVideoPrompt, i2vTooltip, normalizeVideoMeta, videoPromptOpts, COMFY_URL_DND_TYPE, videoOptsPayload,
   progressPercent, progressCaption, runStagePrefix, videoStoryNext, shouldAutoStoryNext,
-  normalizeFaceMultiPrompts, clampFaceMultiMargin, normalizeCharacterSheet,
+  normalizeCharacterSheet,
 } from './utils.js';
-import { state, DEFAULT_DENOISE, newReferences, cloneReferences, referenceSlotEnabled } from './state.js';
+import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings } from './state.js';
 import {
   messagesEl, inputEl, sendBtn, slashAcEl,
   scrollBottom, addMessage, createMediaElement,
@@ -1622,41 +1622,7 @@ function doRecordSave() {
     body: JSON.stringify({
       name: state.recordingName,
       recordingName: state.recordingName,
-      settings: {
-        server: state.currentServer,
-        workflow: state.currentWorkflow,
-        faceWorkflow: state.currentFaceWorkflow,
-        upscaleWorkflow: state.currentUpscaleWorkflow,
-        image2imageWorkflow: state.currentImage2ImageWorkflow,
-        image2videoWorkflow: state.currentImage2VideoWorkflow,
-        text2videoWorkflow: state.currentText2VideoWorkflow,
-        t2vMode: state.t2vMode,
-        inpaintingWorkflow: state.currentInpaintingWorkflow,
-        resolution: state.currentResolution,
-        generationSteps: state.currentGenerationSteps,
-        iterations: state.iterations,
-        sequenceReplacements: state.sequenceReplacements.slice(),
-        image2imageReplacements: state.image2imageReplacements.slice(),
-        image2imageOverridePrompt: state.image2imageOverridePrompt,
-        image2videoReplacements: state.image2videoReplacements.slice(),
-        image2videoOverridePrompt: state.image2videoOverridePrompt,
-        references: cloneReferences(state.references),
-        faceDetailReplacements: state.faceDetailReplacements.slice(),
-        faceSuperN: state.faceSuperN,
-        faceMultiPrompts: state.faceMultiPrompts.slice(),
-        faceMultiMargin: state.faceMultiMargin,
-        autoFaceDetail: state.autoFaceDetail,
-        autoVideoSequence: state.autoVideoSequence,
-        videoStoryAuto: state.videoStoryAuto,
-        lastFaceDetailPrompt: state.lastFaceDetailPrompt,
-        lastVideoMeta: state.lastVideoMeta,
-        lastInpaintingPrompt: state.lastInpaintingPrompt,
-        extraPrompt: state.extraPrompt,
-        currentDenoise: { ...state.currentDenoise },
-        videoSettings: { ...state.currentVideoSettings },
-        videoLock: state.videoLock,
-        videoSteps: state.currentVideoSteps,
-      },
+      settings: saveSettings(state),
       sessionImages: state.sessionImages.slice(),
       imagePrompts: Object.assign({}, state.imagePrompts),
       imageVideoMeta: Object.assign({}, state.imageVideoMeta),
@@ -1690,55 +1656,12 @@ function restoreSession(data) {
   state.lastSequence = null;
   state.videoStory = null;
   state.characterSheet = null;
-  state.references = newReferences();
   state.reuseSeed = null;
   state.fauxFullscreenEls.clear();
   document.body.style.overflow = '';
   messagesEl.innerHTML = '';
 
-  const s = data.settings || {};
-  if (s.server              !== undefined) state.currentServer             = s.server;
-  if (s.workflow            !== undefined) state.currentWorkflow           = s.workflow;
-  if (s.faceWorkflow        !== undefined) state.currentFaceWorkflow       = s.faceWorkflow;
-  if (s.upscaleWorkflow     !== undefined) state.currentUpscaleWorkflow    = s.upscaleWorkflow;
-  if (s.image2imageWorkflow !== undefined) state.currentImage2ImageWorkflow = s.image2imageWorkflow;
-  if (s.image2videoWorkflow !== undefined) state.currentImage2VideoWorkflow = s.image2videoWorkflow;
-  if (s.text2videoWorkflow  !== undefined) state.currentText2VideoWorkflow  = s.text2videoWorkflow;
-  // Default OFF (rather than the guarded style) so loading a pre-/t2v session
-  // can't leave the mode on from whatever the previous chat had.
-  state.t2vMode = (s.t2vMode !== undefined) ? !!s.t2vMode : false;
-  if (s.inpaintingWorkflow  !== undefined) state.currentInpaintingWorkflow  = s.inpaintingWorkflow;
-  if (s.resolution          !== undefined) state.currentResolution         = s.resolution;
-  if (s.generationSteps     !== undefined) state.currentGenerationSteps    = s.generationSteps;
-  if (s.iterations          !== undefined) state.iterations                = s.iterations;
-  if (s.sequenceReplacements    !== undefined) state.sequenceReplacements    = s.sequenceReplacements;
-  if (s.image2imageReplacements !== undefined) state.image2imageReplacements = s.image2imageReplacements;
-  if (s.image2imageOverridePrompt !== undefined) state.image2imageOverridePrompt = s.image2imageOverridePrompt;
-  if (s.image2videoReplacements !== undefined) state.image2videoReplacements = s.image2videoReplacements;
-  if (s.image2videoOverridePrompt !== undefined) state.image2videoOverridePrompt = s.image2videoOverridePrompt;
-  // references replaced the old single refImageUrl; fall back to it for old sessions.
-  if (s.references !== undefined) state.references = cloneReferences(s.references);
-  else if (s.refImageUrl) state.references = cloneReferences({ images: [s.refImageUrl] });
-  if (s.faceDetailReplacements  !== undefined) state.faceDetailReplacements  = s.faceDetailReplacements;
-  state.faceSuperN = (s.faceSuperN !== undefined) ? s.faceSuperN : 1;
-  // Always reset first, so an older chat with no key doesn't inherit the
-  // previous chat's per-face prompts.
-  state.faceMultiPrompts = normalizeFaceMultiPrompts(s.faceMultiPrompts);
-  state.faceMultiMargin = clampFaceMultiMargin(s.faceMultiMargin);
-  if (s.autoFaceDetail          !== undefined) state.autoFaceDetail          = s.autoFaceDetail;
-  // Default OFF, like t2vMode: a mode that queues a video per shot mustn't leak in
-  // from whatever the previous chat had.
-  state.autoVideoSequence = !!s.autoVideoSequence;
-  // Default OFF too: it launches renders by itself.
-  state.videoStoryAuto = !!s.videoStoryAuto;
-  if (s.lastFaceDetailPrompt    !== undefined) state.lastFaceDetailPrompt    = s.lastFaceDetailPrompt;
-  if (s.lastVideoMeta           !== undefined) state.lastVideoMeta           = s.lastVideoMeta;
-  if (s.lastInpaintingPrompt    !== undefined) state.lastInpaintingPrompt    = s.lastInpaintingPrompt;
-  if (s.extraPrompt             !== undefined) state.extraPrompt             = s.extraPrompt;
-  if (s.currentDenoise          !== undefined) state.currentDenoise          = { ...DEFAULT_DENOISE, ...s.currentDenoise };
-  if (s.videoSettings           !== undefined) state.currentVideoSettings    = { ...DEFAULT_VIDEO_SETTINGS, ...s.videoSettings };
-  if (s.videoLock               !== undefined) state.videoLock               = s.videoLock;
-  if (s.videoSteps              !== undefined) state.currentVideoSteps        = s.videoSteps;
+  loadSettings(state, data.settings || {});
   state.iterationsFromSequence = false;
   updateHeaderStatus();
 

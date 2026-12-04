@@ -2,9 +2,9 @@
 // themselves live in commands/<area>.js.
 
 import { registry } from './commands/index.js';
-import { state, DEFAULT_DENOISE, newReferences } from './state.js';
+import { state, resetSettings } from './state.js';
 import { notifyCharacterSheetChanged } from './charsheet.js';
-import { DEFAULT_VIDEO_SETTINGS, escapeHtml, expandAliases } from './utils.js';
+import { escapeHtml, expandAliases } from './utils.js';
 import { messagesEl, addMessage, sendBtn } from './dom.js';
 import { persistDefaultMacro } from './commands/default_macro.js';
 
@@ -28,44 +28,12 @@ export function makeCommandHandler(deps) {
     notifyCharacterSheetChanged();
     state.fauxFullscreenEls.clear();
     document.body.style.overflow = '';
-    state.currentServer = null;
-    state.currentWorkflow = null;
-    state.currentFaceWorkflow = null;
-    state.currentUpscaleWorkflow = null;
-    state.currentImage2ImageWorkflow = null;
-    state.currentImage2VideoWorkflow = null;
-    state.currentText2VideoWorkflow = null;
-    state.t2vMode = false;
-    state.currentInpaintingWorkflow = null;
-    state.lastFaceDetailPrompt = null;
-    state.lastVideoMeta = null;
-    state.lastInpaintingPrompt = null;
-    state.extraPrompt = null;
-    state.currentResolution = { width: 1365, height: 768 };
-    state.currentGenerationSteps = null;
-    state.currentDenoise = { ...DEFAULT_DENOISE };
-    state.currentVideoSettings = { ...DEFAULT_VIDEO_SETTINGS };
-    state.videoLock = 'fps';
-    state.currentVideoSteps = null;
+    resetSettings(state);
     // One-shot seed pin (/getseed, or the right-click "Copy seed"): a new chat is a
     // clean slate, and a pin left over from the previous one would silently
     // reproduce its image here. restoreSession clears it for the same reason.
     state.reuseSeed = null;
-    state.iterations = 1;
     state.iterationsFromSequence = false;
-    state.sequenceReplacements = [];
-    state.image2imageReplacements = [];
-    state.image2imageOverridePrompt = null;
-    state.image2videoReplacements = [];
-    state.image2videoOverridePrompt = null;
-    state.references = newReferences();
-    state.faceDetailReplacements = [];
-    state.faceSuperN = 1;
-    state.faceMultiPrompts = [null, null, null, null];
-    state.faceMultiMargin = 20;
-    state.autoFaceDetail = false;
-    state.autoVideoSequence = false;
-    state.videoStoryAuto = false;
     // Recording is always on: start the new chat recording into a fresh
     // temporary name rather than continuing to append to the previous one.
     // Detach (without cancelling) any sequence run this tab was watching —

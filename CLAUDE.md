@@ -691,7 +691,17 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 - Health checks ensure container reliability
 
 ### Session State
-- When adding a new user-facing setting to `state` (`static/js/state.js`), consider whether it should persist with the chat session: if so, wire it into the session save/restore (`saveSession`/`restoreSession` in `chat.js`), the `/settings-save`/`/settings-restore` snapshot stack (`commands/session.js`), and the `newChat` reset — otherwise it will silently revert on reload.
+- A new user-facing setting is **one `setting(...)` descriptor in `SETTINGS`**
+  (`static/js/state.js`), plus a sample value in `tests/js/settings.test.js`. The initial
+  state, session save/restore, `/settings-save`/`/settings-restore` and `newChat` all loop
+  over that table; don't wire a setting into them by hand. See
+  `ADR/session-settings-table.md`.
+- `key` is the name in saved chats, so never rename one. `absent: 'reset'` stops a value
+  leaking into a loaded chat that lacks it; `copy` clones or normalises; `snapshot: false`
+  leaves it out of `/settings-save`.
+- Chat content (`sessionImages`, `videoStory`, `characterSheet`, …) is not a setting: it is
+  still wired into `doRecordSave`/`restoreSession` (`chat.js`) and `newChat`
+  (`commands.js`).
 
 ### Testing Strategy
 - Unit tests cover core application functions

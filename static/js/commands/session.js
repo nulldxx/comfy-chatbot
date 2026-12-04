@@ -1,8 +1,8 @@
 // The settings menu, snapshots, backup, summary and /clear.
 
 import { addMessage, inputEl, scrollBottom, messagesEl } from '../dom.js';
-import { escapeHtml, DEFAULT_VIDEO_SETTINGS } from '../utils.js';
-import { state, cloneReferences, DEFAULT_DENOISE } from '../state.js';
+import { escapeHtml } from '../utils.js';
+import { state, takeSnapshot, applySnapshot } from '../state.js';
 import { showChatSummary } from './chat_summary.js';
 
 // Declarative registry backing the /settings launcher menu. Each item runs an
@@ -152,41 +152,7 @@ export const sessionCommands = [
     help: 'push a snapshot of all generation settings (workflows, resolution, denoise, video settings, override prompts, replacements) onto an in-memory stack; pair with <code>/settings-restore</code> to bracket a macro so it leaves settings unchanged',
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
-      state.settingsStack.push({
-        workflow:                  state.currentWorkflow,
-        faceWorkflow:              state.currentFaceWorkflow,
-        upscaleWorkflow:           state.currentUpscaleWorkflow,
-        image2imageWorkflow:       state.currentImage2ImageWorkflow,
-        image2videoWorkflow:       state.currentImage2VideoWorkflow,
-        text2videoWorkflow:        state.currentText2VideoWorkflow,
-        t2vMode:                   state.t2vMode,
-        inpaintingWorkflow:        state.currentInpaintingWorkflow,
-        removalWorkflow:           state.currentRemovalWorkflow,
-        resolution:                state.currentResolution ? { ...state.currentResolution } : null,
-        generationSteps:           state.currentGenerationSteps,
-        iterations:                state.iterations,
-        currentDenoise:            { ...state.currentDenoise },
-        videoSettings:             { ...state.currentVideoSettings },
-        videoLock:                 state.videoLock,
-        videoSteps:                state.currentVideoSteps,
-        sequenceReplacements:      state.sequenceReplacements.slice(),
-        image2imageReplacements:   state.image2imageReplacements.slice(),
-        image2imageOverridePrompt: state.image2imageOverridePrompt,
-        image2videoReplacements:   state.image2videoReplacements.slice(),
-        image2videoOverridePrompt: state.image2videoOverridePrompt,
-        references:                cloneReferences(state.references),
-        faceDetailReplacements:    state.faceDetailReplacements.slice(),
-        faceSuperN:                state.faceSuperN,
-        faceMultiPrompts:          state.faceMultiPrompts.slice(),
-        faceMultiMargin:           state.faceMultiMargin,
-        autoFaceDetail:            state.autoFaceDetail,
-        autoVideoSequence:         state.autoVideoSequence,
-        videoStoryAuto:            state.videoStoryAuto,
-        lastFaceDetailPrompt:      state.lastFaceDetailPrompt,
-        lastVideoMeta:             state.lastVideoMeta,
-        lastInpaintingPrompt:      state.lastInpaintingPrompt,
-        extraPrompt:               state.extraPrompt,
-      });
+      state.settingsStack.push(takeSnapshot(state));
       addMessage('bot', `Settings snapshot saved (stack depth: ${state.settingsStack.length}).`);
     },
   },
@@ -202,48 +168,7 @@ export const sessionCommands = [
         addMessage('bot', '<span style="color:var(--danger)">⚠ Nothing to restore — settings stack is empty.</span>');
         return;
       }
-      const s = state.settingsStack.pop();
-      state.currentWorkflow             = s.workflow;
-      state.currentFaceWorkflow         = s.faceWorkflow;
-      state.currentUpscaleWorkflow      = s.upscaleWorkflow;
-      state.currentImage2ImageWorkflow  = s.image2imageWorkflow;
-      state.currentImage2VideoWorkflow  = s.image2videoWorkflow;
-      state.currentText2VideoWorkflow   = s.text2videoWorkflow;
-      // Guarded: a snapshot pushed before /t2v existed has no key, and treating
-      // that as `undefined` would silently disable the mode on restore.
-      if (s.t2vMode !== undefined) state.t2vMode = s.t2vMode;
-      state.currentInpaintingWorkflow   = s.inpaintingWorkflow;
-      state.currentRemovalWorkflow      = s.removalWorkflow;
-      state.currentResolution           = s.resolution;
-      state.currentGenerationSteps      = s.generationSteps;
-      state.iterations                  = s.iterations;
-      state.currentDenoise              = { ...DEFAULT_DENOISE, ...s.currentDenoise };
-      state.currentVideoSettings        = { ...DEFAULT_VIDEO_SETTINGS, ...s.videoSettings };
-      state.videoLock                   = s.videoLock;
-      if (s.videoSteps !== undefined) state.currentVideoSteps = s.videoSteps;
-      state.sequenceReplacements        = s.sequenceReplacements;
-      state.image2imageReplacements     = s.image2imageReplacements;
-      state.image2imageOverridePrompt   = s.image2imageOverridePrompt;
-      state.image2videoReplacements     = s.image2videoReplacements;
-      state.image2videoOverridePrompt   = s.image2videoOverridePrompt;
-      // Guarded: snapshots pushed before /references existed have no key — leave the
-      // current references untouched rather than clobbering them to empty.
-      if (s.references !== undefined) state.references = cloneReferences(s.references);
-      state.faceDetailReplacements      = s.faceDetailReplacements;
-      if (s.faceSuperN !== undefined) state.faceSuperN = s.faceSuperN;
-      // Guarded: snapshots pushed before the multi-face editor existed have no key.
-      if (s.faceMultiPrompts !== undefined) state.faceMultiPrompts = s.faceMultiPrompts.slice();
-      if (s.faceMultiMargin !== undefined) state.faceMultiMargin = s.faceMultiMargin;
-      state.autoFaceDetail              = s.autoFaceDetail;
-      // Guarded: snapshots pushed before /video-sequence-auto existed have no key.
-      if (s.autoVideoSequence !== undefined) state.autoVideoSequence = s.autoVideoSequence;
-      // Guarded: snapshots pushed before /video-story-auto existed have no key.
-      if (s.videoStoryAuto !== undefined) state.videoStoryAuto = s.videoStoryAuto;
-      state.lastFaceDetailPrompt        = s.lastFaceDetailPrompt;
-      // Guarded: snapshots pushed before the Clone button existed have no key.
-      if (s.lastVideoMeta !== undefined) state.lastVideoMeta = s.lastVideoMeta;
-      state.lastInpaintingPrompt        = s.lastInpaintingPrompt;
-      state.extraPrompt                 = s.extraPrompt;
+      applySnapshot(state, state.settingsStack.pop());
       deps.updateHeaderStatus();
       addMessage('bot', `Settings restored from snapshot (stack depth: ${state.settingsStack.length}).`);
     },
