@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import character_sheet as cs
 import generation_service as gs
+from generation_pipeline import GenerationRequest
 import image_store as image_store_module
 import persistence
 import seed_store
@@ -170,11 +171,14 @@ class CoreSizeTokenTests(unittest.TestCase):
         gs.jobs.pop("job-sz", None)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def _request(self, **fields):
+        return GenerationRequest("p", [], "srv", "linux", "i2i",
+                                 workflow_dir=self.wf_dir, **fields)
+
     def _run(self, template, **kw):
         (self.wf_dir / "i2i.json").write_text(template)
-        gs._run_generation_core("job-sz", gs._JobChannel(), threading.Event(), "p", [],
-                                "srv", "linux", "i2i", workflow_dir=self.wf_dir,
-                                input_image=self.src, **kw)
+        gs._run_generation_core("job-sz", gs._JobChannel(), threading.Event(),
+                                self._request(input_image=self.src, **kw))
         return self.submitted["workflow"]
 
     SIZED = ('{"1": {"class_type": "EmptyFlux2LatentImage", "inputs": '
@@ -199,9 +203,9 @@ class CoreSizeTokenTests(unittest.TestCase):
                '"vw": <VIDEO_WIDTH>, "image": "<INPUT_IMAGE>", "t": "<PROMPT>"}}}')
         (self.wf_dir / "i2i.json").write_text(tpl)
         with self.assertRaises(ValueError) as ctx:
-            gs._run_generation_core("job-sz", gs._JobChannel(), threading.Event(), "p", [],
-                                    "srv", "linux", "i2i", workflow_dir=self.wf_dir,
-                                    input_image=self.src, out_width=64, out_height=64)
+            gs._run_generation_core(
+                "job-sz", gs._JobChannel(), threading.Event(),
+                self._request(input_image=self.src, out_width=64, out_height=64))
         self.assertIn("<VIDEO_WIDTH>", str(ctx.exception))
 
 
@@ -220,20 +224,19 @@ class RunCharacterSheetTests(unittest.TestCase):
         self.patcher.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _core(self, job_id, channel, cancel_event, prompt, loras, *a, **kw):
-        self.calls.append((prompt, kw))
+    def _core(self, job_id, channel, cancel_event, request):
+        self.calls.append((request.prompt, request))
         name = f"panel_{len(self.calls)}.png"
-        Image.new("RGB", (kw["out_width"], kw["out_height"]), (200, 0, 0)).save(self.images / name)
+        Image.new("RGB", (request.out_width, request.out_height), (200, 0, 0)).save(self.images / name)
         return [f"/images/{name}"]
 
     def _start(self, panels, compose=True, core=None):
         with patch.object(gs, "_run_generation_core", side_effect=core or self._core), \
              patch.object(gs.threading, "Thread") as thread:
-            job_id = gs.start_character_sheet_job(
-                self.src, panels, compose, "srv:1", "linux", "klein.json",
-                workflow_dir=Path("/x"), denoise=1.0)
-            gs.run_character_sheet(*thread.call_args.kwargs["args"],
-                                   **thread.call_args.kwargs["kwargs"])
+            shared = GenerationRequest("", [], "srv:1", "linux", "klein.json",
+                                       workflow_dir=Path("/x"), denoise=1.0)
+            job_id = gs.start_character_sheet_job(shared, self.src, panels, compose)
+            gs.run_character_sheet(*thread.call_args.kwargs["args"])
         events = [json.loads(m) for m in gs.jobs[job_id]["channel"].snapshot()]
         return job_id, events
 
@@ -246,9 +249,9 @@ class RunCharacterSheetTests(unittest.TestCase):
         panels = [self._panel("portrait", cached), self._panel("front"), self._panel("smile")]
         job_id, events = self._start(panels)
         self.assertEqual([c[0] for c in self.calls], ["front prompt", "smile prompt"])
-        self.assertEqual((self.calls[0][1]["out_width"], self.calls[0][1]["out_height"]), (768, 1920))
-        self.assertEqual(self.calls[0][1]["input_image"], self.src)
-        self.assertEqual(self.calls[0][1]["denoise"], 1.0)
+        self.assertEqual((self.calls[0][1].out_width, self.calls[0][1].out_height), (768, 1920))
+        self.assertEqual(self.calls[0][1].input_image, self.src)
+        self.assertEqual(self.calls[0][1].denoise, 1.0)
         self.assertEqual([e["key"] for e in events if e["type"] == "panel"], ["front", "smile"])
         done = [e for e in events if e["type"] == "done"][0]
         self.assertEqual(done["panels"]["portrait"], "/images/old_portrait.png")
@@ -269,19 +272,19 @@ class RunCharacterSheetTests(unittest.TestCase):
         self.assertEqual(list(self.images.glob("*charsheet*")), [])
 
     def test_cancel_between_panels(self):
-        def core(job_id, channel, cancel_event, *a, **kw):
+        def core(job_id, channel, cancel_event, request):
             cancel_event.set()
-            return self._core(job_id, channel, cancel_event, *a, **kw)
+            return self._core(job_id, channel, cancel_event, request)
         job_id, events = self._start([self._panel("front"), self._panel("side")], core=core)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(gs.jobs[job_id]["status"], "cancelled")
         self.assertEqual(list(self.images.glob("*charsheet*")), [])
 
     def test_error_reports_panels_done_so_far(self):
-        def core(job_id, channel, cancel_event, prompt, *a, **kw):
-            if prompt.startswith("side"):
+        def core(job_id, channel, cancel_event, request):
+            if request.prompt.startswith("side"):
                 raise RuntimeError("comfy down")
-            return self._core(job_id, channel, cancel_event, prompt, *a, **kw)
+            return self._core(job_id, channel, cancel_event, request)
         job_id, events = self._start([self._panel("front"), self._panel("side")], core=core)
         err = [e for e in events if e["type"] == "error"][0]
         self.assertIn("front", err["panels"])
@@ -323,21 +326,21 @@ class CharacterSheetRouteTests(unittest.TestCase):
     def test_happy_path(self):
         resp = self._post()
         self.assertEqual(resp.status_code, 200)
-        args, kwargs = self.start.call_args
-        source, panels, compose = args[0], args[1], args[2]
+        args, _ = self.start.call_args
+        shared, source, panels, compose = args
         self.assertEqual(source.name, "src.png")
         self.assertTrue(compose)
         self.assertEqual(panels[0]["prompt"], "p")
         self.assertEqual(panels[0]["loras"][0][0], "x")
         self.assertIsNone(panels[0]["cached"])
         self.assertEqual(panels[1]["cached"].name, "front.png")
-        self.assertEqual(kwargs["denoise"], 1.0)
-        self.assertEqual(kwargs["workflow_dir"], app_module.COMFY_IMAGE2IMAGE_DIR)
+        self.assertEqual(shared.denoise, 1.0)
+        self.assertEqual(shared.workflow_dir, app_module.COMFY_IMAGE2IMAGE_DIR)
 
     def test_missing_cached_file_is_regenerated(self):
         resp = self._post(panels=[{"key": "front", "prompt": "f", "cached": "/images/gone.png"}])
         self.assertEqual(resp.status_code, 200)
-        self.assertIsNone(self.start.call_args.args[1][0]["cached"])
+        self.assertIsNone(self.start.call_args.args[2][0]["cached"])
 
     def test_bad_cached_name_is_rejected(self):
         resp = self._post(panels=[{"key": "front", "prompt": "f", "cached": "/images/bad name.png"}])

@@ -50,6 +50,7 @@ from config import (
     REFERENCE_MAX_FILES,
     SECRET_KEY, USERNAME, VIDEO_EXTS,
 )
+from generation_pipeline import GenerationRequest, ReferenceSet, VideoSpec
 from generation_service import (
     TERMINAL_STATUSES,
     cancel_auto_purge, apply_sequence_replacements, get_last_seed, get_last_sent_workflow, jobs, jobs_lock,
@@ -1057,12 +1058,12 @@ def api_generate():
     # and keep its place in mtime-ordered reviews/slideshow.
     preserve_mtime_from = (data.get("preserve_mtime_from") or "").strip() or None
 
-    job_id = start_generation_job(
+    job_id = start_generation_job(GenerationRequest(
         prompt, loras, server_address, server_os, workflow_name,
         workflow_dir=COMFY_GENERATION_DIR,
         width=width, height=height, steps=steps, preserve_mtime_from=preserve_mtime_from,
         seed=seed, track_seed=True,
-    )
+    ))
     return jsonify({"job_id": job_id})
 
 
@@ -1254,19 +1255,15 @@ def api_face_detail():
     if err:
         return err
 
-    if count and count > 1:
-        job_id = start_face_detail_super_job(
-            prompt, loras, server_address, server_os, workflow_name, count,
-            workflow_dir=COMFY_FACEDETAILER_DIR, input_image=image_path,
-            preserve_mtime_from=safe, denoise=denoise,
-        )
-        return jsonify({"job_id": job_id})
-
-    job_id = start_generation_job(
+    generation = GenerationRequest(
         prompt, loras, server_address, server_os, workflow_name,
         workflow_dir=COMFY_FACEDETAILER_DIR, input_image=image_path,
         preserve_mtime_from=safe, denoise=denoise,
     )
+    if count and count > 1:
+        job_id = start_face_detail_super_job(generation, count)
+    else:
+        job_id = start_generation_job(generation)
     return jsonify({"job_id": job_id})
 
 
@@ -1342,13 +1339,12 @@ def api_face_detail_multi():
             return err
         resolved.append({"prompt": face["prompt"], "loras": face["loras"], "mask": mask_path})
 
-    job_id = start_face_detail_multi_job(
-        resolved, image_path, margin,
-        data.get("server") or COMFY_SERVER,
-        data.get("server_os") or COMFY_SERVER_OS,
-        workflow_name,
+    shared = GenerationRequest(
+        "", [], data.get("server") or COMFY_SERVER,
+        data.get("server_os") or COMFY_SERVER_OS, workflow_name,
         workflow_dir=COMFY_FACEDETAILER_DIR, denoise=denoise,
     )
+    job_id = start_face_detail_multi_job(shared, resolved, image_path, margin)
     return jsonify({"job_id": job_id})
 
 
@@ -1410,13 +1406,12 @@ def api_character_sheet():
     if err:
         return err
 
-    job_id = start_character_sheet_job(
-        image_path, parsed, compose,
-        data.get("server") or COMFY_SERVER,
-        data.get("server_os") or COMFY_SERVER_OS,
-        workflow_name,
+    shared = GenerationRequest(
+        "", [], data.get("server") or COMFY_SERVER,
+        data.get("server_os") or COMFY_SERVER_OS, workflow_name,
         workflow_dir=COMFY_IMAGE2IMAGE_DIR, denoise=1.0,
     )
+    job_id = start_character_sheet_job(shared, image_path, parsed, compose)
     return jsonify({"job_id": job_id})
 
 
@@ -1455,11 +1450,11 @@ def api_upscale():
     if err:
         return err
 
-    job_id = start_generation_job(
+    job_id = start_generation_job(GenerationRequest(
         "", [], server_address, server_os, workflow_name,
         workflow_dir=COMFY_UPSCALER_DIR, input_image=image_path,
         preserve_mtime_from=safe, denoise=denoise,
-    )
+    ))
     return jsonify({"job_id": job_id})
 
 
@@ -1502,16 +1497,16 @@ def api_image2image():
     if err:
         return err
 
-    job_id = start_generation_job(
+    job_id = start_generation_job(GenerationRequest(
         prompt, loras, server_address, server_os, workflow_name,
         workflow_dir=COMFY_IMAGE2IMAGE_DIR, input_image=image_path,
         preserve_mtime_from=safe, denoise=denoise,
-    )
+    ))
     return jsonify({"job_id": job_id})
 
 
 def _resolve_references(data):
-    """Resolve the /references table payload into start_generation_job kwargs.
+    """Resolve the /references table payload into a ReferenceSet.
 
     The client sends a ``references`` object (MiniMax H3 R2V): ``images`` (up to 9
     gallery image URLs), ``videos`` (up to 3 gallery or uploaded /references-file video
@@ -1521,8 +1516,8 @@ def _resolve_references(data):
     _run_generation_core fills or strips per the workflow's placeholders.
 
     A reference video is ONE file with two tracks, not two files: its URL is resolved
-    once, as a video, and the same Path is written into ``input_reference_videos`` and
-    ``input_reference_video_audios`` according to that slot's flags. Downstream, "the
+    once, as a video, and the same Path is written into ``videos`` and
+    ``video_audios`` according to that slot's flags. Downstream, "the
     same Path in both" means the clip uploads to ComfyUI once and both tracks are used;
     one side None means only that track is wanted. A slot with both flags off is
     inactive and never resolved at all. An absent ``videoTracks`` key (a stale browser
@@ -1532,12 +1527,12 @@ def _resolve_references(data):
     — returning a 400 rather than submitting an over-budget job. A video charges once
     per track it feeds, so a both-tracks clip costs 2.
 
-    Returns (kwargs_dict, None) on success or ({}, error_response) on failure.
+    Returns (ReferenceSet, None) on success or (None, error_response) on failure.
     """
     refs = data.get("references") or {}
     slot_specs = [
-        ("images", "input_reference_images", IMAGE_EXTS, 9),
-        ("audios", "input_reference_audios", AUDIO_EXTS, 3),
+        ("images", IMAGE_EXTS, 9),
+        ("audios", AUDIO_EXTS, 3),
     ]
     videos_in = list((refs.get("videos") or [])[:3])
     tracks_in = refs.get("videoTracks")
@@ -1553,27 +1548,27 @@ def _resolve_references(data):
 
     total = sum(
         sum(1 for url in (refs.get(key) or [])[:cap] if url)
-        for key, _, _, cap in slot_specs
+        for key, _, cap in slot_specs
     )
     total += sum(sum(_tracks(i, url)) for i, url in enumerate(videos_in))
     if total > REFERENCE_MAX_FILES:
-        return {}, (jsonify({
+        return None, (jsonify({
             "error": f"Too many reference files ({total}); "
                      f"the limit is {REFERENCE_MAX_FILES} in total."
         }), 400)
 
-    kwargs: dict[str, list] = {kw: [None] * cap for _, kw, _, cap in slot_specs}
-    kwargs["input_reference_videos"] = [None] * 3
-    kwargs["input_reference_video_audios"] = [None] * 3
+    slots: dict[str, list] = {key: [None] * cap for key, _, cap in slot_specs}
+    slots["videos"] = [None] * 3
+    slots["video_audios"] = [None] * 3
 
-    for key, kw, exts, cap in slot_specs:
+    for key, exts, cap in slot_specs:
         for i, url in enumerate((refs.get(key) or [])[:cap]):
             if not url:
                 continue
             path, err = resolve_reference(url, exts)
             if err:
-                return {}, err
-            kwargs[kw][i] = path
+                return None, err
+            slots[key][i] = path
 
     for i, url in enumerate(videos_in):
         use_video, use_audio = _tracks(i, url)
@@ -1581,13 +1576,13 @@ def _resolve_references(data):
             continue
         path, err = resolve_reference(url, VIDEO_EXTS)
         if err:
-            return {}, err
+            return None, err
         if use_video:
-            kwargs["input_reference_videos"][i] = path
+            slots["videos"][i] = path
         if use_audio:
-            kwargs["input_reference_video_audios"][i] = path
+            slots["video_audios"][i] = path
 
-    return kwargs, None
+    return ReferenceSet(**slots), None
 
 
 @app.route("/api/image2video", methods=["POST"])
@@ -1623,7 +1618,7 @@ def api_image2video():
     # Reference assets from the /references table (image slots for the LTX face-ID
     # <REFERENCE_IMAGE_1>, plus the MiniMax H3 R2V video/audio slots). See run_generation
     # for how each is filled or stripped per the workflow's placeholders.
-    ref_kwargs, err = _resolve_references(data)
+    references, err = _resolve_references(data)
     if err:
         return err
 
@@ -1665,16 +1660,15 @@ def api_image2video():
     # Unlike image2image/upscale/face-detail, image2video does not replace its
     # source — the original image is kept alongside the new video — so the video
     # gets its own (newest) mtime rather than inheriting the source's position.
-    job_id = start_generation_job(
+    job_id = start_generation_job(GenerationRequest(
         prompt, [], server_address, server_os, workflow_name,
         workflow_dir=COMFY_IMAGE2VIDEO_DIR, input_image=image_path,
         input_last_frame=last_frame_path,
         steps=steps, seed=seed, track_seed=True,
-        duration=vs["duration"], frames=vs["frames"], fps=vs["fps"],
-        video_width=vs["video_width"], video_height=vs["video_height"],
+        video=VideoSpec.from_settings(vs),
         disabled_optimizations=disabled_opts,
-        **ref_kwargs,
-    )
+        references=references,
+    ))
     return jsonify({"job_id": job_id})
 
 
@@ -1698,7 +1692,7 @@ def api_text2video():
 
     # Reference assets (see api_image2video). A text2video template using
     # <REFERENCE_IMAGE_1> has no source image to fall back on, so it needs one supplied.
-    ref_kwargs, err = _resolve_references(data)
+    references, err = _resolve_references(data)
     if err:
         return err
 
@@ -1734,15 +1728,14 @@ def api_text2video():
     if err:
         return err
 
-    job_id = start_generation_job(
+    job_id = start_generation_job(GenerationRequest(
         prompt, [], server_address, server_os, workflow_name,
         workflow_dir=COMFY_TEXT2VIDEO_DIR,
         steps=steps, seed=seed, track_seed=True,
-        duration=vs["duration"], frames=vs["frames"], fps=vs["fps"],
-        video_width=vs["video_width"], video_height=vs["video_height"],
+        video=VideoSpec.from_settings(vs),
         disabled_optimizations=disabled_opts,
-        **ref_kwargs,
-    )
+        references=references,
+    ))
     return jsonify({"job_id": job_id})
 
 
@@ -1805,14 +1798,14 @@ def api_inpaint():
     if err:
         return err
 
-    job_id = start_generation_job(
+    job_id = start_generation_job(GenerationRequest(
         prompt, loras, server_address, server_os, workflow_name,
         workflow_dir=COMFY_INPAINTING_DIR,
         input_image=draw_path or image_path, input_mask=mask_path,
         preserve_mtime_from=safe,
         denoise=denoise,
         cleanup_input_image=draw_path is not None,
-    )
+    ))
     return jsonify({"job_id": job_id})
 
 
@@ -1854,12 +1847,12 @@ def api_remove():
     if err:
         return err
 
-    job_id = start_generation_job(
+    job_id = start_generation_job(GenerationRequest(
         "", [], server_address, server_os, workflow_name,
         workflow_dir=COMFY_REMOVAL_DIR,
         input_image=image_path, input_mask=mask_path,
         preserve_mtime_from=safe,
-    )
+    ))
     return jsonify({"job_id": job_id})
 
 
@@ -2015,7 +2008,7 @@ def _parse_sequence_auto(data, video):
         disabled_opts, err = _parse_video_opts(vid)
         if err:
             return None, err
-        ref_kwargs, err = _resolve_references(vid)
+        references, err = _resolve_references(vid)
         if err:
             return None, err
         auto["video"] = {
@@ -2024,7 +2017,7 @@ def _parse_sequence_auto(data, video):
             **vs,
             "steps": steps,
             "disabled_optimizations": disabled_opts,
-            "references": ref_kwargs,
+            "references": references,
             "audio": vid.get("audio") is not False,
             "override_prompt": (vid.get("overridePrompt") or "").strip() or None,
             "replacements": _parse_replacement_pairs(vid.get("replacements")),
@@ -2184,12 +2177,12 @@ def _parse_batch_run(data):
         disabled_opts, err = _parse_video_opts(video_in)
         if err:
             return None, err
-        ref_kwargs, err = _resolve_references(video_in)
+        references, err = _resolve_references(video_in)
         if err:
             return None, err
         settings["video"] = {**vs, "steps": video_steps,
                              "disabled_optimizations": disabled_opts,
-                             "references": ref_kwargs}
+                             "references": references}
 
     if "face-detail" in kinds:
         denoise, err = _parse_denoise(face_in)

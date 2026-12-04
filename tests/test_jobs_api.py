@@ -13,6 +13,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import generation_service as gs
+from generation_pipeline import GenerationRequest, VideoSpec
 from app import app
 
 
@@ -243,10 +244,10 @@ class StartGenerationJobMetadataTests(_JobsFixture):
         # Patch run_generation so no thread actually runs.
         from unittest.mock import patch
         with patch.object(gs, "run_generation"):
-            jid = gs.start_generation_job(
+            jid = gs.start_generation_job(GenerationRequest(
                 "a cat dancing", [], "host:8188", "linux", "wan22_14B_i2v.json",
-                duration=5.0, frames=120, fps=24, video_width=1280, video_height=720,
-            )
+                video=VideoSpec(duration=5.0, frames=120, fps=24, width=1280, height=720),
+            ))
         rec = gs.jobs[jid]
         self.assertEqual(rec["kind"], "video")
         self.assertEqual(rec["workflow_name"], "wan22_14B_i2v.json")
@@ -255,9 +256,9 @@ class StartGenerationJobMetadataTests(_JobsFixture):
     def test_classifies_image_when_no_video_settings(self):
         from unittest.mock import patch
         with patch.object(gs, "run_generation"):
-            jid = gs.start_generation_job(
+            jid = gs.start_generation_job(GenerationRequest(
                 "portrait of a person", [], "host:8188", "linux", "sdxl.json",
-            )
+            ))
         self.assertEqual(gs.jobs[jid]["kind"], "image")
 
 

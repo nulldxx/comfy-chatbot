@@ -17,6 +17,7 @@ import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import generation_service as gs
+from generation_pipeline import GenerationRequest, ReferenceSet, VideoSpec
 import seed_store
 from prompt_builders import build_video_prompt
 import shutil
@@ -25,6 +26,13 @@ import shutil
 def _drain(channel):
     """Collect all messages from a _JobChannel's event log."""
     return [json.loads(m) for m in channel.snapshot()]
+
+
+VIDEO = VideoSpec(duration=2, frames=48, fps=24, width=1280, height=720)
+
+
+def _request(prompt, **fields):
+    return GenerationRequest(prompt, [], "http://s", "linux", "wf", **fields)
 
 
 class AutoPurgeTimerTests(unittest.TestCase):
@@ -87,7 +95,7 @@ class RunGenerationWrapperTests(unittest.TestCase):
     def test_wrapper_emits_done_with_images(self):
         job_id = self._make_job()
         with patch.object(gs, "_run_generation_core", return_value=["/images/a.png", "/images/b.png"]):
-            gs.run_generation(job_id, "a cat", [], "http://s", "linux", "wf")
+            gs.run_generation(job_id, _request("a cat"))
         done = [m for m in _drain(gs.jobs[job_id]["channel"]) if m["type"] == "done"][0]
         self.assertEqual(done["images"], ["/images/a.png", "/images/b.png"])
         self.assertEqual(gs.jobs[job_id]["status"], "done")
@@ -97,13 +105,13 @@ class RunGenerationWrapperTests(unittest.TestCase):
         from ComfyServer import JobCancelled
         job_id = self._make_job()
         with patch.object(gs, "_run_generation_core", side_effect=JobCancelled()):
-            gs.run_generation(job_id, "a cat", [], "http://s", "linux", "wf")
+            gs.run_generation(job_id, _request("a cat"))
         self.assertEqual(gs.jobs[job_id]["status"], "cancelled")
 
     def test_wrapper_error(self):
         job_id = self._make_job()
         with patch.object(gs, "_run_generation_core", side_effect=ValueError("boom")):
-            gs.run_generation(job_id, "a cat", [], "http://s", "linux", "wf")
+            gs.run_generation(job_id, _request("a cat"))
         err = [m for m in _drain(gs.jobs[job_id]["channel"]) if m["type"] == "error"][0]
         self.assertEqual(err["message"], "boom")
         self.assertEqual(gs.jobs[job_id]["status"], "error")
@@ -191,8 +199,8 @@ class CoreSeedRecordingTests(unittest.TestCase):
     def _run(self, **kwargs):
         return gs._run_generation_core(
             self.job_id, self.channel, threading.Event(),
-            "a cat", [], "127.0.0.1:8188", "unix", "t2i",
-            workflow_dir=self.wf_dir, **kwargs,
+            GenerationRequest("a cat", [], "127.0.0.1:8188", "unix", "t2i",
+                              workflow_dir=self.wf_dir, **kwargs),
         )
 
     def _recorded(self, urls):
@@ -277,8 +285,8 @@ class RunSequenceRunTests(unittest.TestCase):
         job_id = self._make_job()
         appended = []
 
-        def fake_core(jid, channel, cancel, prompt, loras, *a, **k):
-            return [f"/images/{prompt.replace(' ', '_')}.png"]
+        def fake_core(jid, channel, cancel, request, **k):
+            return [f"/images/{request.prompt.replace(' ', '_')}.png"]
 
         with patch.object(gs, "generate_prompt_sequence", return_value=["a cat", "a dog"]), \
              patch.object(gs, "_run_generation_core", side_effect=fake_core), \
@@ -308,7 +316,7 @@ class RunSequenceRunTests(unittest.TestCase):
     def test_shot_event_precedes_each_image_with_prompt(self):
         job_id = self._make_job()
         with patch.object(gs, "generate_prompt_sequence", return_value=["a cat", "a dog"]), \
-             patch.object(gs, "_run_generation_core", side_effect=lambda jid, ch, c, p, loras, *a, **k: [f"/images/{p.replace(' ', '_')}.png"]), \
+             patch.object(gs, "_run_generation_core", side_effect=lambda jid, ch, c, r, **k: [f"/images/{r.prompt.replace(' ', '_')}.png"]), \
              patch.object(gs, "append_session_image"):
             gs.run_sequence_run(job_id, "x", 2, [], video=False, gen_settings=self._settings())
         msgs = _drain(gs.jobs[job_id]["channel"])
@@ -341,8 +349,8 @@ class RunSequenceRunTests(unittest.TestCase):
         job_id = self._make_job()
         attempts = {"bad": 0}
 
-        def core(jid, channel, cancel, prompt, loras, *a, **k):
-            if prompt == "bad":
+        def core(jid, channel, cancel, request, **k):
+            if request.prompt == "bad":
                 attempts["bad"] += 1
                 if attempts["bad"] == 1:
                     gs.jobs[job_id]["retry"].set()  # user hits retry while paused
@@ -368,7 +376,7 @@ class RunSequenceRunTests(unittest.TestCase):
         job_id = self._make_job()
         appended = []
 
-        def core(jid, channel, cancel, prompt, loras, *a, **k):
+        def core(jid, channel, cancel, request, **k):
             gs.jobs[job_id]["cancel"].set()
             return ["/images/a.png"]
 
@@ -434,8 +442,8 @@ class RunSequenceRunTests(unittest.TestCase):
         job_id = self._make_job()
         seen_prompts = []
 
-        def fake_core(jid, channel, cancel, prompt, loras, *a, **k):
-            seen_prompts.append(prompt)
+        def fake_core(jid, channel, cancel, request, **k):
+            seen_prompts.append(request.prompt)
             return ["/images/a.png"]
 
         settings = self._settings()
@@ -455,8 +463,8 @@ class RunSequenceRunTests(unittest.TestCase):
         job_id = self._make_job()
         seen_prompts = []
 
-        def fake_core(jid, channel, cancel, prompt, loras, *a, **k):
-            seen_prompts.append(prompt)
+        def fake_core(jid, channel, cancel, request, **k):
+            seen_prompts.append(request.prompt)
             return ["/images/a.png"]
 
         with patch.object(gs, "generate_prompt_sequence", return_value=["a cat"]), \
@@ -474,8 +482,8 @@ class RunSequenceRunTests(unittest.TestCase):
         job_id = self._make_job()
         persisted = []
 
-        def core(jid, channel, cancel, prompt, loras, *a, **k):
-            if prompt == "bad":
+        def core(jid, channel, cancel, request, **k):
+            if request.prompt == "bad":
                 gs.jobs[job_id]["cancel"].set()  # user cancels the run while paused
                 raise ValueError("boom")
             return ["/images/ok.png"]
@@ -512,10 +520,7 @@ class RunSequenceRunTests(unittest.TestCase):
             "workflow": "vid", "workflow_dir": Path("/wf/i2v"),
             "duration": 5.0, "frames": 125, "fps": 25, "video_width": 960, "video_height": 540,
             "steps": 8, "disabled_optimizations": {"sage"},
-            "references": {"input_reference_images": [None] * 9,
-                           "input_reference_audios": [None] * 3,
-                           "input_reference_videos": [None] * 3,
-                           "input_reference_video_audios": [None] * 3},
+            "references": ReferenceSet(),
             "audio": True, "override_prompt": None, "replacements": [],
         }
         auto.update(overrides)
@@ -525,11 +530,11 @@ class RunSequenceRunTests(unittest.TestCase):
 
     def _core(self, calls, fail=None):
         """A fake generation core that tells the stages apart by workflow name."""
-        def core(jid, channel, cancel, prompt, loras, server, server_os, workflow, **k):
-            calls.append((workflow, prompt, k))
+        def core(jid, channel, cancel, request, **k):
+            calls.append((request.workflow_name, request.prompt, request))
             if fail:
-                fail(workflow)
-            return list(self.OUTPUTS[workflow])
+                fail(request.workflow_name)
+            return list(self.OUTPUTS[request.workflow_name])
         return core
 
     def _run_auto(self, core, auto, video=True, prompt=None, append=None):
@@ -556,9 +561,9 @@ class RunSequenceRunTests(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], ["wf", "face"])
         _, face_prompt, k = calls[1]
         self.assertEqual(face_prompt, "a woman's face, smiling")
-        self.assertEqual(k["input_image"].name, "still.png")
-        self.assertEqual(k["preserve_mtime_from"], "still.png")
-        self.assertEqual(k["denoise"], 0.4)
+        self.assertEqual(k.input_image.name, "still.png")
+        self.assertEqual(k.preserve_mtime_from, "still.png")
+        self.assertEqual(k.denoise, 0.4)
         self.assertEqual([m["url"] for m in msgs if m["type"] == "image"], ["/images/detailed.png"])
         self.assertFalse(still_exists)
         forget.assert_called_once_with("still.png")
@@ -582,12 +587,12 @@ class RunSequenceRunTests(unittest.TestCase):
         msgs, _, _ = self._run_auto(self._core(calls), {"face": self.FACE_AUTO, "video": self._video_auto()})
         self.assertEqual([c[0] for c in calls], ["wf", "face", "vid"])
         _, v_prompt, k = calls[2]
-        self.assertEqual(k["input_image"].name, "detailed.png")
+        self.assertEqual(k.input_image.name, "detailed.png")
         self.assertEqual(v_prompt, build_video_prompt(self.STILL_PROMPT, {
             "description": "she waves", "soundscape": "birdsong", "music": ""}))
-        self.assertEqual((k["frames"], k["fps"], k["steps"]), (125, 25, 8))
-        self.assertEqual(k["disabled_optimizations"], {"sage"})
-        self.assertEqual(k["input_reference_images"], [None] * 9)
+        self.assertEqual((k.video.frames, k.video.fps, k.steps), (125, 25, 8))
+        self.assertEqual(k.disabled_optimizations, {"sage"})
+        self.assertEqual(k.references, ReferenceSet())
 
         shots = [m for m in msgs if m["type"] == "shot"]
         self.assertEqual([s.get("stage") for s in shots], [None, "image2video"])
@@ -803,13 +808,12 @@ class ReferenceImageMappingTests(unittest.TestCase):
         with patch.object(gs, "ComfyServer", return_value=server):
             with self.assertRaises(JobCancelled):
                 gs._run_generation_core(
-                    job_id, job["channel"], job["cancel"], "p", [],
-                    "http://s", "linux", "wf", workflow_dir=Path(tmpdir),
-                    input_image=Path("/src/first.png"),
-                    input_reference_images=[ref_image_1],
-                    duration=2, frames=48, fps=24,
-                    video_width=1280, video_height=720,
-                )
+                    job_id, job["channel"], job["cancel"], GenerationRequest(
+                        "p", [], "http://s", "linux", "wf", workflow_dir=Path(tmpdir),
+                        input_image=Path("/src/first.png"),
+                        references=ReferenceSet(images=[ref_image_1]),
+                        video=VIDEO,
+                    ))
         return captured["workflow"], server
 
     def test_pinned_reference_uploaded_separately(self):
@@ -851,12 +855,12 @@ class ReferenceImageMappingTests(unittest.TestCase):
             with patch.object(gs, "ComfyServer", return_value=server):
                 with self.assertRaises(ValueError) as ctx:
                     gs._run_generation_core(
-                        job_id, job["channel"], job["cancel"], "p", [],
-                        "http://s", "linux", "wf", workflow_dir=Path(tmp),
-                        input_image=None, input_reference_images=[None],
-                        duration=2, frames=48, fps=24,
-                        video_width=1280, video_height=720,
-                    )
+                        job_id, job["channel"], job["cancel"], GenerationRequest(
+                            "p", [], "http://s", "linux", "wf", workflow_dir=Path(tmp),
+                            input_image=None,
+                            references=ReferenceSet(images=[None]),
+                            video=VIDEO,
+                        ))
             self.assertIn("REFERENCE_IMAGE_1", str(ctx.exception))
             server.submit_workflow.assert_not_called()
 
@@ -897,14 +901,11 @@ class ReferenceImageMappingTests(unittest.TestCase):
             with patch.object(gs, "ComfyServer", return_value=server):
                 with self.assertRaises(JobCancelled):
                     gs._run_generation_core(
-                        job_id, job["channel"], job["cancel"], "p", [],
-                        "http://s", "linux", "wf", workflow_dir=Path(tmp),
-                        input_reference_images=[Path("/src/a.png"), Path("/src/b.png"), None],
-                        input_reference_videos=[Path("/src/c.mp4"), None, None],
-                        input_reference_video_audios=[Path("/src/c.mp4"), None, None],
-                        duration=2, frames=48, fps=24,
-                        video_width=1280, video_height=720,
-                    )
+                        job_id, job["channel"], job["cancel"], GenerationRequest(
+                            "p", [], "http://s", "linux", "wf", workflow_dir=Path(tmp),
+                            references=ReferenceSet(images=[Path("/src/a.png"), Path("/src/b.png"), None], videos=[Path("/src/c.mp4"), None, None], video_audios=[Path("/src/c.mp4"), None, None]),
+                            video=VIDEO,
+                        ))
         wf = captured["workflow"]
         # Supplied images 1 & 2 wired; both video loaders hold the same clip; the
         # absent image 3 / standalone audio loaders stripped.
@@ -961,12 +962,11 @@ class ReferenceImageMappingTests(unittest.TestCase):
             with patch.object(gs, "ComfyServer", return_value=server):
                 with self.assertRaises(JobCancelled):
                     gs._run_generation_core(
-                        job_id, job["channel"], job["cancel"], "p", [],
-                        "http://s", "linux", "wf", workflow_dir=Path(tmp),
-                        duration=2, frames=48, fps=24,
-                        video_width=1280, video_height=720,
-                        disabled_optimizations=disabled,
-                    )
+                        job_id, job["channel"], job["cancel"], GenerationRequest(
+                            "p", [], "http://s", "linux", "wf", workflow_dir=Path(tmp),
+                            video=VIDEO,
+                            disabled_optimizations=disabled,
+                        ))
         return captured["workflow"]
 
     def test_disabled_optimisation_is_removed_and_rewired(self):
@@ -1016,9 +1016,9 @@ class ReferenceImageMappingTests(unittest.TestCase):
             with patch.object(gs, "ComfyServer", return_value=server):
                 with self.assertRaises(JobCancelled):
                     gs._run_generation_core(
-                        job_id, job["channel"], job["cancel"], "p", [],
-                        "http://s", "linux", workflow_name, workflow_dir=Path(tmp),
-                    )
+                        job_id, job["channel"], job["cancel"], GenerationRequest(
+                            "p", [], "http://s", "linux", workflow_name, workflow_dir=Path(tmp),
+                        ))
         return captured["workflow"]
 
     def test_unsuffixed_name_submits_the_first_alternate(self):
@@ -1073,13 +1073,11 @@ class ReferenceImageMappingTests(unittest.TestCase):
             with patch.object(gs, "ComfyServer", return_value=server):
                 with self.assertRaises(JobCancelled):
                     gs._run_generation_core(
-                        job_id, job["channel"], job["cancel"], "p", [],
-                        "http://s", "linux", "wf", workflow_dir=Path(tmp),
-                        input_reference_videos=[video, None, None],
-                        input_reference_video_audios=[audio, None, None],
-                        duration=2, frames=48, fps=24,
-                        video_width=1280, video_height=720,
-                    )
+                        job_id, job["channel"], job["cancel"], GenerationRequest(
+                            "p", [], "http://s", "linux", "wf", workflow_dir=Path(tmp),
+                            references=ReferenceSet(videos=[video, None, None], video_audios=[audio, None, None]),
+                            video=VIDEO,
+                        ))
         return captured["workflow"], server
 
     def test_single_node_video_only_drops_audio_link(self):
@@ -1146,12 +1144,11 @@ class ReferenceImageMappingTests(unittest.TestCase):
             with patch.object(gs, "ComfyServer", return_value=server):
                 with self.assertRaises(ValueError) as ctx:
                     gs._run_generation_core(
-                        job_id, job["channel"], job["cancel"], "p", [],
-                        "http://s", "linux", "wf", workflow_dir=Path(tmp),
-                        input_reference_videos=[Path("/src/c.mp4"), None, None],
-                        duration=2, frames=48, fps=24,
-                        video_width=1280, video_height=720,
-                    )
+                        job_id, job["channel"], job["cancel"], GenerationRequest(
+                            "p", [], "http://s", "linux", "wf", workflow_dir=Path(tmp),
+                            references=ReferenceSet(videos=[Path("/src/c.mp4"), None, None]),
+                            video=VIDEO,
+                        ))
         msg = str(ctx.exception)
         self.assertIn("reference video 1", msg)
         self.assertIn("VHS_LoadVideo", msg)
@@ -1185,14 +1182,13 @@ class ReferenceImageMappingTests(unittest.TestCase):
             with patch.object(gs, "ComfyServer", return_value=server):
                 with self.assertRaises(JobCancelled):
                     gs._run_generation_core(
-                        job_id, job["channel"], job["cancel"], "p", [],
-                        "http://s", "linux", "wf", workflow_dir=Path(tmp),
-                        # Slot 1 supplied so the mandatory reference resolves; slot 2 absent.
-                        input_image=None,
-                        input_reference_images=[Path("/src/a.png"), None],
-                        duration=2, frames=48, fps=24,
-                        video_width=1280, video_height=720,
-                    )
+                        job_id, job["channel"], job["cancel"], GenerationRequest(
+                            # Slot 1 supplied so the mandatory reference resolves; slot 2 absent.
+                            "p", [], "http://s", "linux", "wf", workflow_dir=Path(tmp),
+                            input_image=None,
+                            references=ReferenceSet(images=[Path("/src/a.png"), None]),
+                            video=VIDEO,
+                        ))
         wf = captured["workflow"]
         self.assertEqual(wf["img1"]["inputs"]["image"], "up_a.png")
         self.assertNotIn("img2", wf)

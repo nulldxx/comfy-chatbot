@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 from datetime import datetime
 from functools import partial
+from dataclasses import replace
 
 import requests
 from werkzeug.utils import secure_filename
@@ -16,22 +17,12 @@ from config import (COMFY_GENERATION_DIR, IMAGES_DIR, AUTO_PURGE_SECONDS,
 from ComfyServer import ComfyServer, JobCancelled, JobRetry
 from comfy_progress import ProgressListener, node_titles_for, node_weights_for
 from catalogue import parse_loras_from_prompt, resolve_workflow_path, server_auto_purge_enabled
+from generation_pipeline import (GenerationRequest, ReferenceSet, VideoSpec,
+                                 build_mapping, upload_inputs, edit_graph, collect_outputs)
 from persistence import append_session_image, append_session_note, rename_session
 from prompt_builders import apply_replacements, build_video_prompt, derive_face_detail_prompt
-from seed_store import forget as forget_seed, record_seeds
+from seed_store import forget as forget_seed
 from grok import GrokError, generate_prompt_sequence, generate_video_prompt_sequence
-from workflow import (
-    LORA_PLACEHOLDER_RE,
-    apply_placeholders, find_placeholders, fill_lora_sentinels,
-    strip_lora_nodes, strip_last_frame_guide, randomize_seeds, apply_seed,
-    collect_seeds, lora_path_for_os,
-    apply_resolution, apply_steps,
-    bypass_optimisation_nodes,
-    reference_sentinel, strip_reference_nodes,
-    reference_marker, find_marked_node, drop_node_output_links,
-    node_link_output_indices,
-    select_model_variant,
-)
 
 # In-memory job tracking. Each job record carries:
 #   status:          "pending" | "running" | "done" | "error" | "cancelled"
@@ -261,86 +252,40 @@ def cancel_auto_purge(server_address):
 # Background generation thread
 # ---------------------------------------------------------------------------
 
-def _apply_track_drop(workflow, drop, server, send):
-    """Disconnect the unwanted track of a single-node reference video loader.
+def _submit_and_poll(job_id, channel, cancel_event, retry_event, request, server,
+                     workflow, send):
+    """Submit the finished graph and wait for it; return ComfyUI's prompt data.
 
-    ``drop`` is one entry built by _run_generation_core: the marker substituted for
-    <REFERENCE_VIDEO_n>, the real uploaded filename, and which of the two tracks the
-    user ticked. We find the marked node, restore the filename into it, then delete the
-    consumer links coming out of the track that wasn't wanted — the node itself stays,
-    because it still has to load the clip for the track that was.
-
-    Which output index carries which medium comes from the server's declared output
-    types; if that lookup fails we fall back to classifying by the consumer's input
-    name. If neither can tell them apart we raise rather than submit a graph that does
-    the opposite of what was ticked (an invisible failure the user only sees after
-    paying for a render).
+    Records what was sent (get_last_sent_workflow), writes jobs[job_id]["prompt_id"]
+    so /api/cancel can interrupt the run, and turns poll_status's 2s heartbeat into
+    "tick" events carrying the progress listener's latest snapshot.
     """
-    node_id, key = find_marked_node(workflow, drop["marker"])
-    if node_id is None:
-        return
-    workflow[node_id]["inputs"][key] = drop["filename"]
-    class_type = workflow[node_id].get("class_type", "?")
-    dropping = "audio" if not drop["want_audio"] else "video"
+    if cancel_event.is_set():
+        raise JobCancelled()
 
-    outputs = []
-    try:
-        outputs = server.get_node_output_types(class_type)
-    except Exception as e:                                    # transport/parse failure
-        print(f"[track-drop] /object_info lookup for {class_type} failed: {e}")
+    global _last_sent
+    with _last_sent_lock:
+        _last_sent = {
+            "workflow": workflow,
+            "workflow_name": request.workflow_name,
+            "server": request.server_address,
+            "submitted_at": time.time(),
+        }
 
-    if outputs:
-        audio_idx = [i for i, t in enumerate(outputs) if str(t).upper() == "AUDIO"]
-        other_idx = [i for i, t in enumerate(outputs) if str(t).upper() != "AUDIO"]
-    else:
-        audio_idx, other_idx = node_link_output_indices(workflow, node_id)
-        # Inconclusive: the node drives links, but every one of them landed on the
-        # side we mean to keep, so we can't tell which carries the track to remove.
-        if (audio_idx or other_idx) and not (audio_idx if dropping == "audio" else other_idx):
-            raise ValueError(
-                f"Can't honour the {dropping}-track setting for reference video "
-                f"{drop['slot']}: node class {class_type} declares no AUDIO output and "
-                f"its consumer inputs aren't named distinguishably. Re-tick both boxes, "
-                f"or use a template with a separate "
-                f"<REFERENCE_VIDEO_AUDIO_{drop['slot']}> loader."
-            )
-
-    removed = drop_node_output_links(
-        workflow, node_id, audio_idx if dropping == "audio" else other_idx)
-    if removed:
-        send("progress",
-             message=f"Reference video {drop['slot']}: {dropping} track disconnected")
-
-
-def _run_generation_core(job_id, channel, cancel_event, prompt, loras,
-                         server_address, server_os, workflow_name,
-                         width=None, height=None, steps=None, denoise=None, workflow_dir=None,
-                         input_image=None, input_mask=None, input_last_frame=None,
-                         input_reference_images=None, input_reference_videos=None,
-                         input_reference_video_audios=None, input_reference_audios=None,
-                         preserve_mtime_from=None,
-                         cleanup_input_image=False, duration=None, frames=None, fps=None,
-                         video_width=None, video_height=None, retry_event=None,
-                         seed=None, track_seed=False, disabled_optimizations=None,
-                         out_width=None, out_height=None):
-    """Core generation pipeline shared by run_generation and run_sequence_run.
-
-    Runs everything from placeholder substitution through downloading the output,
-    emitting progress on the given ``channel`` and honouring ``cancel_event``, and
-    returns the list of ``/images/...`` URLs. It writes ``jobs[job_id]["prompt_id"]``
-    (so /api/cancel can interrupt the in-flight ComfyUI job) and brackets the
-    auto-purge counters, but it does NOT set terminal job status or close the
-    channel — the caller owns the job lifecycle. Raises JobCancelled on
-    cancellation and other exceptions on failure.
-    """
-    def send(msg_type, **kwargs):
-        channel.send(json.dumps({"type": msg_type, **kwargs}))
-
-    # Set once the workflow is submitted (see below). The closure below reads it
-    # at call time, so declaring it here is enough — poll_status's 2s heartbeat
-    # becomes the emission cadence for the progress numbers, which is why this
-    # adds no SSE events beyond the ticks already being sent.
+    # Start reading ComfyUI's progress feed *before* submitting: it buffers nothing,
+    # so a socket opened after the POST misses the opening messages. Pure telemetry —
+    # a listener that can't connect just leaves the client's progress bar
+    # indeterminate.
     listener = None
+    if COMFY_WS_PROGRESS:
+        try:
+            listener = ProgressListener(request.server_address, server.client_id,
+                                        node_titles_for(workflow), len(workflow),
+                                        node_weights_for(workflow))
+            listener.start()
+        except Exception as e:                    # never cost the user an image
+            print(f"[comfy-progress] listener unavailable: {e}")
+            listener = None
 
     def progress(msg_str):
         if msg_str == ".":
@@ -349,382 +294,64 @@ def _run_generation_core(job_id, channel, cancel_event, prompt, loras,
         else:
             send("progress", message=msg_str)
 
-    purge_generation_started(server_address)
+    try:
+        send("progress", message=f"Submitting to {request.server_address}...")
+        prompt_id = server.submit_workflow(workflow)
+        with jobs_lock:
+            jobs[job_id]["prompt_id"] = prompt_id
+        if listener is not None:
+            listener.bind(prompt_id)
+        send("progress", message=f"Queued (ID: {prompt_id[:8]}…) — generating")
+
+        return server.poll_status(prompt_id, COMFY_POLL_TIMEOUT_SECONDS, progress,
+                                  cancel_event=cancel_event, retry_event=retry_event)
+    finally:
+        # Cancel, retry, timeout and success all land here, so the reader thread
+        # can't outlive the poll it was feeding.
+        if listener is not None:
+            listener.stop()
+
+
+def _run_generation_core(job_id, channel, cancel_event, request, retry_event=None):
+    """Run one GenerationRequest; shared by every job kind.
+
+    Runs the generation_pipeline stages around _submit_and_poll, emitting progress on
+    ``channel`` and honouring ``cancel_event``, and returns the list of ``/images/...``
+    URLs. It brackets the auto-purge counters, but does NOT set terminal job status or
+    close the channel — the caller owns the job lifecycle. Raises JobCancelled on
+    cancellation and other exceptions on failure.
+    """
+    def send(msg_type, **kwargs):
+        channel.send(json.dumps({"type": msg_type, **kwargs}))
+
+    purge_generation_started(request.server_address)
     try:
         # Resolve and confine to the workflow dir: workflow_name is client-supplied (and
         # may name a subfolder), so a "../" can't be allowed to escape it. It may also
-        # carry an "@model" suffix naming one of the template's alternate models, which
-        # is split off here and applied to the parsed graph further down.
-        base_dir = workflow_dir or COMFY_GENERATION_DIR
-        workflow_path, model_variant = resolve_workflow_path(base_dir, workflow_name)
-
+        # carry an "@model" suffix naming one of the template's alternate models.
+        workflow_path, model_variant = resolve_workflow_path(
+            request.workflow_dir or COMFY_GENERATION_DIR, request.workflow_name)
         send("progress", message=f"Loading workflow: {workflow_path.name}")
         template = workflow_path.read_text()
+        server = ComfyServer(request.server_address)
 
-        server = ComfyServer(server_address)
+        mapping = build_mapping(request, template, send)
+        plan = upload_inputs(request, template, mapping, server, send)
+        workflow, seed = edit_graph(template, mapping, plan, request, model_variant,
+                                    server, send)
+        # Every job kind records the seed against its own output files, while only
+        # primary generations (t2i / i2v / t2v) update the global that /getseed reads.
+        if request.track_seed and seed is not None:
+            set_last_seed(seed)
 
-        mapping = {"PROMPT": prompt}
-        for i, (name, strength) in enumerate(loras, start=1):
-            lora_name = name if name.endswith('.safetensors') else f"{name}.safetensors"
-            mapping[f"LORA_{i}_NAME"] = lora_path_for_os(lora_name, server_os)
-            mapping[f"LORA_{i}_STRENGTH"] = strength
-        if loras:
-            names = ", ".join(f"{n} ({s})" for n, s in loras)
-            send("progress", message=f"LoRAs: {names}")
-        if denoise is not None:
-            mapping["DENOISE"] = denoise
-
-        # Video duration/frames/fps placeholders for image2video workflows. These
-        # are bare numeric slots (like <DENOISE>); the UI keeps them mutually
-        # consistent (frames = duration × fps) via /video-settings.
-        if duration is not None:
-            mapping["DURATION"] = duration
-        if frames is not None:
-            mapping["FRAMES"] = frames
-        if fps is not None:
-            mapping["FPS"] = fps
-        if duration is not None or frames is not None or fps is not None:
-            send("progress", message=f"Video: {frames} frames @ {fps} fps ({duration}s)")
-
-        # Video resolution placeholders (<VIDEO_WIDTH>/<VIDEO_HEIGHT>). Kept distinct
-        # from the image-resolution path (apply_resolution / currentResolution) since
-        # video models have very different size constraints. These are bare numeric
-        # slots set via /video-settings.
-        if video_width is not None:
-            mapping["VIDEO_WIDTH"] = video_width
-        if video_height is not None:
-            mapping["VIDEO_HEIGHT"] = video_height
-        if video_width is not None and video_height is not None:
-            send("progress", message=f"Video resolution {video_width}×{video_height}")
-
-        # Output size placeholders (<WIDTH>/<HEIGHT>) for image2image edit graphs —
-        # /character-sheet asks for a specific panel size. Filled only when the
-        # template has them; with no explicit size they fall back to the source image
-        # scaled to 1 MP (what an edit graph renders at by default), so the plain ✨
-        # i2i button keeps working against a template that carries the tokens.
-        if "<WIDTH>" in template or "<HEIGHT>" in template:
-            if not (out_width and out_height):
-                out_width, out_height = 1024, 1024
-                if input_image is not None:
-                    try:
-                        from PIL import Image
-                        from character_sheet import default_output_size
-                        with Image.open(input_image) as im:
-                            out_width, out_height = default_output_size(*im.size)
-                    except Exception as e:            # unreadable: keep the 1 MP square
-                        print(f"[generation] could not size from source image: {e}")
-            mapping["WIDTH"] = int(out_width)
-            mapping["HEIGHT"] = int(out_height)
-            send("progress", message=f"Output size {out_width}×{out_height}")
-
-        if input_image is not None:
-            send("progress", message="Uploading source image to ComfyUI...")
-            try:
-                mapping["INPUT_IMAGE"] = server.upload_image(input_image)
-            finally:
-                # A drawn-hint composite is a single-use temp file; delete it once
-                # uploaded. Normal gallery source images (cleanup_input_image=False)
-                # are left in place.
-                if cleanup_input_image:
-                    try:
-                        input_image.unlink()
-                    except OSError:
-                        pass
-
-        if input_mask is not None:
-            send("progress", message="Uploading mask to ComfyUI...")
-            try:
-                mapping["INPUT_MASK"] = server.upload_image(input_mask)
-            finally:
-                try:
-                    input_mask.unlink()
-                except OSError:
-                    pass
-
-        # Reference assets (the /references table, MiniMax H3 R2V). Up to 9 images,
-        # 3 videos (each contributing its video and/or audio track) and 3 standalone
-        # audios — all indexed. Each token is filled only when the template actually
-        # contains it, so unrelated workflows are unaffected.
-        #   <REFERENCE_IMAGE_1>  — image slot 1 with the LTX face-ID FALLBACK: uses the
-        #       pinned image when supplied, else falls back to the triggered source image
-        #       (its first frame) so those workflows stay usable without an explicit
-        #       reference; a text2video run (no source image) with neither raises a clear
-        #       error. This is the mandatory primary reference.
-        #   <REFERENCE_IMAGE_2..9>, <REFERENCE_VIDEO_1..3>, <REFERENCE_AUDIO_1..3>
-        #       — OPTIONAL slots: uploaded when supplied, else sentinel-filled and their
-        #       loader nodes stripped after JSON parse (an unfilled non-LoRA placeholder
-        #       is otherwise a hard error), so a MiniMax graph can run on any subset of
-        #       references.
-        #   <REFERENCE_VIDEO_AUDIO_1..3>  — the AUDIO TRACK of reference video n, never
-        #       a separately uploaded file. Only meaningful in the two-node convention
-        #       (see the video loop below); input_reference_video_audios[i] is normally
-        #       the very same Path as input_reference_videos[i].
-        def _padded(seq, n):
-            out = list(seq or [])
-            return out[:n] + [None] * (n - len(out))
-
-        ref_images = _padded(input_reference_images, 9)
-        ref_videos = _padded(input_reference_videos, 3)
-        ref_video_audios = _padded(input_reference_video_audios, 3)
-        ref_audios = _padded(input_reference_audios, 3)
-
-        ref_sentinels = set()
-        ref_upload_cache = {}
-
-        def _upload_ref(path, label):
-            key = str(path)
-            if key not in ref_upload_cache:
-                send("progress", message=f"Uploading {label} to ComfyUI...")
-                ref_upload_cache[key] = server.upload_media(path)
-            return ref_upload_cache[key]
-
-        def _fill_reference(token, path, label, *, image1=False):
-            if f"<{token}>" not in template:
-                return
-            if path is not None:
-                mapping[token] = _upload_ref(path, label)
-            elif image1:
-                fallback = mapping.get("INPUT_IMAGE")
-                if not fallback:
-                    raise ValueError(
-                        f"This workflow needs a <{token}> — add one with /references"
-                    )
-                mapping[token] = fallback
-            else:
-                sentinel = reference_sentinel(token)
-                mapping[token] = sentinel
-                ref_sentinels.add(sentinel)
-
-        _fill_reference("REFERENCE_IMAGE_1", ref_images[0], "reference image 1", image1=True)
-        for i in range(2, 10):
-            _fill_reference(f"REFERENCE_IMAGE_{i}", ref_images[i - 1], f"reference image {i}")
-        # Reference videos carry two tracks, chosen per slot by the /references
-        # checkboxes. The two kwargs mean "the file feeding the video track" and "the
-        # file feeding the audio track" — when both are on they are the SAME Path, so
-        # ref_upload_cache uploads the clip to ComfyUI only once.
-        #
-        # Two template conventions are supported:
-        #   two-node — the template also carries <REFERENCE_VIDEO_AUDIO_n>, on a second
-        #       loader pointed at the same clip. Each token stands alone, so the plain
-        #       sentinel + strip_reference_nodes path handles an unwanted track.
-        #   one-node (the documented convention) — a single VHS Load Video node holds
-        #       <REFERENCE_VIDEO_n> and drives both an IMAGE and an AUDIO consumer
-        #       input. The node must load the file whenever EITHER track is wanted, so
-        #       an unwanted track is removed by dropping that output's links after the
-        #       graph is parsed (see track_drops below), not by removing the node.
-        track_drops = []
-        for i in range(1, 4):
-            vtok, atok = f"REFERENCE_VIDEO_{i}", f"REFERENCE_VIDEO_AUDIO_{i}"
-            vpath, apath = ref_videos[i - 1], ref_video_audios[i - 1]
-            if f"<{atok}>" in template or (vpath is None and apath is None):
-                _fill_reference(vtok, vpath, f"reference video {i}")
-                _fill_reference(atok, apath, f"reference video {i} audio track")
-                continue
-            _fill_reference(vtok, vpath or apath, f"reference video {i}")
-            if vpath is not None and apath is not None:
-                continue
-            # Exactly one track wanted: mark the node so we can find it unambiguously
-            # after parsing, then write the uploaded filename back into it.
-            uploaded = mapping[vtok]
-            marker = reference_marker(vtok)
-            mapping[vtok] = marker
-            track_drops.append({
-                "slot": i, "marker": marker, "filename": uploaded,
-                "want_video": vpath is not None, "want_audio": apath is not None,
-            })
-        for i in range(1, 4):
-            _fill_reference(f"REFERENCE_AUDIO_{i}", ref_audios[i - 1], f"reference audio {i}")
-
-        # First-frame/last-frame conditioning (image2video). The template carries an
-        # LTXVAddGuide node (frame_idx=-1) that conditions the model on an end frame.
-        # When a last frame is supplied we upload it and set strength 1.0; when absent
-        # we strip the entire guide chain from the graph instead of relying on strength=0.0,
-        # because LTXVAddGuide at zero still embeds the guide image into the latent at
-        # the last position, which causes a snap-back transition at the end of the video.
-        strip_guide = False
-        if "<INPUT_LAST_FRAME>" in template:
-            if input_last_frame is not None:
-                send("progress", message="Uploading last frame to ComfyUI...")
-                mapping["INPUT_LAST_FRAME"] = server.upload_image(input_last_frame)
-                mapping["LAST_FRAME_STRENGTH"] = 1.0
-            else:
-                # Dummy values so the template parses as valid JSON; nodes removed below.
-                mapping["INPUT_LAST_FRAME"] = mapping.get("INPUT_IMAGE", "")
-                mapping["LAST_FRAME_STRENGTH"] = 0.0
-                strip_guide = True
-
-        filled = apply_placeholders(template, mapping)
-
-        remaining = find_placeholders(filled)
-        lora_unfilled = [t for t in remaining if LORA_PLACEHOLDER_RE.fullmatch(t)]
-        other_unfilled = [t for t in remaining if not LORA_PLACEHOLDER_RE.fullmatch(t)]
-
-        if other_unfilled:
-            raise ValueError(f"Unfilled workflow placeholders: {', '.join(other_unfilled)}")
-
-        if lora_unfilled:
-            filled = fill_lora_sentinels(filled)
-
-        try:
-            workflow = json.loads(filled)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"Workflow is not valid JSON after substitution: {e}") from e
-
-        if lora_unfilled:
-            workflow, removed = strip_lora_nodes(workflow)
-            if removed:
-                send("progress", message=f"Skipping {len(removed)} unused LoRA node(s)")
-
-        if strip_guide:
-            strip_last_frame_guide(workflow)
-            send("progress", message="Last-frame guide stripped (no end frame)")
-
-        if ref_sentinels:
-            workflow, removed_refs = strip_reference_nodes(workflow, ref_sentinels)
-            if removed_refs:
-                send("progress", message=f"Skipping {len(removed_refs)} unused reference node(s)")
-
-        # Single-node video tracks: disconnect the track the user unticked. Runs AFTER
-        # strip_reference_nodes so an inactive slot's loader is already gone.
-        for drop in track_drops:
-            _apply_track_drop(workflow, drop, server, send)
-
-        # Optimisation bypasses from /video-settings: drop the "[opt:<key>]" marked
-        # nodes the user switched off, rewiring the model chain around them. Kept with
-        # the other node surgery, i.e. before the UI->API conversion below.
-        if disabled_optimizations:
-            workflow, bypassed = bypass_optimisation_nodes(workflow, disabled_optimizations)
-            if bypassed:
-                send("progress", message=f"Bypassing optimisation(s): {', '.join(sorted(bypassed))}")
-
-        if "nodes" in workflow:
-            send("progress", message="Converting UI-format workflow to API format...")
-            workflow = server.convert_ui_to_api_format(workflow)
-
-        # Alternate models: a loader may name several interchangeable checkpoints as a
-        # comma-separated list, one of which the "@model" suffix picked. Run
-        # unconditionally so the list is always collapsed to a single name — ComfyUI
-        # would choke on the comma. Deliberately AFTER the UI->API conversion, unlike the
-        # node surgery above: this only rewrites an input string, so nothing depends on
-        # the ordering, and running it here means it works for UI-format templates too.
-        chosen = select_model_variant(workflow, model_variant)
-        if chosen and model_variant:
-            send("progress", message=f"Model: {chosen[0]}")
-
-        if width and height:
-            apply_resolution(workflow, width, height)
-            send("progress", message=f"Resolution set to {width}×{height}")
-
-        if steps is not None:
-            apply_steps(workflow, steps)
-            send("progress", message=f"Steps set to {steps}")
-
-        # Seed handling: reuse a pinned seed (from /getseed, or the right-click
-        # "Copy seed" menu item) if one was passed, otherwise randomize as usual.
-        if seed is not None:
-            if apply_seed(workflow, seed):
-                send("progress", message=f"Reusing seed {seed}")
-        elif randomize_seeds(workflow):
-            send("progress", message="Randomized seed values")
-
-        # Capture the effective seed. Read unconditionally — every job kind records
-        # it against its own output files below (seed_store), while only primary
-        # generations (t2i / i2v / t2v, track_seed=True) update the single global
-        # that /getseed reads. Empty for a workflow with no seed input.
-        used = collect_seeds(workflow)
-        effective_seed = used[0] if used else None
-        if track_seed and effective_seed is not None:
-            set_last_seed(effective_seed)
-
-        if cancel_event.is_set():
-            raise JobCancelled()
-
-        global _last_sent
-        with _last_sent_lock:
-            _last_sent = {
-                "workflow": workflow,
-                "workflow_name": workflow_name,
-                "server": server_address,
-                "submitted_at": time.time(),
-            }
-
-        # Start reading ComfyUI's progress feed *before* submitting: it buffers
-        # nothing, so a socket opened after the POST misses the opening messages.
-        # Pure telemetry — a listener that can't connect just leaves the client's
-        # progress bar indeterminate, exactly as before this existed.
-        if COMFY_WS_PROGRESS:
-            try:
-                listener = ProgressListener(server_address, server.client_id,
-                                            node_titles_for(workflow), len(workflow),
-                                            node_weights_for(workflow))
-                listener.start()
-            except Exception as e:                    # never cost the user an image
-                print(f"[comfy-progress] listener unavailable: {e}")
-                listener = None
-
-        try:
-            send("progress", message=f"Submitting to {server_address}...")
-            prompt_id = server.submit_workflow(workflow)
-            with jobs_lock:
-                jobs[job_id]["prompt_id"] = prompt_id
-            if listener is not None:
-                listener.bind(prompt_id)
-            send("progress", message=f"Queued (ID: {prompt_id[:8]}…) — generating")
-
-            prompt_data = server.poll_status(prompt_id, COMFY_POLL_TIMEOUT_SECONDS, progress,
-                                             cancel_event=cancel_event, retry_event=retry_event)
-        finally:
-            # Cancel, retry, timeout and success all land here, so the reader
-            # thread can't outlive the poll it was feeding.
-            if listener is not None:
-                listener.stop()
-        send("progress", message="Downloading images...")
-
-        images = server.get_output_images(prompt_data)
-        if not images:
-            raise ValueError("No images produced by workflow")
-
-        # Download to a temp dir, then rename each file with a timestamp prefix
-        tmp_dir = IMAGES_DIR / job_id
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        downloaded = server.download_images(images, tmp_dir)
-
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        image_urls = []
-        dest_paths = []
-        for fp in downloaded:
-            fp = Path(fp)
-            dest = IMAGES_DIR / f"{timestamp}_{fp.name}"
-            fp.rename(dest)
-            dest_paths.append(dest)
-            image_urls.append(f"/images/{dest.name}")
-        tmp_dir.rmdir()
-
-        # Remember which seed made these files, for the right-click "Copy seed"
-        # menu item. Best-effort: a failure here must never fail the generation.
-        record_seeds([p.name for p in dest_paths], effective_seed)
-
-        # When this job replaces an existing image (a do-over, or an accepted
-        # face-detail / upscale), copy the source image's mtime onto the result
-        # so mtime-ordered views (/review-all, /review-today, the slideshow)
-        # keep the original position instead of jumping the new image to the top.
-        if preserve_mtime_from:
-            src_name = secure_filename(Path(preserve_mtime_from).name)
-            src_path = IMAGES_DIR / src_name
-            if src_name and src_path.is_file():
-                src_stat = src_path.stat()
-                for dest in dest_paths:
-                    try:
-                        os.utime(dest, (src_stat.st_atime, src_stat.st_mtime))
-                    except OSError:
-                        pass
-
-        return image_urls
+        prompt_data = _submit_and_poll(job_id, channel, cancel_event, retry_event,
+                                       request, server, workflow, send)
+        return collect_outputs(server, prompt_data, request, job_id, IMAGES_DIR, seed, send)
     finally:
-        purge_generation_finished(server_address)
+        purge_generation_finished(request.server_address)
 
 
-def run_generation(job_id, prompt, loras, server_address, server_os, workflow_name, **kwargs):
+def run_generation(job_id, request):
     """Run one generation as its own tracked job.
 
     Thin wrapper over _run_generation_core: reads the job's channel/cancel from the
@@ -740,10 +367,7 @@ def run_generation(job_id, prompt, loras, server_address, server_os, workflow_na
         channel.send(json.dumps({"type": msg_type, **kwargs2}))
 
     try:
-        image_urls = _run_generation_core(
-            job_id, channel, cancel_event, prompt, loras,
-            server_address, server_os, workflow_name, **kwargs,
-        )
+        image_urls = _run_generation_core(job_id, channel, cancel_event, request)
         with jobs_lock:
             _mark_terminal_locked(job_id, "done", images=image_urls, assets=image_urls)
         send("done", images=image_urls)
@@ -759,21 +383,14 @@ def run_generation(job_id, prompt, loras, server_address, server_os, workflow_na
         channel.close()
 
 
-def start_generation_job(prompt, loras, server_address, server_os, workflow_name, **kwargs):
+def start_generation_job(request):
     """Create a tracked job and spawn its generation thread; return the job_id.
 
-    Extra kwargs (width/height, workflow_dir, input_image, etc.) are forwarded to
-    run_generation. We also use them to classify the job (image vs video) for the
-    /jobs view: presence of any video setting (duration/frames/fps/video_width/
-    video_height) means the workflow is an image2video run.
+    The /jobs view classifies the job as a video when any video setting is present.
     """
     job_id = str(uuid.uuid4())
-    is_video = any(
-        kwargs.get(k) is not None
-        for k in ("duration", "frames", "fps", "video_width", "video_height")
-    )
-    kind = "video" if is_video else "image"
-    summary = _build_summary(workflow_name, prompt, kind)
+    kind = "video" if request.video.is_set() else "image"
+    summary = _build_summary(request.workflow_name, request.prompt, kind)
     with jobs_lock:
         jobs[job_id] = {
             "status": "pending",
@@ -781,11 +398,11 @@ def start_generation_job(prompt, loras, server_address, server_os, workflow_name
             "images": [],
             "assets": [],
             "cancel": threading.Event(),
-            "server": server_address,
+            "server": request.server_address,
             "prompt_id": None,
             "kind": kind,
-            "workflow_name": workflow_name,
-            "prompt": prompt,
+            "workflow_name": request.workflow_name,
+            "prompt": request.prompt,
             "summary": summary,
             "started_at": time.time(),
             "finished_at": None,
@@ -793,18 +410,12 @@ def start_generation_job(prompt, loras, server_address, server_os, workflow_name
         }
         _evict_old_jobs_locked()
 
-    t = threading.Thread(
-        target=run_generation,
-        args=(job_id, prompt, loras, server_address, server_os, workflow_name),
-        kwargs=kwargs,
-        daemon=True,
-    )
+    t = threading.Thread(target=run_generation, args=(job_id, request), daemon=True)
     t.start()
     return job_id
 
 
-def run_face_detail_super(job_id, prompt, loras, server_address, server_os,
-                          workflow_name, count, **kwargs):
+def run_face_detail_super(job_id, request, count):
     """Run the face-detailer ``count`` times over the same source image.
 
     Each pass calls _run_generation_core with identical inputs; the only thing
@@ -828,10 +439,7 @@ def run_face_detail_super(job_id, prompt, loras, server_address, server_os,
             if cancel_event.is_set():
                 raise JobCancelled()
             send("progress", message=f"Detail {i}/{count}…")
-            urls = _run_generation_core(
-                job_id, channel, cancel_event, prompt, loras,
-                server_address, server_os, workflow_name, **kwargs,
-            )
+            urls = _run_generation_core(job_id, channel, cancel_event, request)
             all_urls.extend(urls)
         with jobs_lock:
             _mark_terminal_locked(job_id, "done", images=all_urls, assets=all_urls)
@@ -848,8 +456,7 @@ def run_face_detail_super(job_id, prompt, loras, server_address, server_os,
         channel.close()
 
 
-def start_face_detail_super_job(prompt, loras, server_address, server_os,
-                                workflow_name, count, **kwargs):
+def start_face_detail_super_job(request, count):
     """Create a tracked N-variation face-detail job; return its job_id.
 
     Sibling of start_generation_job for the /face-detail-super path: the record
@@ -857,7 +464,7 @@ def start_face_detail_super_job(prompt, loras, server_address, server_os,
     loops ``count`` times and returns all the variations at once.
     """
     job_id = str(uuid.uuid4())
-    summary = _build_summary(workflow_name, prompt, "image")
+    summary = _build_summary(request.workflow_name, request.prompt, "image")
     with jobs_lock:
         jobs[job_id] = {
             "status": "pending",
@@ -865,11 +472,11 @@ def start_face_detail_super_job(prompt, loras, server_address, server_os,
             "images": [],
             "assets": [],
             "cancel": threading.Event(),
-            "server": server_address,
+            "server": request.server_address,
             "prompt_id": None,
             "kind": "image",
-            "workflow_name": workflow_name,
-            "prompt": prompt,
+            "workflow_name": request.workflow_name,
+            "prompt": request.prompt,
             "summary": summary,
             "started_at": time.time(),
             "finished_at": None,
@@ -877,12 +484,8 @@ def start_face_detail_super_job(prompt, loras, server_address, server_os,
         }
         _evict_old_jobs_locked()
 
-    t = threading.Thread(
-        target=run_face_detail_super,
-        args=(job_id, prompt, loras, server_address, server_os, workflow_name, count),
-        kwargs=kwargs,
-        daemon=True,
-    )
+    t = threading.Thread(target=run_face_detail_super, args=(job_id, request, count),
+                         daemon=True)
     t.start()
     return job_id
 
@@ -897,10 +500,10 @@ def start_face_detail_super_job(prompt, loras, server_address, server_os,
 # with a feathered margin. One final composite is saved; the per-face ComfyUI
 # outputs are intermediates and are deleted. See ADR/multi-face-detail.md.
 
-def run_face_detail_multi(job_id, faces, image_path, margin, server_address,
-                          server_os, workflow_name, **kwargs):
+def run_face_detail_multi(job_id, request, faces, image_path, margin):
     """Detail each face in ``faces`` (``[{prompt, loras, mask: Path}]``) over
-    ``image_path`` and emit a single composited image in ``done``."""
+    ``image_path`` and emit a single composited image in ``done``. ``request`` holds
+    the settings every face shares."""
     import face_multi
     from PIL import Image
 
@@ -941,11 +544,10 @@ def run_face_detail_multi(job_id, faces, image_path, margin, server_address,
             crop_path = FACE_MULTI_INPUTS_DIR / f"face_{uuid.uuid4().hex}.png"
             crops.append(crop_path)
             face_multi.prepare_crop(working, box).save(crop_path)
-            urls = _run_generation_core(
-                job_id, channel, cancel_event, face["prompt"], face["loras"],
-                server_address, server_os, workflow_name,
-                input_image=crop_path, cleanup_input_image=True, **kwargs,
-            )
+            urls = _run_generation_core(job_id, channel, cancel_event, replace(
+                request, prompt=face["prompt"], loras=face["loras"],
+                input_image=crop_path, cleanup_input_image=True,
+            ))
             intermediates.extend(urls)
             stills = [u for u in urls if not _is_video_url(u)]
             if not stills:
@@ -987,12 +589,11 @@ def run_face_detail_multi(job_id, faces, image_path, margin, server_address,
         channel.close()
 
 
-def start_face_detail_multi_job(faces, image_path, margin, server_address,
-                                server_os, workflow_name, **kwargs):
+def start_face_detail_multi_job(request, faces, image_path, margin):
     """Create a tracked multi-face face-detail job; return its job_id."""
     job_id = str(uuid.uuid4())
     label = " | ".join(f["prompt"] for f in faces)
-    summary = _build_summary(workflow_name, label, "image")
+    summary = _build_summary(request.workflow_name, label, "image")
     with jobs_lock:
         jobs[job_id] = {
             "status": "pending",
@@ -1000,10 +601,10 @@ def start_face_detail_multi_job(faces, image_path, margin, server_address,
             "images": [],
             "assets": [],
             "cancel": threading.Event(),
-            "server": server_address,
+            "server": request.server_address,
             "prompt_id": None,
             "kind": "image",
-            "workflow_name": workflow_name,
+            "workflow_name": request.workflow_name,
             "prompt": label,
             "summary": summary,
             "started_at": time.time(),
@@ -1012,12 +613,8 @@ def start_face_detail_multi_job(faces, image_path, margin, server_address,
         }
         _evict_old_jobs_locked()
 
-    t = threading.Thread(
-        target=run_face_detail_multi,
-        args=(job_id, faces, image_path, margin, server_address, server_os, workflow_name),
-        kwargs=kwargs,
-        daemon=True,
-    )
+    t = threading.Thread(target=run_face_detail_multi,
+                         args=(job_id, request, faces, image_path, margin), daemon=True)
     t.start()
     return job_id
 
@@ -1032,11 +629,11 @@ def start_face_detail_multi_job(faces, image_path, margin, server_address,
 # a fresh sheet without re-running the rest. Unlike face-multi, the per-panel
 # outputs are KEPT: they are the cache. See ADR/character-sheet.md.
 
-def run_character_sheet(job_id, source, panels, compose, server_address,
-                        server_os, workflow_name, **kwargs):
+def run_character_sheet(job_id, request, source, panels, compose):
     """Generate the uncached ``panels`` (``[{key, prompt, loras, cached}]``)
     from ``source``, emitting a ``panel`` event for each, then composite the
-    sheet when ``compose`` is set."""
+    sheet when ``compose`` is set. ``request`` holds the settings every panel
+    shares."""
     import character_sheet
 
     with jobs_lock:
@@ -1061,11 +658,10 @@ def run_character_sheet(job_id, source, panels, compose, server_address,
             send("progress", message=f"Panel {i}/{total} — {spec['label']}…")
             send("panel_start", key=p["key"])
             w, h = spec["size"]
-            urls = _run_generation_core(
-                job_id, channel, cancel_event, p["prompt"], p["loras"],
-                server_address, server_os, workflow_name,
-                input_image=source, out_width=w, out_height=h, **kwargs,
-            )
+            urls = _run_generation_core(job_id, channel, cancel_event, replace(
+                request, prompt=p["prompt"], loras=p["loras"],
+                input_image=source, out_width=w, out_height=h,
+            ))
             stills = [u for u in urls if not _is_video_url(u)]
             if not stills:
                 raise RuntimeError(f"{spec['label']}: the workflow returned no image")
@@ -1104,13 +700,12 @@ def run_character_sheet(job_id, source, panels, compose, server_address,
         channel.close()
 
 
-def start_character_sheet_job(source, panels, compose, server_address,
-                              server_os, workflow_name, **kwargs):
+def start_character_sheet_job(request, source, panels, compose):
     """Create a tracked character-sheet job; return its job_id."""
     job_id = str(uuid.uuid4())
     label = "Character sheet" if compose else \
         "Character sheet panel: " + ", ".join(p["key"] for p in panels)
-    summary = _build_summary(workflow_name, label, "image")
+    summary = _build_summary(request.workflow_name, label, "image")
     with jobs_lock:
         jobs[job_id] = {
             "status": "pending",
@@ -1118,10 +713,10 @@ def start_character_sheet_job(source, panels, compose, server_address,
             "images": [],
             "assets": [],
             "cancel": threading.Event(),
-            "server": server_address,
+            "server": request.server_address,
             "prompt_id": None,
             "kind": "image",
-            "workflow_name": workflow_name,
+            "workflow_name": request.workflow_name,
             "prompt": label,
             "summary": summary,
             "started_at": time.time(),
@@ -1130,12 +725,8 @@ def start_character_sheet_job(source, panels, compose, server_address,
         }
         _evict_old_jobs_locked()
 
-    t = threading.Thread(
-        target=run_character_sheet,
-        args=(job_id, source, panels, compose, server_address, server_os, workflow_name),
-        kwargs=kwargs,
-        daemon=True,
-    )
+    t = threading.Thread(target=run_character_sheet,
+                         args=(job_id, request, source, panels, compose), daemon=True)
     t.start()
     return job_id
 
@@ -1281,13 +872,15 @@ class _StepRunner:
         if self.cancel_event.is_set():
             raise JobCancelled()
 
-    def core(self, prompt, loras, workflow, **kwargs):
-        """One _run_generation_core call against this run's server and events."""
-        return _run_generation_core(
-            self.job_id, self.channel, self.cancel_event, prompt, loras,
-            self.server, self.server_os, workflow,
-            retry_event=self.retry_event, **kwargs,
-        )
+    def request(self, prompt, loras, workflow, **fields):
+        """A GenerationRequest against this run's server."""
+        return GenerationRequest(prompt, loras, self.server, self.server_os, workflow,
+                                 **fields)
+
+    def core(self, request):
+        """One _run_generation_core call under this run's job and events."""
+        return _run_generation_core(self.job_id, self.channel, self.cancel_event,
+                                    request, retry_event=self.retry_event)
 
     def run_stage(self, i, total, fail_prompt, progress_msg, retry_msg, fn, stage=None):
         """Run one ComfyUI stage of shot ``i`` until it succeeds or the run is cancelled.
@@ -1371,14 +964,13 @@ class _StepRunner:
                     detailed = self.run_stage(
                         i, total, item_prompt,
                         f"Face-detailing {i}/{total}…", f"Retrying face-detail {i}/{total}…",
-                        partial(
-                            self.core,
+                        partial(self.core, self.request(
                             face_prompt, face_loras, face_auto["workflow"],
                             workflow_dir=face_auto["workflow_dir"],
                             input_image=_gallery_path(url),
                             preserve_mtime_from=_gallery_path(url).name,
                             denoise=face_auto["denoise"],
-                        ),
+                        )),
                         stage="face-detail",
                     )
                 except JobCancelled:
@@ -1405,19 +997,15 @@ class _StepRunner:
                 videos = self.run_stage(
                     i, total, v_prompt,
                     f"Image2video {i}/{total}…", f"Retrying image2video {i}/{total}…",
-                    partial(
-                        self.core,
+                    partial(self.core, self.request(
                         v_clean, [], video_auto["workflow"],
                         workflow_dir=video_auto["workflow_dir"],
                         input_image=_gallery_path(still),
                         steps=video_auto["steps"],
-                        duration=video_auto["duration"], frames=video_auto["frames"],
-                        fps=video_auto["fps"],
-                        video_width=video_auto["video_width"],
-                        video_height=video_auto["video_height"],
+                        video=VideoSpec.from_settings(video_auto),
                         disabled_optimizations=video_auto["disabled_optimizations"],
-                        **_copy_references(video_auto["references"]),
-                    ),
+                        references=video_auto["references"],
+                    )),
                     stage="image2video",
                 )
                 # Stored against the still's prompt and meta, as runImage2Video
@@ -1441,20 +1029,6 @@ class _StepRunner:
             self.send("cancelled", message="Cancelled")
         else:
             self.send("error", message=error)
-
-
-def _copy_references(refs):
-    """Fresh per-call copies of the resolved reference slot lists.
-
-    _run_generation_core pads/mutates these, and a run submits the same references
-    many times over."""
-    return {key: list(refs.get(key) or []) for key in REFERENCE_KWARGS}
-
-
-REFERENCE_KWARGS = (
-    "input_reference_images", "input_reference_videos",
-    "input_reference_video_audios", "input_reference_audios",
-)
 
 
 def run_sequence_run(job_id, master, count, replacements, video, gen_settings, auto=None):
@@ -1533,14 +1107,13 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
 
             urls = run.run_stage(
                 i, total, item_prompt, f"Generating {i}/{total}…", f"Retrying {i}/{total}…",
-                partial(
-                    run.core,
+                partial(run.core, run.request(
                     gen_prompt, loras, gen_settings["workflow"],
                     workflow_dir=COMFY_GENERATION_DIR,
                     width=gen_settings.get("width"),
                     height=gen_settings.get("height"),
                     steps=gen_settings.get("steps"),
-                ),
+                )),
             )
             run.run_still(i, total, item_prompt, video_meta, urls)
 
@@ -1642,11 +1215,9 @@ def _batch_step_references(refs, input_image):
     """The references for one i2v step, with image slot 1 dropped when it is the step's
     own source image — so the <INPUT_IMAGE> fallback applies, exactly as the client's
     referencesForRun(image) suppresses it for a single run."""
-    out = _copy_references(refs)
-    images = out["input_reference_images"]
-    if input_image is not None and images and images[0] == input_image:
-        images[0] = None
-    return out
+    if input_image is not None and refs.images[0] == input_image:
+        return replace(refs, images=(None, *refs.images[1:]))
+    return refs
 
 
 def run_batch_run(job_id, steps, settings, auto=None, seed=None):
@@ -1691,42 +1262,35 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
                 gen_prompt = f"{clean} {extra_prompt}".strip() if extra_prompt else clean
                 urls = run.run_stage(
                     i, total, prompt, progress_msg, retry_msg,
-                    partial(
-                        run.core,
+                    partial(run.core, run.request(
                         gen_prompt, loras, step["workflow"],
                         workflow_dir=step["workflow_dir"],
                         width=t2i.get("width"), height=t2i.get("height"),
                         steps=t2i.get("steps"),
                         seed=step_seed, track_seed=True,
-                    ),
+                    )),
                 )
                 run.run_still(i, total, prompt, None, urls)
 
             elif kind in ("t2v", "i2v"):
                 clean, _ = parse_loras_from_prompt(prompt)
                 input_image = step.get("input_image")
-                refs = video.get("references") or {}
-                image_kwargs = {}
+                refs = video.get("references") or ReferenceSet()
+                image_fields = {}
                 if kind == "i2v":
-                    image_kwargs = {"input_image": input_image,
+                    image_fields = {"input_image": input_image,
                                     "input_last_frame": step.get("input_last_frame")}
-                    refs_kwargs = _batch_step_references(refs, input_image)
-                else:
-                    refs_kwargs = _copy_references(refs)
+                    refs = _batch_step_references(refs, input_image)
                 urls = run.run_stage(
                     i, total, prompt, progress_msg, retry_msg,
-                    partial(
-                        run.core,
+                    partial(run.core, run.request(
                         clean, [], step["workflow"],
                         workflow_dir=step["workflow_dir"],
                         steps=video.get("steps"), seed=step_seed, track_seed=True,
-                        duration=video.get("duration"), frames=video.get("frames"),
-                        fps=video.get("fps"),
-                        video_width=video.get("video_width"),
-                        video_height=video.get("video_height"),
+                        video=VideoSpec.from_settings(video),
                         disabled_optimizations=video.get("disabled_optimizations") or set(),
-                        **image_kwargs, **refs_kwargs,
-                    ),
+                        references=refs, **image_fields,
+                    )),
                 )
                 for url in urls:
                     if kind == "i2v":
@@ -1746,14 +1310,13 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
                 clean, loras = parse_loras_from_prompt(prompt)
                 urls = run.run_stage(
                     i, total, prompt, progress_msg, retry_msg,
-                    partial(
-                        run.core,
+                    partial(run.core, run.request(
                         clean, loras, step["workflow"],
                         workflow_dir=step["workflow_dir"],
                         input_image=step["input_image"],
                         preserve_mtime_from=step.get("preserve_mtime_from"),
                         denoise=face.get("denoise"),
-                    ),
+                    )),
                 )
                 # A new image alongside its source (as /face-detail <N> always showed
                 # it), inheriting the source's prompt and meta.
