@@ -124,5 +124,5 @@ def api_storage_status():
     lazily after login, and every persistence endpoint 503s until it lands."""
     return jsonify({
         "encrypted": bool(config.OUTPUT_VOLUME),
-        "ready": image_store.output_storage_error() is None,
+        "ready": image_store.output_storage_ready(),
     })

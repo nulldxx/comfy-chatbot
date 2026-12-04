@@ -112,9 +112,7 @@ def api_import_image():
     preserved (restricted to the formats we serve) and the bytes are written
     verbatim — no re-encoding.
     """
-    err = image_store.output_storage_error()
-    if err:
-        return err
+    image_store.require_output_storage()
     if "file" not in request.files:
         return jsonify({"error": "No file provided"}), 400
     f = request.files["file"]
@@ -220,9 +218,7 @@ def api_extract_last_frame():
     extracted frame can be edited, do-over'd, or fed back into image2video to
     continue the sequence while processing the frames in between.
     """
-    err = image_store.output_storage_error()
-    if err:
-        return err
+    image_store.require_output_storage()
     data = request.get_json(force=True)
     url = (data.get("url") or "").strip()
     if not url:
@@ -317,9 +313,7 @@ def api_composite_videos():
     by matching silence so the streams line up. If no clip carries audio (or
     durations are unknown) the output is a silent montage.
     """
-    err = image_store.output_storage_error()
-    if err:
-        return err
+    image_store.require_output_storage()
     data = request.get_json(force=True)
     urls = data.get("urls") or []
     if not isinstance(urls, list) or len(urls) < 2:

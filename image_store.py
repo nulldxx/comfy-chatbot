@@ -4,12 +4,12 @@ import threading
 from pathlib import Path
 from datetime import datetime
 from werkzeug.utils import secure_filename
-from flask import jsonify
 
 from config import (
     IMAGES_DIR, MASKS_DIR, INPAINT_INPUTS_DIR, REFERENCES_DIR,
     IMAGE_EXTS, MEDIA_EXTS, OUTPUT_VOLUME, OUTPUT_MARKER,
 )
+from services.errors import ApiError
 
 # Mask token registry: opaque token → (session_user, Path). Single-use; consumed atomically on /api/inpaint.
 mask_tokens: dict = {}
@@ -49,55 +49,41 @@ def register_draw_token(user, image_bytes):
     return token
 
 
-def resolve_mask(token, user):
-    """Atomically consume a mask token. Return (path, None) or (None, error_response).
+def _consume_token(registry, lock, token, user, missing):
+    """Atomically consume a single-use upload token and return its file.
 
-    Pops the token from the registry under lock so concurrent calls with the
-    same token cannot both succeed (single-use enforcement). Also validates that
-    the token belongs to the requesting session user.
+    Pops under lock so concurrent calls with the same token cannot both succeed, and
+    checks that the token belongs to the requesting session user.
     """
-    with mask_tokens_lock:
-        entry = mask_tokens.pop(token, None)
-    if entry is None:
-        return None, (jsonify({"error": "Mask not found"}), 404)
-    owner, mask_path = entry
-    if owner != user:
-        return None, (jsonify({"error": "Mask not found"}), 404)
-    if not mask_path.is_file():
-        return None, (jsonify({"error": "Mask not found"}), 404)
-    return mask_path, None
+    with lock:
+        entry = registry.pop(token, None)
+    if entry is None or entry[0] != user or not entry[1].is_file():
+        raise ApiError(missing, 404)
+    return entry[1]
+
+
+def resolve_mask(token, user):
+    """Consume a mask token, returning the mask's path."""
+    return _consume_token(mask_tokens, mask_tokens_lock, token, user, "Mask not found")
 
 
 def resolve_draw_image(token, user):
-    """Atomically consume a drawn-input token. Return (path, None) or (None, error_response).
-
-    Mirrors resolve_mask: pops under lock for single-use enforcement and validates
-    that the token belongs to the requesting session user.
-    """
-    with draw_tokens_lock:
-        entry = draw_tokens.pop(token, None)
-    if entry is None:
-        return None, (jsonify({"error": "Drawn image not found"}), 404)
-    owner, draw_path = entry
-    if owner != user:
-        return None, (jsonify({"error": "Drawn image not found"}), 404)
-    if not draw_path.is_file():
-        return None, (jsonify({"error": "Drawn image not found"}), 404)
-    return draw_path, None
+    """Consume a drawn-input token, returning the composite's path."""
+    return _consume_token(draw_tokens, draw_tokens_lock, token, user, "Drawn image not found")
 
 
 def resolve_input_image(image_url):
-    """Return (safe_name, path, None) on success or (None, None, error_response) on failure."""
+    """Return (safe_name, path) for a gallery image URL."""
     filename = image_url.rsplit("/", 1)[-1]
     safe = secure_filename(filename)
     if not safe or safe != filename:
-        return None, None, (jsonify({"error": "Invalid image filename"}), 400)
+        raise ApiError("Invalid image filename")
     if Path(safe).suffix.lower() not in IMAGE_EXTS:
-        return None, None, (jsonify({"error": "Source image must be a supported image type"}), 400)
+        raise ApiError("Source image must be a supported image type")
     image_path = IMAGES_DIR / safe
     if not image_path.is_file():
-        return None, None, (jsonify({"error": "Source image not found"}), 404)
-    return safe, image_path, None
+        raise ApiError("Source image not found", 404)
+    return safe, image_path
 
 
 def resolve_reference(url, allowed_exts):
@@ -109,28 +95,26 @@ def resolve_reference(url, allowed_exts):
     suffix is in ``allowed_exts`` (the caller passes IMAGE_EXTS / VIDEO_EXTS /
     AUDIO_EXTS per slot type). Generalises resolve_input_image for the multi-media,
     multi-directory reference case.
-
-    Returns (path, None) on success or (None, error_response) on failure.
     """
     url = (url or "").strip()
     if not url:
-        return None, (jsonify({"error": "Empty reference URL"}), 400)
+        raise ApiError("Empty reference URL")
     if url.startswith("/references-file/"):
         base = REFERENCES_DIR
     elif url.startswith("/images/"):
         base = IMAGES_DIR
     else:
-        return None, (jsonify({"error": f"Unrecognised reference URL: {url}"}), 400)
+        raise ApiError(f"Unrecognised reference URL: {url}")
     filename = url.rsplit("/", 1)[-1]
     safe = secure_filename(filename)
     if not safe or safe != filename:
-        return None, (jsonify({"error": "Invalid reference filename"}), 400)
+        raise ApiError("Invalid reference filename")
     if Path(safe).suffix.lower() not in allowed_exts:
-        return None, (jsonify({"error": f"Reference has an unsupported type: {safe}"}), 400)
+        raise ApiError(f"Reference has an unsupported type: {safe}")
     path = base / safe
     if not path.is_file():
-        return None, (jsonify({"error": "Reference file not found"}), 404)
-    return path, None
+        raise ApiError("Reference file not found", 404)
+    return path
 
 
 def select_images(scope, filenames=None):
@@ -170,12 +154,14 @@ def select_images(scope, filenames=None):
     return files
 
 
-def output_storage_error():
-    """If live-output encryption is enabled (OUTPUT_VOLUME set) but the encrypted
-    volume isn't mounted here, return a Flask (response, status) tuple so callers
-    refuse to start a generation that would write images to plain disk. Returns
-    None when storage is healthy or encryption is disabled."""
-    if OUTPUT_VOLUME and not (IMAGES_DIR / OUTPUT_MARKER).exists():
-        return jsonify({"error": "Encrypted output volume is not mounted; "
-                                 "refusing to write images to plain disk."}), 503
-    return None
+def output_storage_ready():
+    """False when live-output encryption is enabled (OUTPUT_VOLUME set) but the
+    encrypted volume isn't mounted here."""
+    return not OUTPUT_VOLUME or (IMAGES_DIR / OUTPUT_MARKER).exists()
+
+
+def require_output_storage():
+    """Refuse (503) to start work that would write images to plain disk."""
+    if not output_storage_ready():
+        raise ApiError("Encrypted output volume is not mounted; "
+                       "refusing to write images to plain disk.", 503)

@@ -307,7 +307,7 @@ class CharacterSheetRouteTests(unittest.TestCase):
             patch.object(config, "IMAGES_DIR", self.images),
             patch.object(image_store_module, "IMAGES_DIR", self.images),
             patch.object(catalogue, "list_workflows", return_value=["klein"]),
-            patch.object(image_store_module, "output_storage_error", return_value=None),
+            patch.object(image_store_module, "output_storage_ready", return_value=True),
         ]:
             p.start()
         self.start = patch.object(gs, "start_character_sheet_job",

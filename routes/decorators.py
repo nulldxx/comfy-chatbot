@@ -54,8 +54,6 @@ def requires_output_storage(f):
     once the volume is really there."""
     @wraps(f)
     def decorated(*args, **kwargs):
-        err = image_store.output_storage_error()
-        if err:
-            return err
+        image_store.require_output_storage()
         return f(*args, **kwargs)
     return decorated

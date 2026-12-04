@@ -24,6 +24,7 @@ import config
 import flask
 import generation_service
 from routes import parsers
+from services.errors import ApiError
 import profanity
 import server_status
 from routes import settings
@@ -336,24 +337,18 @@ class TestArchiveMetadata(_SeedStoreFixture):
 
 class TestParseSeed(unittest.TestCase):
     def test_none_when_absent(self):
-        self.assertEqual(parsers.parse_seed({}), (None, None))
+        self.assertIsNone(parsers.parse_seed({}))
 
     def test_accepts_string_seed(self):
-        seed, err = parsers.parse_seed({"seed": "18446744073709551615"})
-        self.assertIsNone(err)
-        self.assertEqual(seed, 2**64 - 1)
+        self.assertEqual(parsers.parse_seed({"seed": "18446744073709551615"}), 2**64 - 1)
 
     def test_rejects_out_of_range(self):
-        with app.app_context():  # error path builds a jsonify response
-            seed, err = parsers.parse_seed({"seed": 2**64})
-        self.assertIsNone(seed)
-        self.assertIsNotNone(err)
+        with self.assertRaises(ApiError):
+            parsers.parse_seed({"seed": 2**64})
 
     def test_rejects_non_integer(self):
-        with app.app_context():
-            seed, err = parsers.parse_seed({"seed": "abc"})
-        self.assertIsNone(seed)
-        self.assertIsNotNone(err)
+        with self.assertRaises(ApiError):
+            parsers.parse_seed({"seed": "abc"})
 
 
 class TestAddServer(_AppFixture):

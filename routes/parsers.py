@@ -1,67 +1,104 @@
-"""Request parsers for the generation, sequence and batch routes."""
+"""Request parsers for the generation, sequence and batch routes.
 
-from functools import partial
-
-from flask import jsonify
+Each returns the parsed value and raises ApiError for a bad request. The order the
+routes call them in decides which fault is reported when a request has several.
+"""
 
 import catalogue
 import config
 import profanity
-from generation_pipeline import ReferenceSet
+from generation_pipeline import GenerationRequest, ReferenceSet, VideoSpec
 from generation_service import BATCH_STEP_KINDS
 from image_store import resolve_input_image, resolve_reference
+from services.errors import ApiError
+
+
+def server_target(block):
+    """(address, os) of the ComfyUI server a request names, else the configured one."""
+    return (block.get("server") or config.COMFY_SERVER,
+            block.get("server_os") or config.COMFY_SERVER_OS)
+
+
+def pick_workflow(kind, wanted):
+    """Resolve a requested template of a kind (a key of config.WORKFLOW_KINDS)."""
+    entry = config.WORKFLOW_KINDS[kind]
+    return catalogue.resolve_workflow(
+        wanted or entry.default, catalogue.list_workflows(kind), entry.label)
+
+
+def require_text(data, key, message):
+    """A required string field, stripped."""
+    value = (data.get(key) or "").strip()
+    if not value:
+        raise ApiError(message)
+    return value
+
+
+def require_prompt(data, missing="prompt is required"):
+    """(prompt, loras) for a route whose prompt must survive removing its LoRA tags."""
+    prompt, loras = catalogue.parse_loras_from_prompt(require_text(data, "prompt", missing))
+    if not prompt:
+        raise ApiError("Prompt is empty after removing LoRA tags")
+    return prompt, loras
+
+
+def require_image(data):
+    """(safe_name, path) of the gallery image in ``data["image"]``."""
+    return resolve_input_image(require_text(data, "image", "image is required"))
+
+
+def parse_optional_int(raw, label, minimum=None):
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+    except (ValueError, TypeError):
+        raise ApiError(f"{label} must be an integer") from None
+    if minimum is not None and value < minimum:
+        raise ApiError(f"{label} must be >= {minimum}")
+    return value
 
 
 def parse_denoise(data):
-    """Extract and validate the denoise param from a JSON request dict.
-
-    Returns (denoise_float_or_None, None) on success, or (None, error_response) on failure.
-    """
+    """The optional denoise param, or None."""
     raw_denoise = data.get("denoise")
     try:
         denoise = float(raw_denoise) if raw_denoise is not None else None
-        if denoise is not None and not (0.0 <= denoise <= 1.0):
-            return None, (jsonify({"error": "denoise must be between 0.0 and 1.0"}), 400)
     except (TypeError, ValueError):
-        return None, (jsonify({"error": "denoise must be a number"}), 400)
-    return denoise, None
+        raise ApiError("denoise must be a number") from None
+    if denoise is not None and not (0.0 <= denoise <= 1.0):
+        raise ApiError("denoise must be between 0.0 and 1.0")
+    return denoise
 
 
 def parse_steps(data):
-    """Extract and validate an optional sampler-steps override from a request dict.
-
-    Returns (steps_int_or_None, None) on success, or (None, error_response) on
-    failure. None means "leave the workflow's own steps untouched".
-    """
+    """An optional sampler-steps override. None means "leave the workflow's own"."""
     steps = data.get("steps")
     if steps is None:
-        return None, None
+        return None
     try:
         steps = int(steps)
         if steps < 1:
             raise ValueError
     except (ValueError, TypeError):
-        return None, (jsonify({"error": "steps must be a positive integer"}), 400)
-    return steps, None
+        raise ApiError("steps must be a positive integer") from None
+    return steps
 
 
 def parse_seed(data):
-    """Extract and validate an optional reuse-seed from a request dict.
-
-    Returns (seed_int_or_None, None) on success, or (None, error_response) on
-    failure. None means "no pinned seed — randomize as usual". Set by the client's
-    /getseed command to reproduce the previous generation's seed.
+    """An optional reuse-seed, set by the client's /getseed command to reproduce the
+    previous generation's seed. None means "randomize as usual".
     """
     seed = data.get("seed")
     if seed is None:
-        return None, None
+        return None
     try:
         seed = int(seed)
         if not (0 <= seed < 2**64):
             raise ValueError
     except (ValueError, TypeError):
-        return None, (jsonify({"error": "seed must be an integer in [0, 2**64)"}), 400)
-    return seed, None
+        raise ApiError("seed must be an integer in [0, 2**64)") from None
+    return seed
 
 
 def parse_video_settings(data):
@@ -74,8 +111,7 @@ def parse_video_settings(data):
     value individually. Video resolution is kept distinct from the image-resolution
     path (width/height) since video models have very different size constraints.
 
-    Returns (settings_dict, None) on success, or (None, error_response) on failure.
-    The dict has keys duration, frames, fps, video_width, video_height.
+    Returns a dict with keys duration, frames, fps, video_width, video_height.
     """
     def _pos_int(raw, label):
         value = int(raw) if raw is not None else None
@@ -86,10 +122,10 @@ def parse_video_settings(data):
     try:
         raw_duration = data.get("duration")
         duration = float(raw_duration) if raw_duration is not None else None
-        if duration is not None and duration <= 0:
-            return None, (jsonify({"error": "duration must be positive"}), 400)
     except (TypeError, ValueError):
-        return None, (jsonify({"error": "duration must be a number"}), 400)
+        raise ApiError("duration must be a number") from None
+    if duration is not None and duration <= 0:
+        raise ApiError("duration must be positive")
     try:
         frames       = _pos_int(data.get("frames"),       "frames")
         fps          = _pos_int(data.get("fps"),          "fps")
@@ -97,11 +133,11 @@ def parse_video_settings(data):
         video_height = _pos_int(data.get("video_height"), "video_height")
     except (TypeError, ValueError) as e:
         msg = str(e) if str(e).endswith("positive integer") else "frames, fps and video resolution must be integers"
-        return None, (jsonify({"error": msg}), 400)
+        raise ApiError(msg) from None
     return {
         "duration": duration, "frames": frames, "fps": fps,
         "video_width": video_width, "video_height": video_height,
-    }, None
+    }
 
 
 def parse_video_opts(data):
@@ -114,19 +150,52 @@ def parse_video_opts(data):
     An absent "video_opts" therefore disables nothing and the template runs exactly as
     authored — which is what an older client, or a non-video job, should get.
 
-    Returns (disabled_set, None) on success, or (None, error_response) on failure.
+    Returns the set of disabled keys.
     """
     raw = data.get("video_opts")
     if raw is None:
-        return set(), None
+        return set()
     if not isinstance(raw, dict):
-        return None, (jsonify({"error": "video_opts must be an object"}), 400)
+        raise ApiError("video_opts must be an object")
     unknown = sorted(set(raw) - set(config.VIDEO_OPTIMIZATIONS))
     if unknown:
-        return None, (jsonify({
-            "error": f"unknown video optimisation(s): {', '.join(unknown)}"
-        }), 400)
-    return {key for key, on in raw.items() if not on}, None
+        raise ApiError(f"unknown video optimisation(s): {', '.join(unknown)}")
+    return {key for key, on in raw.items() if not on}
+
+
+def parse_video_params(block):
+    """The video fields every route that renders video reads from one block: the
+    /video-settings slots, the steps override and the optimisation bypasses.
+    References are resolved separately, because routes check them at different points.
+    """
+    return {
+        **parse_video_settings(block),
+        # None leaves the workflow's own sampler steps; see workflow.apply_steps.
+        "steps": parse_steps(block),
+        # Empty runs the template's model chain as authored.
+        "disabled_optimizations": parse_video_opts(block),
+    }
+
+
+def parse_video_request(data, kind, prompt, **inputs):
+    """Everything /api/image2video and /api/text2video share, as a GenerationRequest.
+
+    ``inputs`` carries what only image2video has: the source and end-frame images.
+    """
+    # The /references table: image slot 1 for the LTX face-ID templates, the rest for
+    # MiniMax H3 R2V. See generation_pipeline for how each is filled or stripped.
+    references = resolve_references(data)
+    workflow_name = pick_workflow(kind, data.get("workflow"))
+    server_address, server_os = server_target(data)
+    params = parse_video_params(data)
+    return GenerationRequest(
+        prompt, [], server_address, server_os, workflow_name,
+        workflow_dir=config.WORKFLOW_KINDS[kind].directory,
+        steps=params["steps"], seed=parse_seed(data), track_seed=True,
+        video=VideoSpec.from_settings(params),
+        disabled_optimizations=params["disabled_optimizations"],
+        references=references, **inputs,
+    )
 
 
 def resolve_references(data):
@@ -148,10 +217,10 @@ def resolve_references(data):
     tab across a deploy) is read as video-track-only.
 
     A hard cap of REFERENCE_MAX_FILES files in total is enforced — the MiniMax H3 limit
-    — returning a 400 rather than submitting an over-budget job. A video charges once
-    per track it feeds, so a both-tracks clip costs 2.
+    — rejecting the request rather than submitting an over-budget job. A video charges
+    once per track it feeds, so a both-tracks clip costs 2.
 
-    Returns (ReferenceSet, None) on success or (None, error_response) on failure.
+    Returns a ReferenceSet.
     """
     refs = data.get("references") or {}
     slot_specs = [
@@ -176,10 +245,8 @@ def resolve_references(data):
     )
     total += sum(sum(_tracks(i, url)) for i, url in enumerate(videos_in))
     if total > config.REFERENCE_MAX_FILES:
-        return None, (jsonify({
-            "error": f"Too many reference files ({total}); "
-                     f"the limit is {config.REFERENCE_MAX_FILES} in total."
-        }), 400)
+        raise ApiError(f"Too many reference files ({total}); "
+                       f"the limit is {config.REFERENCE_MAX_FILES} in total.")
 
     slots: dict[str, list] = {key: [None] * cap for key, _, cap in slot_specs}
     slots["videos"] = [None] * 3
@@ -189,40 +256,30 @@ def resolve_references(data):
         for i, url in enumerate((refs.get(key) or [])[:cap]):
             if not url:
                 continue
-            path, err = resolve_reference(url, exts)
-            if err:
-                return None, err
-            slots[key][i] = path
+            slots[key][i] = resolve_reference(url, exts)
 
     for i, url in enumerate(videos_in):
         use_video, use_audio = _tracks(i, url)
         if not (use_video or use_audio):
             continue
-        path, err = resolve_reference(url, config.VIDEO_EXTS)
-        if err:
-            return None, err
+        path = resolve_reference(url, config.VIDEO_EXTS)
         if use_video:
             slots["videos"][i] = path
         if use_audio:
             slots["video_audios"][i] = path
 
-    return ReferenceSet(**slots), None
+    return ReferenceSet(**slots)
 
 
 def parse_sequence_request(data):
-    """Validate a /sequence-style request, returning (master, count, replacements).
-
-    Raises ValueError with a user-facing message if the master prompt is missing.
-    """
-    master = (data.get("prompt") or "").strip()
-    if not master:
-        raise ValueError("A master prompt is required")
+    """Validate a /sequence-style request, returning (master, count, replacements)."""
+    master = require_text(data, "prompt", "A master prompt is required")
 
     # The master prompt is the one thing here that leaves the box — it's posted
     # verbatim to Grok — so it's what the optional profanity filter guards.
     blocked = profanity.check(master)
     if blocked:
-        raise ValueError(blocked)
+        raise ApiError(blocked)
 
     try:
         count = int(data.get("count", 15))
@@ -241,55 +298,31 @@ def parse_gen_settings(data):
     """Extract per-image generation settings for a sequence run from the request.
 
     Every prompt in the run is generated with these shared settings. Falls back to
-    the server-configured defaults, mirroring api_generate. Returns
-    (settings_dict, None) or (None, error_response).
+    the server-configured defaults, mirroring api_generate.
     """
     settings = data.get("settings") or {}
-    image, err = parse_image_settings(settings)
-    if err:
-        return None, err
+    image = parse_image_settings(settings)
+    server_address, server_os = server_target(settings)
     return {
-        "server": settings.get("server") or config.COMFY_SERVER,
-        "server_os": settings.get("server_os") or config.COMFY_SERVER_OS,
+        "server": server_address,
+        "server_os": server_os,
         "workflow": settings.get("workflow") or config.WORKFLOW_KINDS["generation"].default,
         **image,
-    }, None
+    }
 
 
 def parse_image_settings(block):
-    """The still-image (t2i) settings shared by sequence and batch runs.
-
-    Returns ({width, height, steps, extraPrompt}, None) or (None, error_response).
+    """The still-image (t2i) settings shared by sequence and batch runs:
+    {width, height, steps, extraPrompt}.
     """
-    def _opt_int(raw, label, minimum=None):
-        if raw is None:
-            return None, None
-        try:
-            value = int(raw)
-        except (ValueError, TypeError):
-            return None, (jsonify({"error": f"{label} must be an integer"}), 400)
-        if minimum is not None and value < minimum:
-            return None, (jsonify({"error": f"{label} must be >= {minimum}"}), 400)
-        return value, None
-
-    width,  err = _opt_int(block.get("width"),  "width")
-    if err:
-        return None, err
-    height, err = _opt_int(block.get("height"), "height")
-    if err:
-        return None, err
-    steps,  err = _opt_int(block.get("steps"),  "steps", minimum=1)
-    if err:
-        return None, err
-
     return {
-        "width": width,
-        "height": height,
-        "steps": steps,
+        "width": parse_optional_int(block.get("width"), "width"),
+        "height": parse_optional_int(block.get("height"), "height"),
+        "steps": parse_optional_int(block.get("steps"), "steps", minimum=1),
         # Appended to every generated prompt server-side, matching the client's
         # runGeneration behaviour for a single prompt.
         "extraPrompt": (block.get("extraPrompt") or "").strip() or None,
-    }, None
+    }
 
 
 def parse_replacement_pairs(raw):
@@ -304,28 +337,18 @@ def parse_replacement_pairs(raw):
 def parse_auto_face(data):
     """Validate an optional ``autoFaceDetail`` block (sent while /face-detail-auto is on).
 
-    Shared by sequence and batch runs. Returns ({"face": {...}} or {}, None) or
-    (None, error_response).
+    Shared by sequence and batch runs. Returns {"face": {...}} or {}.
     """
     face = data.get("autoFaceDetail")
     if not isinstance(face, dict):
-        return {}, None
-    workflow_name, err = catalogue.resolve_workflow(
-        face.get("workflow") or config.WORKFLOW_KINDS["facedetailer"].default,
-        catalogue.list_workflows("facedetailer"), "face-detailer",
-    )
-    if err:
-        return None, err
-    denoise, err = parse_denoise(face)
-    if err:
-        return None, err
+        return {}
     return {"face": {
-        "workflow": workflow_name,
+        "workflow": pick_workflow("facedetailer", face.get("workflow")),
         "workflow_dir": config.WORKFLOW_KINDS["facedetailer"].directory,
-        "denoise": denoise,
+        "denoise": parse_denoise(face),
         "prompt": (face.get("prompt") or "").strip() or None,
         "replacements": parse_replacement_pairs(face.get("replacements")),
-    }}, None
+    }}
 
 
 def parse_sequence_auto(data, video):
@@ -337,50 +360,27 @@ def parse_sequence_auto(data, video):
     per shot on the job thread (prompt_builders), since Grok hasn't written them yet —
     everything else is validated here, so a bad setting is a 400 before Grok is called.
 
-    Returns ({"face": {...}?, "video": {...}?}, None) or (None, error_response).
+    Returns {"face": {...}?, "video": {...}?}.
     """
-    auto, err = parse_auto_face(data)
-    if err:
-        return None, err
+    auto = parse_auto_face(data)
 
     vid = data.get("autoVideo")
     if video and isinstance(vid, dict):
-        workflow_name, err = catalogue.resolve_workflow(
-            vid.get("workflow") or config.WORKFLOW_KINDS["image2video"].default,
-            catalogue.list_workflows("image2video"), "image2video",
-        )
-        if err:
-            return None, err
-        vs, err = parse_video_settings(vid)
-        if err:
-            return None, err
-        assert vs is not None  # err is None here, so vs is populated
-        steps, err = parse_steps(vid)
-        if err:
-            return None, err
-        disabled_opts, err = parse_video_opts(vid)
-        if err:
-            return None, err
-        references, err = resolve_references(vid)
-        if err:
-            return None, err
         auto["video"] = {
-            "workflow": workflow_name,
+            "workflow": pick_workflow("image2video", vid.get("workflow")),
             "workflow_dir": config.WORKFLOW_KINDS["image2video"].directory,
-            **vs,
-            "steps": steps,
-            "disabled_optimizations": disabled_opts,
-            "references": references,
+            **parse_video_params(vid),
+            "references": resolve_references(vid),
             "audio": vid.get("audio") is not False,
             "override_prompt": (vid.get("overridePrompt") or "").strip() or None,
             "replacements": parse_replacement_pairs(vid.get("replacements")),
         }
 
-    return auto, None
+    return auto
 
 
 def _batch_error(i, message):
-    return jsonify({"error": f"Step {i}: {message}"}), 400
+    return ApiError(f"Step {i}: {message}")
 
 
 def _parse_batch_video_meta(raw):
@@ -400,108 +400,79 @@ def parse_batch_run(data):
     a step needs it, so a bad request is a 400 before any job starts. See
     generation_service.run_batch_run for how the resolved shapes are consumed.
 
-    Returns ((steps, settings, auto, seed), None) or (None, error_response).
+    Returns (steps, settings, auto, seed).
     """
     raw_steps = data.get("steps")
     if not isinstance(raw_steps, list) or not raw_steps:
-        return None, (jsonify({"error": "steps must be a non-empty list"}), 400)
+        raise ApiError("steps must be a non-empty list")
     if len(raw_steps) > config.BATCH_MAX_STEPS:
-        return None, (jsonify({
-            "error": f"Too many steps ({len(raw_steps)}); the limit is {config.BATCH_MAX_STEPS}."
-        }), 400)
+        raise ApiError(
+            f"Too many steps ({len(raw_steps)}); the limit is {config.BATCH_MAX_STEPS}.")
 
     settings_in = data.get("settings") or {}
     if not isinstance(settings_in, dict):
-        return None, (jsonify({"error": "settings must be an object"}), 400)
+        raise ApiError("settings must be an object")
     kinds = set()
     for i, step in enumerate(raw_steps, start=1):
         if not isinstance(step, dict) or step.get("kind") not in BATCH_STEP_KINDS:
             kind = step.get("kind") if isinstance(step, dict) else None
-            return None, _batch_error(i, f"unknown step kind: {kind}")
+            raise _batch_error(i, f"unknown step kind: {kind}")
         kinds.add(step["kind"])
 
     t2i_in = settings_in.get("t2i") or {}
     video_in = settings_in.get("video") or {}
     face_in = settings_in.get("face") or {}
-    settings = {
-        "server": settings_in.get("server") or config.COMFY_SERVER,
-        "server_os": settings_in.get("server_os") or config.COMFY_SERVER_OS,
-    }
+    server_address, server_os = server_target(settings_in)
+    settings = {"server": server_address, "server_os": server_os}
 
     if "t2i" in kinds:
-        image, err = parse_image_settings(t2i_in)
-        if err:
-            return None, err
-        settings["t2i"] = image
+        settings["t2i"] = parse_image_settings(t2i_in)
 
     if kinds & {"t2v", "i2v"}:
-        vs, err = parse_video_settings(video_in)
-        if err:
-            return None, err
-        assert vs is not None  # err is None here, so vs is populated
-        video_steps, err = parse_steps(video_in)
-        if err:
-            return None, err
-        disabled_opts, err = parse_video_opts(video_in)
-        if err:
-            return None, err
-        references, err = resolve_references(video_in)
-        if err:
-            return None, err
-        settings["video"] = {**vs, "steps": video_steps,
-                             "disabled_optimizations": disabled_opts,
-                             "references": references}
+        settings["video"] = {**parse_video_params(video_in),
+                             "references": resolve_references(video_in)}
 
     if "face-detail" in kinds:
-        denoise, err = parse_denoise(face_in)
-        if err:
-            return None, err
-        settings["face"] = {"denoise": denoise}
+        settings["face"] = {"denoise": parse_denoise(face_in)}
 
-    # Each kind's allowlist and default, listed once per request rather than per step.
+    # Each step kind's workflow kind and requested default, and the allowlists, listed
+    # once per request rather than per step. t2i isn't allowlisted, matching
+    # /api/generate and /api/sequence-run.
     workflow_kinds = {
-        # t2i isn't allowlisted, matching /api/generate and /api/sequence-run.
-        "t2i": (None, t2i_in.get("workflow") or config.WORKFLOW_KINDS["generation"].default, config.WORKFLOW_KINDS["generation"].directory, "t2i"),
-        "t2v": (partial(catalogue.list_workflows, "text2video"), video_in.get("t2vWorkflow") or config.WORKFLOW_KINDS["text2video"].default,
-                config.WORKFLOW_KINDS["text2video"].directory, "text2video"),
-        "i2v": (partial(catalogue.list_workflows, "image2video"), video_in.get("i2vWorkflow") or config.WORKFLOW_KINDS["image2video"].default,
-                config.WORKFLOW_KINDS["image2video"].directory, "image2video"),
-        "face-detail": (partial(catalogue.list_workflows, "facedetailer"), face_in.get("workflow") or config.WORKFLOW_KINDS["facedetailer"].default,
-                        config.WORKFLOW_KINDS["facedetailer"].directory, "face-detailer"),
+        "t2i": ("generation", t2i_in.get("workflow")),
+        "t2v": ("text2video", video_in.get("t2vWorkflow")),
+        "i2v": ("image2video", video_in.get("i2vWorkflow")),
+        "face-detail": ("facedetailer", face_in.get("workflow")),
     }
-    available = {kind: lister() for kind, (lister, *_rest) in workflow_kinds.items()
-                 if kind in kinds and lister is not None}
+    available = {kind: catalogue.list_workflows(workflow_kinds[kind][0])
+                 for kind in kinds - {"t2i"}}
 
     steps = []
     for i, raw in enumerate(raw_steps, start=1):
         kind = raw["kind"]
         prompt = str(raw.get("prompt") or "").strip()
-        lister, default_wf, workflow_dir, label = workflow_kinds[kind]
-        wanted = str(raw.get("workflow") or "").strip() or default_wf
-        if lister is None:
-            workflow_name = wanted
-        else:
-            workflow_name, err = catalogue.resolve_workflow(wanted, available[kind], label)
-            if err:
-                return None, err
+        workflow_kind, default_wf = workflow_kinds[kind]
+        entry = config.WORKFLOW_KINDS[workflow_kind]
+        wanted = str(raw.get("workflow") or "").strip() or default_wf or entry.default
+        workflow_name = wanted
+        if kind != "t2i":
+            workflow_name = catalogue.resolve_workflow(wanted, available[kind], entry.label)
 
         clean, _ = catalogue.parse_loras_from_prompt(prompt)
         if kind in ("t2i", "face-detail", "t2v") and not prompt:
-            return None, _batch_error(i, "prompt is required")
+            raise _batch_error(i, "prompt is required")
         if kind in ("t2i", "face-detail") and not clean:
-            return None, _batch_error(i, "prompt is empty after removing LoRA tags")
+            raise _batch_error(i, "prompt is empty after removing LoRA tags")
 
         step = {"kind": kind, "prompt": prompt, "workflow": workflow_name,
-                "workflow_dir": workflow_dir,
+                "workflow_dir": entry.directory,
                 "label": str(raw.get("label") or "")[:200]}
 
         if kind in ("i2v", "face-detail"):
             image_url = str(raw.get("image") or "").strip()
             if not image_url:
-                return None, _batch_error(i, "image is required")
-            safe, image_path, err = resolve_input_image(image_url)
-            if err:
-                return None, err
+                raise _batch_error(i, "image is required")
+            safe, image_path = resolve_input_image(image_url)
             step["input_image"] = image_path
             # The URLs, not just the Paths, so a video's ↺ can re-run it (videoSources).
             step["image_url"] = image_url
@@ -513,26 +484,18 @@ def parse_batch_run(data):
                 step["input_last_frame"] = None
                 last_frame_url = str(raw.get("last_frame") or "").strip()
                 if last_frame_url:
-                    _, last_frame_path, err = resolve_input_image(last_frame_url)
-                    if err:
-                        return None, err
-                    step["input_last_frame"] = last_frame_path
+                    _, step["input_last_frame"] = resolve_input_image(last_frame_url)
                     step["last_frame_url"] = last_frame_url
         steps.append(step)
 
-    auto, err = parse_auto_face(data) if "t2i" in kinds else ({}, None)
-    if err:
-        return None, err
-
-    seed, err = parse_seed(data)
-    if err:
-        return None, err
+    auto = parse_auto_face(data) if "t2i" in kinds else {}
+    seed = parse_seed(data)
 
     # What the session file stores as its settings on first write — JSON-safe, and the
     # same shape a sequence run stores.
     settings["record"] = {
         "server": settings["server"], "server_os": settings["server_os"],
-        "workflow": workflow_kinds["t2i"][1],
+        "workflow": t2i_in.get("workflow") or config.WORKFLOW_KINDS["generation"].default,
         **(settings.get("t2i") or {}),
     }
-    return (steps, settings, auto, seed), None
+    return steps, settings, auto, seed

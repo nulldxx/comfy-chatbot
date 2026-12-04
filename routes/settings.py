@@ -167,9 +167,7 @@ def api_settings_restore():
     restore. macros/aliases/servers replace their whole file; sessions are
     written/overwritten by name and never bulk-deleted.
     """
-    err = image_store.output_storage_error()
-    if err:
-        return err
+    image_store.require_output_storage()
     if "file" not in request.files:
         return jsonify({"error": "No file provided"}), 400
     f = request.files["file"]

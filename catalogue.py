@@ -3,6 +3,7 @@ import json
 
 import config
 from config import COMFY_WORKFLOW_DIR, COMFY_LORAS_FILE, COMFY_SERVER, COMFY_SERVER_OS
+from services.errors import ApiError
 from workflow import (
     LORA_TAG_RE, WORKFLOW_VARIANT_SEP,
     fill_placeholders_for_validation, model_variant_labels, split_workflow_variant,
@@ -229,24 +230,22 @@ def list_workflow_variants(base_dir, workflow_name):
 
 
 def resolve_workflow(workflow_name, available, kind):
-    """Return (resolved_name, None) or (None, error_tuple) after validating against an allowlist.
+    """Validate a workflow name against an allowlist and return the resolved name.
 
     A resolved name keeps any ``@model`` variant suffix: only the workflow part is
     checked against the allowlist, and the model itself is validated later against the
     parsed graph (see workflow.select_model_variant), which is the only place that knows
-    what the template offers.
+    what the template offers. No name picks the first available.
     """
-    from flask import jsonify
     if workflow_name:
         name = workflow_name[:-5] if workflow_name.endswith(".json") else workflow_name
         if name not in available:
             # Not a literal filename — try it as "workflow@model" before rejecting it.
             base, variant = split_workflow_variant(name)
             if variant is None or base not in available:
-                return None, (jsonify({"error": f"Unknown {kind} workflow: {workflow_name}"}), 400)
-            return f"{base}{WORKFLOW_VARIANT_SEP}{variant}", None
-        return name, None
-    elif available:
-        return available[0], None
-    else:
-        return None, (jsonify({"error": f"No {kind} workflows available"}), 400)
+                raise ApiError(f"Unknown {kind} workflow: {workflow_name}")
+            return f"{base}{WORKFLOW_VARIANT_SEP}{variant}"
+        return name
+    if available:
+        return available[0]
+    raise ApiError(f"No {kind} workflows available")

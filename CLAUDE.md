@@ -122,7 +122,14 @@ gunicorn --config gunicorn.conf.py app:app
   needs its own `COPY` line in the `Dockerfile`.
 - Read config as `config.X`, and call patched collaborators through their module
   (`volumes.agent_request`, `generation_service.start_generation_job`,
-  `image_store.output_storage_error`), so tests patch one place.
+  `image_store.require_output_storage`), so tests patch one place.
+- **Reject a request by raising `ApiError(message, status=400)`** (`services/errors.py`);
+  one handler (`routes/errors.py`) turns it into JSON. Parsers and resolvers return
+  values, never `(value, error)` tuples. Reuse `routes/parsers.py`: `server_target`,
+  `pick_workflow`, `require_prompt` / `require_image` / `require_text`,
+  `parse_video_params`, `parse_video_request`. The order a route calls them in decides
+  which fault is reported; `tests/test_request_errors.py` pins it. See
+  `ADR/request-parsing.md`.
 - `services/` must not import Flask. It logs to `logging.getLogger("app")`.
 - No threads at import (gunicorn `preload_app`).
 
@@ -880,7 +887,7 @@ pairing it by array index was only ever a convention nothing enforced.
   edits that can change a row's price — filling it, ticking a track, switching it on —
   all go through one prospective-cost check, `refWouldExceed` in `commands/references_table.js`; a drop
   with exactly one slot free lands video-only rather than being refused) and server-side
-  (`resolve_references` in `routes/parsers.py` returns **400** over `REFERENCE_MAX_FILES`, which
+  (`resolve_references` in `routes/parsers.py` answers **400** over `REFERENCE_MAX_FILES`, which
   now lives in `config.py` so both sides quote one number).
 - **Sources**: image slots hold gallery `/images/` URLs (chat media, or desktop images
   imported via `/api/import-image`). Videos may be a gallery clip or an uploaded

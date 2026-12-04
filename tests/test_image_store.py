@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import image_store
+from services.errors import ApiError  # noqa: E402
 
 
 class _PatchedImageStore:
@@ -54,51 +55,40 @@ class TestMaskTokens(unittest.TestCase):
 
     def test_register_and_resolve(self):
         with _PatchedImageStore(self.tmp) as (images_dir, masks_dir, _):
-            from app import app
             token = image_store.register_mask_token("alice", b"\x89PNG")
-            with app.app_context():
-                path, err = image_store.resolve_mask(token, "alice")
-            self.assertIsNone(err)
+            path = image_store.resolve_mask(token, "alice")
             self.assertTrue(path.is_file())
 
     def test_single_use(self):
         with _PatchedImageStore(self.tmp) as (images_dir, masks_dir, _):
-            from app import app
             token = image_store.register_mask_token("alice", b"\x89PNG")
-            with app.app_context():
+            image_store.resolve_mask(token, "alice")
+            with self.assertRaises(ApiError) as caught:
                 image_store.resolve_mask(token, "alice")
-                _, err = image_store.resolve_mask(token, "alice")
-            resp, status = err
-            self.assertEqual(status, 404)
+            self.assertEqual(caught.exception.status, 404)
 
     def test_wrong_user_rejected(self):
         with _PatchedImageStore(self.tmp) as (images_dir, masks_dir, _):
-            from app import app
             token = image_store.register_mask_token("alice", b"\x89PNG")
-            with app.app_context():
-                _, err = image_store.resolve_mask(token, "bob")
-            resp, status = err
-            self.assertEqual(status, 404)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_mask(token, "bob")
+            self.assertEqual(caught.exception.status, 404)
 
     def test_unknown_token_rejected(self):
         with _PatchedImageStore(self.tmp):
-            from app import app
-            with app.app_context():
-                _, err = image_store.resolve_mask("no-such-token", "alice")
-            resp, status = err
-            self.assertEqual(status, 404)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_mask("no-such-token", "alice")
+            self.assertEqual(caught.exception.status, 404)
 
     def test_deleted_file_returns_404(self):
         with _PatchedImageStore(self.tmp) as (images_dir, masks_dir, _):
-            from app import app
             token = image_store.register_mask_token("alice", b"\x89PNG")
             # Simulate the file being deleted between registration and resolution
             for path in masks_dir.iterdir():
                 path.unlink()
-            with app.app_context():
-                _, err = image_store.resolve_mask(token, "alice")
-            resp, status = err
-            self.assertEqual(status, 404)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_mask(token, "alice")
+            self.assertEqual(caught.exception.status, 404)
 
 
 class TestDrawTokens(unittest.TestCase):
@@ -112,42 +102,33 @@ class TestDrawTokens(unittest.TestCase):
 
     def test_register_and_resolve(self):
         with _PatchedImageStore(self.tmp) as (images_dir, _, inpaint_inputs_dir):
-            from app import app
             token = image_store.register_draw_token("alice", b"\x89PNG")
-            with app.app_context():
-                path, err = image_store.resolve_draw_image(token, "alice")
-            self.assertIsNone(err)
+            path = image_store.resolve_draw_image(token, "alice")
             self.assertTrue(path.is_file())
 
     def test_single_use(self):
         with _PatchedImageStore(self.tmp):
-            from app import app
             token = image_store.register_draw_token("alice", b"\x89PNG")
-            with app.app_context():
+            image_store.resolve_draw_image(token, "alice")
+            with self.assertRaises(ApiError) as caught:
                 image_store.resolve_draw_image(token, "alice")
-                _, err = image_store.resolve_draw_image(token, "alice")
-            resp, status = err
-            self.assertEqual(status, 404)
+            self.assertEqual(caught.exception.status, 404)
 
     def test_wrong_user_rejected(self):
         with _PatchedImageStore(self.tmp):
-            from app import app
             token = image_store.register_draw_token("alice", b"\x89PNG")
-            with app.app_context():
-                _, err = image_store.resolve_draw_image(token, "bob")
-            resp, status = err
-            self.assertEqual(status, 404)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_draw_image(token, "bob")
+            self.assertEqual(caught.exception.status, 404)
 
     def test_deleted_file_returns_404(self):
         with _PatchedImageStore(self.tmp) as (images_dir, _, inpaint_inputs_dir):
-            from app import app
             token = image_store.register_draw_token("alice", b"\x89PNG")
             for path in inpaint_inputs_dir.iterdir():
                 path.unlink()
-            with app.app_context():
-                _, err = image_store.resolve_draw_image(token, "alice")
-            resp, status = err
-            self.assertEqual(status, 404)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_draw_image(token, "alice")
+            self.assertEqual(caught.exception.status, 404)
 
 
 class TestResolveInputImage(unittest.TestCase):
@@ -161,37 +142,28 @@ class TestResolveInputImage(unittest.TestCase):
         with _PatchedImageStore(self.tmp) as (images_dir, _, __):
             img = images_dir / "photo.png"
             img.write_bytes(b"\x89PNG")
-            from app import app
-            with app.app_context():
-                safe, path, err = image_store.resolve_input_image("/images/photo.png")
-            self.assertIsNone(err)
+            safe, path = image_store.resolve_input_image("/images/photo.png")
             self.assertEqual(safe, "photo.png")
             self.assertEqual(path, img)
 
     def test_missing_image_returns_404(self):
         with _PatchedImageStore(self.tmp):
-            from app import app
-            with app.app_context():
-                _, _, err = image_store.resolve_input_image("/images/nope.png")
-            resp, status = err
-            self.assertEqual(status, 404)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_input_image("/images/nope.png")
+            self.assertEqual(caught.exception.status, 404)
 
     def test_invalid_extension_returns_400(self):
         with _PatchedImageStore(self.tmp):
-            from app import app
-            with app.app_context():
-                _, _, err = image_store.resolve_input_image("/images/file.txt")
-            resp, status = err
-            self.assertEqual(status, 400)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_input_image("/images/file.txt")
+            self.assertEqual(caught.exception.status, 400)
 
     def test_filename_altered_by_secure_filename_rejected(self):
         # rsplit("/",1) extracts "my photo.png"; secure_filename adds underscore → 400
         with _PatchedImageStore(self.tmp):
-            from app import app
-            with app.app_context():
-                _, _, err = image_store.resolve_input_image("/images/my photo.png")
-            resp, status = err
-            self.assertEqual(status, 400)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_input_image("/images/my photo.png")
+            self.assertEqual(caught.exception.status, 400)
 
 
 class TestSelectImages(unittest.TestCase):
@@ -276,27 +248,22 @@ class TestOutputStorageError(unittest.TestCase):
 
     def test_disabled_returns_none(self):
         with _PatchedImageStore(self.tmp) as (images_dir, _, __):
-            from app import app
             with patch.object(image_store, "OUTPUT_VOLUME", ""):
-                with app.app_context():
-                    self.assertIsNone(image_store.output_storage_error())
+                self.assertTrue(image_store.output_storage_ready())
+                image_store.require_output_storage()
 
     def test_enabled_without_marker_returns_503(self):
         with _PatchedImageStore(self.tmp) as (images_dir, _, __):
-            from app import app
             with patch.object(image_store, "OUTPUT_VOLUME", "/host/output.luks"):
-                with app.app_context():
-                    result = image_store.output_storage_error()
-            resp, status = result
-            self.assertEqual(status, 503)
+                with self.assertRaises(ApiError) as caught:
+                    image_store.require_output_storage()
+                self.assertEqual(caught.exception.status, 503)
 
     def test_enabled_with_marker_returns_none(self):
         with _PatchedImageStore(self.tmp) as (images_dir, _, __):
-            from app import app
             (images_dir / image_store.OUTPUT_MARKER).write_text("ok")
             with patch.object(image_store, "OUTPUT_VOLUME", "/host/output.luks"):
-                with app.app_context():
-                    self.assertIsNone(image_store.output_storage_error())
+                self.assertTrue(image_store.output_storage_ready())
 
 
 class TestResolveReference(unittest.TestCase):
@@ -310,8 +277,7 @@ class TestResolveReference(unittest.TestCase):
         from config import IMAGE_EXTS
         with _PatchedImageStore(self.tmp) as (images_dir, _, __):
             (images_dir / "cat.png").write_bytes(b"\x89PNG")
-            path, err = image_store.resolve_reference("/images/cat.png", IMAGE_EXTS)
-            self.assertIsNone(err)
+            path = image_store.resolve_reference("/images/cat.png", IMAGE_EXTS)
             self.assertEqual(path.name, "cat.png")
 
     def test_reference_audio_url(self):
@@ -319,28 +285,23 @@ class TestResolveReference(unittest.TestCase):
         with _PatchedImageStore(self.tmp):
             references_dir = image_store.REFERENCES_DIR
             (references_dir / "clip.mp3").write_bytes(b"ID3")
-            path, err = image_store.resolve_reference("/references-file/clip.mp3", AUDIO_EXTS)
-            self.assertIsNone(err)
+            path = image_store.resolve_reference("/references-file/clip.mp3", AUDIO_EXTS)
             self.assertEqual(path.name, "clip.mp3")
 
     def test_wrong_extension_rejected(self):
         from config import AUDIO_EXTS
         with _PatchedImageStore(self.tmp) as (images_dir, _, __):
-            from app import app
             (images_dir / "cat.png").write_bytes(b"\x89PNG")
-            with app.app_context():
-                _, err = image_store.resolve_reference("/images/cat.png", AUDIO_EXTS)
-            _, status = err
-            self.assertEqual(status, 400)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_reference("/images/cat.png", AUDIO_EXTS)
+            self.assertEqual(caught.exception.status, 400)
 
     def test_unknown_url_prefix_rejected(self):
         from config import IMAGE_EXTS
         with _PatchedImageStore(self.tmp):
-            from app import app
-            with app.app_context():
-                _, err = image_store.resolve_reference("http://evil/x.png", IMAGE_EXTS)
-            _, status = err
-            self.assertEqual(status, 400)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_reference("http://evil/x.png", IMAGE_EXTS)
+            self.assertEqual(caught.exception.status, 400)
 
     def test_unsafe_filename_rejected(self):
         # secure_filename mutates a name with an embedded separator/space, so the
@@ -348,20 +309,16 @@ class TestResolveReference(unittest.TestCase):
         # ../ traversal, which would 404 as a missing file rather than reach a parent).
         from config import IMAGE_EXTS
         with _PatchedImageStore(self.tmp):
-            from app import app
-            with app.app_context():
-                _, err = image_store.resolve_reference("/images/a b.png", IMAGE_EXTS)
-            _, status = err
-            self.assertEqual(status, 400)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_reference("/images/a b.png", IMAGE_EXTS)
+            self.assertEqual(caught.exception.status, 400)
 
     def test_missing_file_returns_404(self):
         from config import VIDEO_EXTS
         with _PatchedImageStore(self.tmp):
-            from app import app
-            with app.app_context():
-                _, err = image_store.resolve_reference("/references-file/nope.mp4", VIDEO_EXTS)
-            _, status = err
-            self.assertEqual(status, 404)
+            with self.assertRaises(ApiError) as caught:
+                image_store.resolve_reference("/references-file/nope.mp4", VIDEO_EXTS)
+            self.assertEqual(caught.exception.status, 404)
 
 
 if __name__ == "__main__":
