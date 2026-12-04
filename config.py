@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass
 import subprocess
 from pathlib import Path
 
@@ -29,13 +30,8 @@ COMFY_SERVER_OS = os.environ.get('COMFY_SERVER_OS', 'unix')
 # a determinate progress bar. Set to '0' where a proxy in front of ComfyUI blocks
 # WebSocket upgrades: generation is unaffected, the bar just stays indeterminate.
 COMFY_WS_PROGRESS = os.environ.get('COMFY_WS_PROGRESS', '1') not in ('0', 'false', 'False', '')
-COMFY_WORKFLOW = os.environ.get('COMFY_WORKFLOW', 'z_image_turbo_api')
 COMFY_WORKFLOW_DIR = Path(os.environ.get('COMFY_WORKFLOW_DIR', '/app/workflows'))
 COMFY_LORAS_FILE = Path(os.environ.get('COMFY_LORAS_FILE', '/app/workflows/loras-new.json'))
-# Generation workflows live in a subdir of the main workflow folder, alongside
-# the facedetailer/ and upscaler/ subdirs. (loras.json and servers.json stay in
-# the workflow folder root.)
-COMFY_GENERATION_DIR = COMFY_WORKFLOW_DIR / 'generation'
 
 
 def _norm_workflow_default(raw):
@@ -48,77 +44,55 @@ def _norm_workflow_default(raw):
     return raw[:-5] if raw.endswith(".json") else raw
 
 
-# Face-detailer workflows live in a subdir of the main workflow folder. They take
-# the last generated image as input (via an <INPUT_IMAGE> LoadImage placeholder).
-COMFY_FACEDETAILER_DIR = COMFY_WORKFLOW_DIR / 'facedetailer'
-# Default face-detailer workflow. Accepts a bare name ("zit-face-detailer") or a
-# nested one like "flux/zit-face-detailer(.json)"; normalised to match the names
-# returned by list_facedetailer_workflows().
-COMFY_FACEDETAILER_WORKFLOW = _norm_workflow_default(os.environ.get('COMFY_FACEDETAILER_WORKFLOW'))
+@dataclass(frozen=True)
+class WorkflowKind:
+    """One workflow family: the operation its templates serve.
 
-# Upscaler workflows live in a subdir of the main workflow folder. Like the
-# face-detailer ones they take the last generated image as input (via an
-# <INPUT_IMAGE> LoadImage placeholder), but they take no prompt or LoRA tags.
-COMFY_UPSCALER_DIR = COMFY_WORKFLOW_DIR / 'upscaler'
-# Default upscaler workflow. Accepts a bare name ("zip-2k-upscale") or a nested
-# one like "flux/zip-2k-upscale(.json)"; normalised to match the names returned
-# by list_upscaler_workflows().
-COMFY_UPSCALER_WORKFLOW = _norm_workflow_default(os.environ.get('COMFY_UPSCALER_WORKFLOW'))
+    key        names the kind everywhere: its subdir of COMFY_WORKFLOW_DIR, the
+               /api/workflow-variants/<key>/… URL and the client's descriptor
+               (static/js/workflow_types.js — add a new kind there too)
+    label      used in "Unknown <label> workflow" errors
+    default    template used when a request names none; None = the first listed
+    """
+    key: str
+    label: str
+    directory: Path
+    default: str | None
 
-# Image2image workflows live in a subdir of the main workflow folder. Like the
-# face-detailer ones they take the last generated image as input (via an
-# <INPUT_IMAGE> LoadImage placeholder) and support the usual <PROMPT> and
-# <lora:...> tags — re-running a generation-style workflow over a prior image.
-COMFY_IMAGE2IMAGE_DIR = COMFY_WORKFLOW_DIR / 'image2image'
-# Default image2image workflow. Accepts a bare name ("zit-i2i") or a nested one
-# like "flux/zit-i2i(.json)"; normalised to match the names returned by
-# list_image2image_workflows().
-COMFY_IMAGE2IMAGE_WORKFLOW = _norm_workflow_default(os.environ.get('COMFY_IMAGE2IMAGE_WORKFLOW'))
+    @property
+    def listing_url(self):
+        return "/api/workflows" if self.key == "generation" else f"/api/{self.key}-workflows"
 
-# Inpainting workflows live in a subdir of the main workflow folder. They take
-# an image and a mask (via <INPUT_IMAGE> and <INPUT_MASK> placeholders) and
-# the usual <PROMPT> / <lora:...> tags to inpaint the masked area.
-COMFY_INPAINTING_DIR = COMFY_WORKFLOW_DIR / 'inpainting'
-# Default inpainting workflow, normalised to match list_inpainting_workflows().
-COMFY_INPAINTING_WORKFLOW = _norm_workflow_default(os.environ.get('COMFY_INPAINTING_WORKFLOW'))
 
-# Object-removal workflows live in a subdir of the main workflow folder. Like
-# inpainting they take <INPUT_IMAGE> and <INPUT_MASK>, but no <PROMPT> — removal
-# models (e.g. LaMa) fill in background without a text prompt.
-COMFY_REMOVAL_DIR = COMFY_WORKFLOW_DIR / 'removal'
-# Default removal workflow, normalised to match list_removal_workflows().
-COMFY_REMOVAL_WORKFLOW = _norm_workflow_default(os.environ.get('COMFY_REMOVAL_WORKFLOW'))
+def _workflow_kind(key, label, default):
+    return WorkflowKind(key, label, COMFY_WORKFLOW_DIR / key, default)
 
-# Image2video workflows live in a subdir of the main workflow folder. They take
-# the last generated image as input (via an <INPUT_IMAGE> LoadImage placeholder)
-# and an optional <PROMPT> to guide the video generation. No LoRA or denoise
-# support — those are handled in a future iteration.
-COMFY_IMAGE2VIDEO_DIR = COMFY_WORKFLOW_DIR / 'image2video'
-# Default image2video workflow, normalised to match list_image2video_workflows().
-COMFY_IMAGE2VIDEO_WORKFLOW = _norm_workflow_default(os.environ.get('COMFY_IMAGE2VIDEO_WORKFLOW'))
 
-# Text2video workflows live in a subdir of the main workflow folder. Unlike the
-# image2video ones they take NO <INPUT_IMAGE> — the video comes from <PROMPT>
-# alone, plus the usual <DURATION>/<FRAMES>/<FPS>/<VIDEO_WIDTH>/<VIDEO_HEIGHT>
-# slots. Used by /t2v, which routes plain chat prompts here instead of to the
-# text-to-image generation/ workflow.
-COMFY_TEXT2VIDEO_DIR = COMFY_WORKFLOW_DIR / 'text2video'
-# Default text2video workflow, normalised to match list_text2video_workflows().
-COMFY_TEXT2VIDEO_WORKFLOW = _norm_workflow_default(os.environ.get('COMFY_TEXT2VIDEO_WORKFLOW'))
+def _env_default(name):
+    return _norm_workflow_default(os.environ.get(name))
 
-# Workflow directories by "kind" — the operation a workflow family serves. Keyed by the
-# same names the /api/<kind>-workflows listing endpoints use, so one generic endpoint
-# (/api/workflow-variants/<kind>/<name>) can reach any family without eight more routes.
-WORKFLOW_KIND_DIRS = {
-    "generation": COMFY_GENERATION_DIR,
-    "facedetailer": COMFY_FACEDETAILER_DIR,
-    "upscaler": COMFY_UPSCALER_DIR,
-    "image2image": COMFY_IMAGE2IMAGE_DIR,
-    "inpainting": COMFY_INPAINTING_DIR,
-    "image2video": COMFY_IMAGE2VIDEO_DIR,
-    "text2video": COMFY_TEXT2VIDEO_DIR,
-    "removal": COMFY_REMOVAL_DIR,
-}
+
+# Each kind lives in its own subdir of the workflow folder (loras.json and
+# servers.json stay in the folder root). The COMFY_*_WORKFLOW defaults accept a bare
+# or nested name, with or without .json.
+WORKFLOW_KINDS = {kind.key: kind for kind in (
+    # Text to image: plain chat prompts.
+    _workflow_kind("generation", "generation",
+                   os.environ.get('COMFY_WORKFLOW', 'z_image_turbo_api')),
+    # These re-work a source image, uploaded into <INPUT_IMAGE>, with <PROMPT> and
+    # <lora:...> tags.
+    _workflow_kind("facedetailer", "face-detailer", _env_default('COMFY_FACEDETAILER_WORKFLOW')),
+    _workflow_kind("image2image", "image2image", _env_default('COMFY_IMAGE2IMAGE_WORKFLOW')),
+    # Like those, but with no prompt or LoRA tags.
+    _workflow_kind("upscaler", "upscaler", _env_default('COMFY_UPSCALER_WORKFLOW')),
+    # <INPUT_IMAGE> plus <INPUT_MASK>; removal (e.g. LaMa) takes no <PROMPT>.
+    _workflow_kind("inpainting", "inpainting", _env_default('COMFY_INPAINTING_WORKFLOW')),
+    _workflow_kind("removal", "removal", _env_default('COMFY_REMOVAL_WORKFLOW')),
+    # Video from a source image and an optional <PROMPT>; no LoRA or denoise.
+    _workflow_kind("image2video", "image2video", _env_default('COMFY_IMAGE2VIDEO_WORKFLOW')),
+    # Video from <PROMPT> alone: no <INPUT_IMAGE>. Used by /t2v.
+    _workflow_kind("text2video", "text2video", _env_default('COMFY_TEXT2VIDEO_WORKFLOW')),
+)}
 
 
 def _best_effort_mkdir(p):

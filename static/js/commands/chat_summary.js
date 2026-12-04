@@ -1,6 +1,7 @@
 // The /chat-summary bubble.
 
-import { state, DEFAULT_DENOISE } from '../state.js';
+import { state, DEFAULT_DENOISE, activeWorkflow } from '../state.js';
+import { WORKFLOW_TYPES } from '../workflow_types.js';
 import {
   escapeHtml, fmtDuration, videoOptsPayload, VIDEO_OPTIMIZATIONS, normalizeVideoMeta,
 } from '../utils.js';
@@ -18,51 +19,16 @@ export function showChatSummary() {
     : `<span style="color:var(--neon)">${escapeHtml(srvName)}</span> <span style="color:var(--g-700)">(default)</span>`;
   rows.push({ label: 'Server', value: srvLabel });
 
-  const wfActive = state.currentWorkflow || DEFAULT_WORKFLOW;
-  const wfLabel  = state.currentWorkflow
-    ? `<span style="color:var(--neon)">${escapeHtml(wfActive)}</span>`
-    : `<span style="color:var(--neon)">${escapeHtml(wfActive)}</span> <span style="color:var(--g-700)">(default)</span>`;
-  rows.push({ label: 'Workflow', value: wfLabel });
-
-  const faceWfActive = state.currentFaceWorkflow || DEFAULT_FACE_WORKFLOW;
-  const faceWfLabel  = faceWfActive
-    ? (state.currentFaceWorkflow
-        ? `<span style="color:var(--neon)">${escapeHtml(faceWfActive)}</span>`
-        : `<span style="color:var(--neon)">${escapeHtml(faceWfActive)}</span> <span style="color:var(--g-700)">(default)</span>`)
-    : `<span style="color:var(--g-700)">not set</span>`;
-  rows.push({ label: 'Face-detail workflow', value: faceWfLabel });
-
-  const upWfActive = state.currentUpscaleWorkflow || DEFAULT_UPSCALE_WORKFLOW;
-  const upWfLabel  = upWfActive
-    ? (state.currentUpscaleWorkflow
-        ? `<span style="color:var(--neon)">${escapeHtml(upWfActive)}</span>`
-        : `<span style="color:var(--neon)">${escapeHtml(upWfActive)}</span> <span style="color:var(--g-700)">(default)</span>`)
-    : `<span style="color:var(--g-700)">not set</span>`;
-  rows.push({ label: 'Upscale workflow', value: upWfLabel });
-
-  const i2iWfActive = state.currentImage2ImageWorkflow || DEFAULT_IMAGE2IMAGE_WORKFLOW;
-  const i2iWfLabel  = i2iWfActive
-    ? (state.currentImage2ImageWorkflow
-        ? `<span style="color:var(--neon)">${escapeHtml(i2iWfActive)}</span>`
-        : `<span style="color:var(--neon)">${escapeHtml(i2iWfActive)}</span> <span style="color:var(--g-700)">(default)</span>`)
-    : `<span style="color:var(--g-700)">not set</span>`;
-  rows.push({ label: 'Image2image workflow', value: i2iWfLabel });
-
-  const i2vWfActive = state.currentImage2VideoWorkflow || DEFAULT_IMAGE2VIDEO_WORKFLOW;
-  const i2vWfLabel  = i2vWfActive
-    ? (state.currentImage2VideoWorkflow
-        ? `<span style="color:var(--neon)">${escapeHtml(i2vWfActive)}</span>`
-        : `<span style="color:var(--neon)">${escapeHtml(i2vWfActive)}</span> <span style="color:var(--g-700)">(default)</span>`)
-    : `<span style="color:var(--g-700)">not set</span>`;
-  rows.push({ label: 'Image2video workflow', value: i2vWfLabel });
-
-  const t2vWfActive = state.currentText2VideoWorkflow || DEFAULT_TEXT2VIDEO_WORKFLOW;
-  const t2vWfLabel  = t2vWfActive
-    ? (state.currentText2VideoWorkflow
-        ? `<span style="color:var(--neon)">${escapeHtml(t2vWfActive)}</span>`
-        : `<span style="color:var(--neon)">${escapeHtml(t2vWfActive)}</span> <span style="color:var(--g-700)">(default)</span>`)
-    : `<span style="color:var(--g-700)">not set</span>`;
-  rows.push({ label: 'Text2video workflow', value: t2vWfLabel });
+  for (const t of WORKFLOW_TYPES) {
+    const active = activeWorkflow(t.kind);
+    const suffix = state[t.field] ? '' : ' <span style="color:var(--g-700)">(default)</span>';
+    rows.push({
+      label: t.summaryLabel,
+      value: active
+        ? `<span style="color:var(--neon)">${escapeHtml(active)}</span>${suffix}`
+        : '<span style="color:var(--g-700)">not set</span>',
+    });
+  }
 
   rows.push({
     label: 'Text-to-video mode',
@@ -77,22 +43,6 @@ export function showChatSummary() {
       ? `<span style="color:var(--neon)">ON</span> <span style="color:var(--g-700)">— media hidden until hovered (this browser)</span>`
       : `<span style="color:var(--g-700)">off</span>`,
   });
-
-  const inpaintWfActive = state.currentInpaintingWorkflow || DEFAULT_INPAINTING_WORKFLOW;
-  const inpaintWfLabel  = inpaintWfActive
-    ? (state.currentInpaintingWorkflow
-        ? `<span style="color:var(--neon)">${escapeHtml(inpaintWfActive)}</span>`
-        : `<span style="color:var(--neon)">${escapeHtml(inpaintWfActive)}</span> <span style="color:var(--g-700)">(default)</span>`)
-    : `<span style="color:var(--g-700)">not set</span>`;
-  rows.push({ label: 'Inpainting workflow', value: inpaintWfLabel });
-
-  const removalWfActive = state.currentRemovalWorkflow || DEFAULT_REMOVAL_WORKFLOW;
-  const removalWfLabel  = removalWfActive
-    ? (state.currentRemovalWorkflow
-        ? `<span style="color:var(--neon)">${escapeHtml(removalWfActive)}</span>`
-        : `<span style="color:var(--neon)">${escapeHtml(removalWfActive)}</span> <span style="color:var(--g-700)">(default)</span>`)
-    : `<span style="color:var(--g-700)">not set</span>`;
-  rows.push({ label: 'Removal workflow', value: removalWfLabel });
 
   const resLabel = state.currentResolution
     ? `<span style="color:var(--neon)">${state.currentResolution.width}×${state.currentResolution.height}</span>`

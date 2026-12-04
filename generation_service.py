@@ -12,7 +12,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from config import (COMFY_GENERATION_DIR, IMAGES_DIR, AUTO_PURGE_SECONDS,
+from config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from ComfyServer import ComfyServer, JobCancelled, JobRetry
 from comfy_progress import ProgressListener, node_titles_for, node_weights_for
@@ -330,7 +330,7 @@ def _run_generation_core(job_id, channel, cancel_event, request, retry_event=Non
         # may name a subfolder), so a "../" can't be allowed to escape it. It may also
         # carry an "@model" suffix naming one of the template's alternate models.
         workflow_path, model_variant = resolve_workflow_path(
-            request.workflow_dir or COMFY_GENERATION_DIR, request.workflow_name)
+            request.workflow_dir or WORKFLOW_KINDS["generation"].directory, request.workflow_name)
         send("progress", message=f"Loading workflow: {workflow_path.name}")
         template = workflow_path.read_text()
         server = ComfyServer(request.server_address)
@@ -1109,7 +1109,7 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
                 i, total, item_prompt, f"Generating {i}/{total}…", f"Retrying {i}/{total}…",
                 partial(run.core, run.request(
                     gen_prompt, loras, gen_settings["workflow"],
-                    workflow_dir=COMFY_GENERATION_DIR,
+                    workflow_dir=WORKFLOW_KINDS["generation"].directory,
                     width=gen_settings.get("width"),
                     height=gen_settings.get("height"),
                     steps=gen_settings.get("steps"),

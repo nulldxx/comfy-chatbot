@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,8 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import catalogue
+import config
+from tests.workflow_kinds import patch_workflow_dir
 
 
 class TestLoadServerCatalogue(unittest.TestCase):
@@ -311,41 +314,27 @@ class TestListWorkflowNames(unittest.TestCase):
         self.assertEqual(catalogue.list_workflow_names(Path("/no/such")), [])
 
 
-class TestListWorkflowWrappers(unittest.TestCase):
-    """The four thin wrappers each delegate to list_workflow_names — just confirm
-    they call through to the right directory and return a list."""
+class TestListWorkflows(unittest.TestCase):
+    def test_every_kind_lists_its_own_folder(self):
+        for kind in config.WORKFLOW_KINDS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as d:
+                (Path(d) / f"{kind}-wf.json").write_text("{}")
+                with patch_workflow_dir(kind, d):
+                    self.assertEqual(catalogue.list_workflows(kind), [f"{kind}-wf"])
 
-    def _make_workflow(self, directory):
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "wf.json").write_text("{}")
 
-    def test_list_facedetailer_workflows(self):
-        with tempfile.TemporaryDirectory() as d:
-            self._make_workflow(Path(d) / "facedetailer")
-            with patch.object(catalogue, "COMFY_FACEDETAILER_DIR", Path(d) / "facedetailer"):
-                result = catalogue.list_facedetailer_workflows()
-        self.assertEqual(result, ["wf"])
+class TestWorkflowKindTable(unittest.TestCase):
+    def test_each_kind_has_its_own_subfolder_and_listing_url(self):
+        for key, entry in config.WORKFLOW_KINDS.items():
+            self.assertEqual(entry.directory, config.COMFY_WORKFLOW_DIR / key)
+        urls = [entry.listing_url for entry in config.WORKFLOW_KINDS.values()]
+        self.assertEqual(len(set(urls)), len(urls))
+        self.assertIn("/api/workflows", urls)
 
-    def test_list_upscaler_workflows(self):
-        with tempfile.TemporaryDirectory() as d:
-            self._make_workflow(Path(d) / "upscaler")
-            with patch.object(catalogue, "COMFY_UPSCALER_DIR", Path(d) / "upscaler"):
-                result = catalogue.list_upscaler_workflows()
-        self.assertEqual(result, ["wf"])
-
-    def test_list_image2image_workflows(self):
-        with tempfile.TemporaryDirectory() as d:
-            self._make_workflow(Path(d) / "i2i")
-            with patch.object(catalogue, "COMFY_IMAGE2IMAGE_DIR", Path(d) / "i2i"):
-                result = catalogue.list_image2image_workflows()
-        self.assertEqual(result, ["wf"])
-
-    def test_list_inpainting_workflows(self):
-        with tempfile.TemporaryDirectory() as d:
-            self._make_workflow(Path(d) / "inpaint")
-            with patch.object(catalogue, "COMFY_INPAINTING_DIR", Path(d) / "inpaint"):
-                result = catalogue.list_inpainting_workflows()
-        self.assertEqual(result, ["wf"])
+    def test_the_client_describes_the_same_kinds(self):
+        source = (Path(__file__).parent.parent / "static/js/workflow_types.js").read_text()
+        self.assertEqual(sorted(re.findall(r"kind: '(\w+)'", source)),
+                         sorted(config.WORKFLOW_KINDS))
 
 
 class TestResolveWorkflow(unittest.TestCase):

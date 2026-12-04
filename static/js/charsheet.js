@@ -14,7 +14,7 @@ import {
   CHARACTER_SHEET_PANELS, defaultCharacterSheetPrompts, normalizeCharacterSheet,
   characterSheetPanelsPayload,
 } from './utils.js';
-import { state } from './state.js';
+import { state, activeWorkflow } from './state.js';
 import { addMessage, scrollBottom, deleteImageFile } from './dom.js';
 import { openLightbox } from './lightbox.js';
 import { buildComparisonSlider } from './editors.js';
@@ -45,7 +45,7 @@ function sheet() {
 }
 
 function i2iWorkflow() {
-  return state.currentImage2ImageWorkflow || (typeof DEFAULT_IMAGE2IMAGE_WORKFLOW !== 'undefined' ? DEFAULT_IMAGE2IMAGE_WORKFLOW : null);
+  return activeWorkflow('image2image');
 }
 
 // Entry point for the slash command: the reminder line, then the table.

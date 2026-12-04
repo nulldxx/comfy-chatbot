@@ -3,7 +3,7 @@
 import { addMessage } from '../dom.js';
 import { escapeHtml, upsertReplacement, buildI2vSteps } from '../utils.js';
 import { openCharacterSheet } from '../charsheet.js';
-import { state } from '../state.js';
+import { state, activeWorkflow } from '../state.js';
 import { renderReferencesTable } from './references_table.js';
 
 export const videoCommands = [
@@ -117,7 +117,7 @@ export const videoCommands = [
       state.t2vMode = !state.t2vMode;
       deps.updateHeaderStatus();
       if (state.t2vMode) {
-        const t2vWf = state.currentText2VideoWorkflow || DEFAULT_TEXT2VIDEO_WORKFLOW;
+        const t2vWf = activeWorkflow('text2video');
         const vs = state.currentVideoSettings;
         addMessage('bot', `Text-to-video mode <strong style="color:var(--neon)">ON</strong> — prompts now generate video with <strong style="color:var(--neon)">${escapeHtml(t2vWf || 'the first text2video workflow')}</strong> (${vs.frames} frames @ ${vs.fps} fps, ${vs.width}×${vs.height}). Change it with <code>/t2v-workflow</code> or <code>/video-settings</code>; type <code>/t2v</code> again to turn it off.`);
       } else {

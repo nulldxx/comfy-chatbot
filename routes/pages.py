@@ -16,14 +16,7 @@ def index():
         "index.html",
         default_server=config.COMFY_SERVER,
         default_server_os=config.COMFY_SERVER_OS,
-        default_workflow=config.COMFY_WORKFLOW,
-        default_face_workflow=config.COMFY_FACEDETAILER_WORKFLOW,
-        default_upscale_workflow=config.COMFY_UPSCALER_WORKFLOW,
-        default_image2image_workflow=config.COMFY_IMAGE2IMAGE_WORKFLOW,
-        default_inpainting_workflow=config.COMFY_INPAINTING_WORKFLOW,
-        default_image2video_workflow=config.COMFY_IMAGE2VIDEO_WORKFLOW,
-        default_text2video_workflow=config.COMFY_TEXT2VIDEO_WORKFLOW,
-        default_removal_workflow=config.COMFY_REMOVAL_WORKFLOW,
+        default_workflows={kind.key: kind.default for kind in config.WORKFLOW_KINDS.values()},
         build_version=config.BUILD_VERSION,
     )
 

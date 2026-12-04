@@ -1,6 +1,7 @@
 """ComfyUI servers and the LoRA and workflow catalogues."""
 
 import json
+from functools import partial
 
 from flask import Blueprint, jsonify, request
 
@@ -155,52 +156,14 @@ def api_purge():
     return jsonify({"ok": True})
 
 
-@bp.route("/api/workflows")
-@login_required
-def api_workflows():
-    return jsonify(catalogue.list_workflow_names(config.COMFY_GENERATION_DIR))
+def _list_workflows(kind):
+    return jsonify(catalogue.list_workflows(kind))
 
 
-@bp.route("/api/facedetailer-workflows")
-@login_required
-def api_facedetailer_workflows():
-    return jsonify(catalogue.list_facedetailer_workflows())
-
-
-@bp.route("/api/upscaler-workflows")
-@login_required
-def api_upscaler_workflows():
-    return jsonify(catalogue.list_upscaler_workflows())
-
-
-@bp.route("/api/image2image-workflows")
-@login_required
-def api_image2image_workflows():
-    return jsonify(catalogue.list_image2image_workflows())
-
-
-@bp.route("/api/inpainting-workflows")
-@login_required
-def api_inpainting_workflows():
-    return jsonify(catalogue.list_inpainting_workflows())
-
-
-@bp.route("/api/image2video-workflows")
-@login_required
-def api_image2video_workflows():
-    return jsonify(catalogue.list_image2video_workflows())
-
-
-@bp.route("/api/text2video-workflows")
-@login_required
-def api_text2video_workflows():
-    return jsonify(catalogue.list_text2video_workflows())
-
-
-@bp.route("/api/removal-workflows")
-@login_required
-def api_removal_workflows():
-    return jsonify(catalogue.list_removal_workflows())
+# /api/workflows and /api/<kind>-workflows, one per entry in the table.
+for _kind in config.WORKFLOW_KINDS.values():
+    bp.add_url_rule(_kind.listing_url, f"api_{_kind.key}_workflows",
+                    login_required(partial(_list_workflows, _kind.key)))
 
 
 @bp.route("/api/workflow-variants/<kind>/<path:name>")
@@ -212,7 +175,7 @@ def api_workflow_variants(kind, name):
     endpoints, which would mean parsing every template on every picker open. A workflow
     that declares none answers [] and the picker just selects it, exactly as before.
     """
-    base_dir = config.WORKFLOW_KIND_DIRS.get(kind)
-    if base_dir is None:
+    entry = config.WORKFLOW_KINDS.get(kind)
+    if entry is None:
         return jsonify({"error": f"Unknown workflow kind: {kind}"}), 404
-    return jsonify({"variants": catalogue.list_workflow_variants(base_dir, name)})
+    return jsonify({"variants": catalogue.list_workflow_variants(entry.directory, name)})

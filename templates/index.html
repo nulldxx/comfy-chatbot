@@ -72,14 +72,7 @@
 <script>
 var DEFAULT_SERVER    = {{ default_server | tojson }};
 var DEFAULT_SERVER_OS = {{ default_server_os | tojson }};
-var DEFAULT_WORKFLOW  = {{ default_workflow | tojson }};
-var DEFAULT_FACE_WORKFLOW = {{ default_face_workflow | tojson }};
-var DEFAULT_UPSCALE_WORKFLOW = {{ default_upscale_workflow | tojson }};
-var DEFAULT_IMAGE2IMAGE_WORKFLOW = {{ default_image2image_workflow | tojson }};
-var DEFAULT_INPAINTING_WORKFLOW = {{ default_inpainting_workflow | tojson }};
-var DEFAULT_IMAGE2VIDEO_WORKFLOW = {{ default_image2video_workflow | tojson }};
-var DEFAULT_TEXT2VIDEO_WORKFLOW = {{ default_text2video_workflow | tojson }};
-var DEFAULT_REMOVAL_WORKFLOW = {{ default_removal_workflow | tojson }};
+var DEFAULT_WORKFLOWS = {{ default_workflows | tojson }};
 // /privacy: mask media before chat.js renders any (see static/js/privacy.js).
 try { if (localStorage.getItem('privacy-mode') === '1') document.body.classList.add('privacy-mode'); } catch (e) {}
 </script>

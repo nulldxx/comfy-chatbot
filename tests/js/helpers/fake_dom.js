@@ -99,5 +99,7 @@ export function installFakeDom() {
   // The server defaults templates/index.html hands to the modules.
   const template = readFileSync(new URL('../../../templates/index.html', import.meta.url), 'utf8');
   for (const [, name] of template.matchAll(/^var (DEFAULT_\w+)/gm)) globalThis[name] = `${name.toLowerCase()}`;
+  // One default per workflow kind: `default-<kind>`.
+  globalThis.DEFAULT_WORKFLOWS = new Proxy({}, { get: (_, kind) => `default-${String(kind)}` });
   return document;
 }
