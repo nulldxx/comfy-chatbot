@@ -1,0 +1,156 @@
+import { installFakeDom } from './helpers/fake_dom.js';
+import { jest } from '@jest/globals';
+
+installFakeDom();
+const { makeCommandHandler } = await import('../../static/js/commands.js');
+const { state } = await import('../../static/js/state.js');
+const { messagesEl } = await import('../../static/js/dom.js');
+const { registry } = await import('../../static/js/commands/index.js');
+const { createRegistry } = await import('../../static/js/commands/registry.js');
+const { SETTINGS_MENU } = await import('../../static/js/commands/session.js');
+const { SLASH_COMMANDS } = await import('../../static/js/autocomplete.js');
+const { escapeHtml } = await import('../../static/js/utils.js');
+
+// What each chat bubble says, in order, as [role, html].
+const transcript = () => messagesEl.children.map(wrap => [
+  wrap.className.replace('message ', ''),
+  wrap.querySelector('.bubble').innerHTML,
+]);
+const lastReply = () => transcript().at(-1)[1];
+
+function makeHandler(overrides = {}) {
+  const deps = {
+    updateHeaderStatus: jest.fn(),
+    runBatchJob: jest.fn(() => Promise.resolve(true)),
+    runUpscale: jest.fn(() => Promise.resolve(true)),
+    ...overrides,
+  };
+  return { deps, ...makeCommandHandler(deps) };
+}
+
+beforeEach(() => {
+  messagesEl.innerHTML = '';
+  state.iterations = 1;
+  state.sessionImages.length = 0;
+  state.currentWorkflow = null;
+  state.faceSuperN = 1;
+});
+
+describe('slash command dispatch', () => {
+  test('runs the named command with its argument', () => {
+    makeHandler().handleSlashCommand('/iterations 8');
+    expect(state.iterations).toBe(8);
+    expect(lastReply()).toContain('8');
+  });
+
+  test('matches the command name case-insensitively', () => {
+    makeHandler().handleSlashCommand('/ITERATIONS 5');
+    expect(state.iterations).toBe(5);
+  });
+
+  test('keeps the case of the argument and ignores surrounding space', () => {
+    const { handleSlashCommand, deps } = makeHandler();
+    handleSlashCommand('/t2i-workflow   MyFlow  ');
+    expect(state.currentWorkflow).toBe('MyFlow');
+    expect(deps.updateHeaderStatus).toHaveBeenCalled();
+  });
+
+  test('a command whose name prefixes another is not confused with it', () => {
+    const { handleSlashCommand } = makeHandler();
+    handleSlashCommand('/face-detail-super 4');
+    expect(state.faceSuperN).toBe(4);
+    handleSlashCommand('/face-detail');
+    expect(lastReply()).toContain('No image from this session to face-detail');
+    expect(state.faceSuperN).toBe(4);
+  });
+
+  test.each(['/nope', '/iterationsx 3', '/constructor', '/__proto__'])('%s is unknown', raw => {
+    makeHandler().handleSlashCommand(raw);
+    expect(lastReply()).toContain('Unknown command');
+    expect(state.iterations).toBe(1);
+  });
+
+  test('echoes the input of an unknown command and escapes it', () => {
+    makeHandler().handleSlashCommand('/<b>');
+    expect(transcript()[0]).toEqual(['user', '/&lt;b&gt;']);
+    expect(lastReply()).toContain('&lt;b&gt;');
+  });
+
+  test('/multi-prompt takes one prompt per line', () => {
+    const { handleSlashCommand, deps } = makeHandler();
+    handleSlashCommand('/multi-prompt\na cat\n\n a dog ');
+    expect(deps.runBatchJob.mock.calls[0][0].map(s => s.prompt)).toEqual(['a cat', 'a dog']);
+  });
+
+  test('returns the promise a macro awaits', async () => {
+    let release;
+    const { handleSlashCommand } = makeHandler({
+      runUpscale: jest.fn(() => new Promise(resolve => { release = resolve; })),
+    });
+    state.sessionImages.push('/images/a.png');
+    let finished = false;
+    const done = handleSlashCommand('/upscale').then(() => { finished = true; });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(finished).toBe(false);
+    release();
+    await done;
+    expect(finished).toBe(true);
+  });
+});
+
+describe('command registry', () => {
+  const entry = { name: '/x', usage: '/x <n>', summary: 's', args: ' ', help: 'h', run() {} };
+
+  test.each([
+    ['a duplicate name', [entry, entry], 'duplicate'],
+    ['a name that is not lower case', [{ ...entry, name: '/X', usage: '/X' }], 'bad command name'],
+    ['usage for another command', [{ ...entry, usage: '/y' }], 'usage'],
+    ['a missing description', [{ ...entry, help: '' }], 'missing description'],
+    ['no handler', [{ ...entry, run: undefined }], 'missing run'],
+  ])('rejects %s', (_what, entries, message) => {
+    expect(() => createRegistry(entries)).toThrow(message);
+  });
+
+  test('autocomplete offers exactly the registered commands', () => {
+    expect(SLASH_COMMANDS.map(c => c.cmd)).toEqual(registry.list.map(c => c.name));
+  });
+
+  test('/help lists every registered command', () => {
+    makeHandler().handleSlashCommand('/help');
+    const html = lastReply();
+    for (const { usage } of registry.list) expect(html).toContain(`<code>${escapeHtml(usage)}</code>`);
+  });
+
+  test('/help filters by word', () => {
+    makeHandler().handleSlashCommand('/help seed');
+    // The filter word is highlighted, which splits it up in the markup.
+    const text = lastReply().replace(/<[^>]*>/g, '');
+    expect(text).toContain('/getseed-reset');
+    expect(text).not.toContain('/privacy');
+  });
+
+  test('every /settings menu item is a registered command', () => {
+    const missing = SETTINGS_MENU.flatMap(s => s.items).filter(i => !registry.get(i.cmd));
+    expect(missing).toEqual([]);
+  });
+});
+
+describe('echoing the input', () => {
+  // Several commands once showed the typed line twice.
+  test.each(registry.list.map(c => c.name))('%s echoes it at most once', name => {
+    const originalFetch = globalThis.fetch;
+    // The echo is synchronous, so nothing needs to come back from the server.
+    globalThis.fetch = () => new Promise(() => {});
+    try {
+      for (const raw of [name, `${name} x`]) {
+        messagesEl.innerHTML = '';
+        const deps = new Proxy({}, { get: () => () => Promise.resolve(true) });
+        makeCommandHandler(deps).handleSlashCommand(raw);
+        const echoes = transcript().filter(([role, html]) => role === 'user' && html === raw);
+        expect(echoes.length).toBeLessThanOrEqual(1);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

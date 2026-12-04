@@ -189,7 +189,7 @@ archive and output volumes now depends on the login password, so a leaked compos
   encrypted storage…" bubble while it waits.
 - **Recovery keyslot**: a one-time random recovery passphrase is generated on the first
   password set, added to a spare keyslot on each volume, and shown **once** in the
-  change-password UI (`commands.js`) — never stored server-side. Forgotten password +
+  change-password UI (`commands/server.js`) — never stored server-side. Forgotten password +
   lost recovery key = archive unrecoverable.
 - **`~/dot-files/scripts/m`** (separate repo) prompts for the password when the compose
   `APP_PASSWORD` is superseded, priming the app's in-memory password for host-mount.
@@ -268,6 +268,24 @@ sends the browser to `/login`. It is the same `app._lock_down()` the idle watchd
   forged `sess['authenticated'] = True` sessions the rest of the suite relies on. Any
   test that triggers one must save and restore `app._auth_epoch` (see
   `tests/test_logoff.py` and `tests/test_idle_lock.py`).
+
+### Slash commands (`commands.js`, `static/js/commands/`)
+
+Each command is **one registry entry**: `{ name, usage, summary, args, help, notes?,
+run(ctx) }`. `/help` and the autocomplete list are generated from the registry, so there
+is nowhere else to describe a command. See `ADR/command-registry.md`.
+
+- **To add a command**, add an entry to the matching `commands/<area>.js`. A new area
+  module also needs listing in `commands/index.js`. `createRegistry` throws on a
+  duplicate name or a missing description.
+- `ctx` is `{ raw, parts, cmd, deps, dispatch, commands, gridRunners,
+  runDefaultMacroOnImage }`. **Return a promise** if a macro should wait for the command.
+- A command echoes the user's line itself (`addMessage('user', …)`), **once**; the
+  dispatcher only echoes unknown commands.
+- `commands.js` holds only `makeCommandHandler`: dispatch, `newChat` and the default
+  macro runner.
+- Tests load the real modules over `tests/js/helpers/fake_dom.js`
+  (`tests/js/commands.test.js`).
 
 ### Media right-click menu & per-image seeds (`mediamenu.js`, `seed_store.py`)
 
@@ -673,7 +691,7 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 - Health checks ensure container reliability
 
 ### Session State
-- When adding a new user-facing setting to `state` (`static/js/state.js`), consider whether it should persist with the chat session: if so, wire it into the session save/restore (`saveSession`/`restoreSession` in `chat.js`), the `/settings-save`/`/settings-restore` snapshot stack (`commands.js`), and the `newChat` reset — otherwise it will silently revert on reload.
+- When adding a new user-facing setting to `state` (`static/js/state.js`), consider whether it should persist with the chat session: if so, wire it into the session save/restore (`saveSession`/`restoreSession` in `chat.js`), the `/settings-save`/`/settings-restore` snapshot stack (`commands/session.js`), and the `newChat` reset — otherwise it will silently revert on reload.
 
 ### Testing Strategy
 - Unit tests cover core application functions
@@ -797,7 +815,7 @@ pairing it by array index was only ever a convention nothing enforced.
   holds. Enforced client-side (`countReferenceFiles`/`referenceSlotCost` + the live
   `n / 12` counter and a per-row `2 files`/`1 file`/`inactive`/`off` caption; the three
   edits that can change a row's price — filling it, ticking a track, switching it on —
-  all go through one prospective-cost check, `refWouldExceed` in `commands.js`; a drop
+  all go through one prospective-cost check, `refWouldExceed` in `commands/references_table.js`; a drop
   with exactly one slot free lands video-only rather than being refused) and server-side
   (`_resolve_references` in `app.py` returns **400** over `REFERENCE_MAX_FILES`, which
   now lives in `config.py` so both sides quote one number).
@@ -808,7 +826,7 @@ pairing it by array index was only ever a convention nothing enforced.
   **persistent** `REFERENCES_DIR` (`.references/` under `IMAGES_DIR`, kept out of
   galleries) and served by `GET /references-file/<name>`. Not single-use tokens — a
   reference is reused across generations.
-- **Drag & drop** (`commands.js` `/references` table, `chat.js`): rows accept desktop
+- **Drag & drop** (`commands/references_table.js`, `chat.js`): rows accept desktop
   files (branch on MIME) and in-app drags of chat media (a custom `application/x-comfy-url`
   dataTransfer type set by `appendChatImage`, distinct from the global file-drop overlay's
   `Files` type).
@@ -1232,7 +1250,7 @@ socket because the container is unprivileged:
   surfaces it rather than re-checking live. The archive path likewise unmounts a
   stale mount (under `archive_lock`) before its live check.
 
-Flow: `/fscheck` (command in `commands.js`) → `POST /api/fscheck` returns a `job_id`
+Flow: `/fscheck` (command in `commands/files.js`) → `POST /api/fscheck` returns a `job_id`
 → streamed over the existing `/api/progress/<job_id>` SSE (via `start_background_job`
 in `generation_service.py`), so a slow e2fsck never trips the gunicorn worker timeout.
 
