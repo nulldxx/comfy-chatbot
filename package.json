@@ -3,13 +3,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:js": "node --experimental-vm-modules node_modules/.bin/jest"
+    "test:js": "node --experimental-vm-modules node_modules/.bin/jest",
+    "lint": "eslint static/js tests/js eslint.config.js"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
     "jest": "^29.7.0"
   },
   "jest": {
     "testEnvironment": "node",
-    "testMatch": ["**/tests/js/**/*.test.js"]
+    "testMatch": [
+      "**/tests/js/**/*.test.js"
+    ]
   }
 }

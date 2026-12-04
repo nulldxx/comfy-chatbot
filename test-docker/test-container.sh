@@ -18,10 +18,6 @@ NC='\033[0m' # No Color
 
 # Test configuration
 CONTAINER_NAME="comfy-chatbot-test"
-TEST_PORT="5001"
-TEST_USERNAME="testuser"
-TEST_PASSWORD="testpass"
-TIMEOUT=30
 
 # Determine which compose file to use
 if [ -n "$COMPOSE_FILE" ]; then

@@ -217,7 +217,7 @@ class TestLoadLorasResult(unittest.TestCase):
             f.write_text(json.dumps(data))
             with patch.object(catalogue, "COMFY_LORAS_FILE", f):
                 result = catalogue.load_loras_result()
-        self.assertEqual([l["name"] for l in result["loras"]], ["good"])
+        self.assertEqual([lora["name"] for lora in result["loras"]], ["good"])
         self.assertIn("bad", result["error"])
 
     def test_valid_file_no_error(self):

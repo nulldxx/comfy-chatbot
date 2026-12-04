@@ -1,0 +1,10 @@
+[tool.ruff]
+# Docker and CI run Python 3.11, whatever the local interpreter is.
+target-version = "py311"
+# The host agent is Python without a .py suffix.
+extend-include = ["packaging/agent/archive-agent"]
+
+[tool.ruff.lint]
+# Listed explicitly: ruff's own defaults vary between versions.
+# E4/E7/E9 = syntax and obvious style errors, F = pyflakes, B = bugbear.
+select = ["E4", "E7", "E9", "F", "B"]

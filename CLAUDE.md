@@ -20,6 +20,18 @@ docker-compose down
 docker-compose logs -f comfy-chatbot
 ```
 
+### Linting
+```bash
+# Ruff, ESLint and ShellCheck. CI runs the same script, and a release needs it to pass.
+./scripts/lint
+
+# First-time setup
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && npm ci
+```
+Rules live in `pyproject.toml` (Ruff, version pinned in `requirements-dev.txt`) and
+`eslint.config.js`. In loops, pass `functools.partial` to `run_stage` rather than a
+lambda over the loop variables (bugbear `B023`).
+
 ### Testing
 
 #### Comprehensive Test Suite (Recommended)
@@ -28,6 +40,7 @@ docker-compose logs -f comfy-chatbot
 ./scripts/test-all
 
 # This runs the complete test suite:
+# 0. Lint (./scripts/lint)
 # 1. Python import tests
 # 2. Python unit tests
 # 3. Docker container tests

@@ -6,6 +6,7 @@ import uuid
 import threading
 from pathlib import Path
 from datetime import datetime
+from functools import partial
 
 import requests
 from werkzeug.utils import secure_filename
@@ -567,7 +568,7 @@ def _run_generation_core(job_id, channel, cancel_event, prompt, loras,
         try:
             workflow = json.loads(filled)
         except json.JSONDecodeError as e:
-            raise ValueError(f"Workflow is not valid JSON after substitution: {e}")
+            raise ValueError(f"Workflow is not valid JSON after substitution: {e}") from e
 
         if lora_unfilled:
             workflow, removed = strip_lora_nodes(workflow)
@@ -1370,7 +1371,8 @@ class _StepRunner:
                     detailed = self.run_stage(
                         i, total, item_prompt,
                         f"Face-detailing {i}/{total}…", f"Retrying face-detail {i}/{total}…",
-                        lambda: self.core(
+                        partial(
+                            self.core,
                             face_prompt, face_loras, face_auto["workflow"],
                             workflow_dir=face_auto["workflow_dir"],
                             input_image=_gallery_path(url),
@@ -1403,7 +1405,8 @@ class _StepRunner:
                 videos = self.run_stage(
                     i, total, v_prompt,
                     f"Image2video {i}/{total}…", f"Retrying image2video {i}/{total}…",
-                    lambda: self.core(
+                    partial(
+                        self.core,
                         v_clean, [], video_auto["workflow"],
                         workflow_dir=video_auto["workflow_dir"],
                         input_image=_gallery_path(still),
@@ -1530,7 +1533,8 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
 
             urls = run.run_stage(
                 i, total, item_prompt, f"Generating {i}/{total}…", f"Retrying {i}/{total}…",
-                lambda: run.core(
+                partial(
+                    run.core,
                     gen_prompt, loras, gen_settings["workflow"],
                     workflow_dir=COMFY_GENERATION_DIR,
                     width=gen_settings.get("width"),
@@ -1687,7 +1691,8 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
                 gen_prompt = f"{clean} {extra_prompt}".strip() if extra_prompt else clean
                 urls = run.run_stage(
                     i, total, prompt, progress_msg, retry_msg,
-                    lambda: run.core(
+                    partial(
+                        run.core,
                         gen_prompt, loras, step["workflow"],
                         workflow_dir=step["workflow_dir"],
                         width=t2i.get("width"), height=t2i.get("height"),
@@ -1710,7 +1715,8 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
                     refs_kwargs = _copy_references(refs)
                 urls = run.run_stage(
                     i, total, prompt, progress_msg, retry_msg,
-                    lambda: run.core(
+                    partial(
+                        run.core,
                         clean, [], step["workflow"],
                         workflow_dir=step["workflow_dir"],
                         steps=video.get("steps"), seed=step_seed, track_seed=True,
@@ -1740,7 +1746,8 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
                 clean, loras = parse_loras_from_prompt(prompt)
                 urls = run.run_stage(
                     i, total, prompt, progress_msg, retry_msg,
-                    lambda: run.core(
+                    partial(
+                        run.core,
                         clean, loras, step["workflow"],
                         workflow_dir=step["workflow_dir"],
                         input_image=step["input_image"],

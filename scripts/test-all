@@ -21,7 +21,7 @@ NC='\033[0m' # No Color
 # Test configuration
 START_TIME=$(date +%s)
 PYTHON_TESTS_PASSED=0
-JS_TESTS_PASSED=0
+LINT_PASSED=0
 DOCKER_TESTS_PASSED=0
 TOTAL_ERRORS=0
 
@@ -57,6 +57,17 @@ cleanup_docker() {
 
 # Set cleanup trap
 trap cleanup_docker EXIT
+
+print_section "PHASE 0: LINT"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if "$SCRIPT_DIR/lint"; then
+    handle_test_result "Lint" 0
+    ((LINT_PASSED++))
+else
+    handle_test_result "Lint" 1
+fi
+echo ""
 
 print_section "PHASE 1: PYTHON UNIT TESTS"
 
@@ -139,10 +150,10 @@ print_section "TEST RESULTS SUMMARY"
 # Calculate test statistics
 END_TIME=$(date +%s)
 DURATION=$((END_TIME - START_TIME))
-TOTAL_TESTS=$((PYTHON_TESTS_PASSED + DOCKER_TESTS_PASSED))
 
 echo -e "${BLUE}📊 Test Statistics:${NC}"
 echo -e "   Duration: ${DURATION} seconds"
+echo -e "   Lint: ${LINT_PASSED}/1 passed"
 echo -e "   Python Tests: ${PYTHON_TESTS_PASSED}/2 passed"
 echo -e "   Docker Tests: ${DOCKER_TESTS_PASSED}/1 passed"
 echo -e "   Total Errors: ${TOTAL_ERRORS}"

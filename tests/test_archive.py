@@ -136,7 +136,7 @@ class TestArchive(unittest.TestCase):
     def _staged_files(self):
         staging = os.path.join(self.mount_dir, "staging")
         found = []
-        for root, _dirs, files in os.walk(staging):
+        for _root, _dirs, files in os.walk(staging):
             for f in files:
                 found.append(f)
         return sorted(found)

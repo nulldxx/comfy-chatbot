@@ -3,7 +3,7 @@ import {
   buildVideoPrompt, i2vTooltip, reorderList, normalizeVideoMeta, videoPromptOpts,
 } from './utils.js';
 import { state } from './state.js';
-import { messagesEl, sendBtn, addMessage, scrollBottom, createMediaElement, deleteImageFile, removeImageFromChat, clearBubble } from './dom.js';
+import { sendBtn, addMessage, scrollBottom, createMediaElement, deleteImageFile, removeImageFromChat, clearBubble } from './dom.js';
 import { openLightbox } from './lightbox.js';
 import { openMaskEditor } from './editors.js';
 

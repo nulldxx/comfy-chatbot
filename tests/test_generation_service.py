@@ -308,7 +308,7 @@ class RunSequenceRunTests(unittest.TestCase):
     def test_shot_event_precedes_each_image_with_prompt(self):
         job_id = self._make_job()
         with patch.object(gs, "generate_prompt_sequence", return_value=["a cat", "a dog"]), \
-             patch.object(gs, "_run_generation_core", side_effect=lambda jid, ch, c, p, l, *a, **k: [f"/images/{p.replace(' ', '_')}.png"]), \
+             patch.object(gs, "_run_generation_core", side_effect=lambda jid, ch, c, p, loras, *a, **k: [f"/images/{p.replace(' ', '_')}.png"]), \
              patch.object(gs, "append_session_image"):
             gs.run_sequence_run(job_id, "x", 2, [], video=False, gen_settings=self._settings())
         msgs = _drain(gs.jobs[job_id]["channel"])
@@ -1126,7 +1126,6 @@ class ReferenceImageMappingTests(unittest.TestCase):
     def test_single_node_raises_when_track_cannot_be_identified(self):
         """No declared output types and no distinguishable input names: fail loudly
         rather than submit a graph that does the opposite of what was ticked."""
-        from ComfyServer import JobCancelled
 
         template = json.dumps({
             "vid": {"inputs": {"video": "<REFERENCE_VIDEO_1>"},

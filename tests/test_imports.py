@@ -6,7 +6,7 @@ Test script to verify all required imports work correctly
 print("Testing all imports...")
 
 try:
-    from flask import Flask
+    from flask import Flask  # noqa: F401
     print("✅ Flask import successful")
 except ImportError as e:
     print(f"❌ Flask import failed: {e}")
@@ -26,13 +26,13 @@ except Exception as e:
     print(f"❌ requests functionality test failed: {e}")
 
 try:
-    from werkzeug.serving import WSGIRequestHandler
+    from werkzeug.serving import WSGIRequestHandler  # noqa: F401
     print("✅ Werkzeug import successful")
 except ImportError as e:
     print(f"❌ Werkzeug import failed: {e}")
 
 try:
-    import gunicorn
+    import gunicorn  # noqa: F401
     print("✅ Gunicorn import successful")
 except ImportError as e:
     print(f"❌ Gunicorn import failed: {e}")

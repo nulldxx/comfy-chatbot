@@ -40,27 +40,6 @@ class _AppFixture(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.images_dir = Path(self.tmp) / "images"
         self.images_dir.mkdir()
-        self._patch("IMAGES_DIR", self.images_dir)
-        image_store_module.IMAGES_DIR = self.images_dir
-
-    def tearDown(self):
-        for p in self._patchers:
-            p.stop()
-        image_store_module.IMAGES_DIR = app_module.__dict__.get(
-            "IMAGES_DIR", self.images_dir
-        )
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _patchers(self):
-        return []
-
-    def setUp(self):
-        app.testing = True
-        self.client = app.test_client()
-        _auth(self.client)
-        self.tmp = tempfile.mkdtemp()
-        self.images_dir = Path(self.tmp) / "images"
-        self.images_dir.mkdir()
         self.references_dir = self.images_dir / ".references"
         self.references_dir.mkdir()
         self._patcher_images = patch.object(app_module, "IMAGES_DIR", self.images_dir)
@@ -91,12 +70,6 @@ class _AppFixture(unittest.TestCase):
     def _make_image(self, name="test.png"):
         p = self.images_dir / name
         p.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 10)
-        return p
-
-    def _patch(self, attr, val, module=None):
-        m = module or app_module
-        p = patch.object(m, attr, val)
-        p.start()
         return p
 
 

@@ -53,8 +53,8 @@ class SquareBoxTests(unittest.TestCase):
 
     def test_square_covers_bbox_plus_margin(self):
         bbox = (30, 70, 90, 100)
-        l, t, r, b = face_multi.square_box(bbox, 10, 300, 300)
-        self.assertLessEqual(l, bbox[0] - 10)
+        left, t, r, b = face_multi.square_box(bbox, 10, 300, 300)
+        self.assertLessEqual(left, bbox[0] - 10)
         self.assertGreaterEqual(r, bbox[2] + 10)
         self.assertLessEqual(t, bbox[1] - 10)
         self.assertGreaterEqual(b, bbox[3] + 10)

@@ -43,11 +43,11 @@ def trim_white(img, threshold=WHITE_THRESHOLD, pad=TRIM_PAD):
     bbox = mask.getbbox()
     if bbox is None:
         return rgb
-    l, t, r, b = bbox
-    p = int(round(max(r - l, b - t) * pad))
-    l, t = max(0, l - p), max(0, t - p)
+    left, t, r, b = bbox
+    p = int(round(max(r - left, b - t) * pad))
+    left, t = max(0, left - p), max(0, t - p)
     r, b = min(rgb.width, r + p), min(rgb.height, b + p)
-    return rgb.crop((l, t, r, b))
+    return rgb.crop((left, t, r, b))
 
 
 def fit_into(canvas, img, box):

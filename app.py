@@ -54,7 +54,7 @@ from generation_service import (
     TERMINAL_STATUSES,
     cancel_auto_purge, apply_sequence_replacements, get_last_seed, get_last_sent_workflow, jobs, jobs_lock,
     BATCH_STEP_KINDS,
-    rename_and_retarget_session, run_generation, start_background_job,
+    rename_and_retarget_session, start_background_job,
     start_batch_run_job,
     start_character_sheet_job,
     start_face_detail_multi_job, start_face_detail_super_job, start_generation_job, start_sequence_run_job,
@@ -1334,7 +1334,7 @@ def api_face_detail_multi():
     # Mask tokens are single-use, so they are resolved last: a request rejected
     # above can be fixed and resent with the same tokens.
     resolved = []
-    for i, face in enumerate(parsed, 1):
+    for face in parsed:
         mask_path, err = resolve_mask(face["token"], session.get("user"))
         if err:
             for done in resolved:

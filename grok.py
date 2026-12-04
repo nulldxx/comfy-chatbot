@@ -69,7 +69,7 @@ def _chat(messages, temperature=0.8, timeout=90, max_tokens=None, model=None, se
             timeout=timeout,
         )
     except requests.RequestException as e:
-        raise GrokError(f"Could not reach Grok API: {e}")
+        raise GrokError(f"Could not reach Grok API: {e}") from e
 
     if resp.status_code != 200:
         raise GrokError(f"Grok API error {resp.status_code}: {resp.text[:300]}")
@@ -77,7 +77,7 @@ def _chat(messages, temperature=0.8, timeout=90, max_tokens=None, model=None, se
     try:
         return resp.json()["choices"][0]["message"]["content"]
     except (KeyError, IndexError, ValueError) as e:
-        raise GrokError(f"Unexpected Grok API response: {e}")
+        raise GrokError(f"Unexpected Grok API response: {e}") from e
 
 
 def generate_prompt_sequence(master_prompt, count, cancel_event=None, session=None):
@@ -332,7 +332,7 @@ def _extract_json_object(content):
     try:
         return json.loads(content[start:end])
     except json.JSONDecodeError as e:
-        raise GrokError(f"Grok returned invalid JSON: {e} — model said: {content[start:end][:300]}")
+        raise GrokError(f"Grok returned invalid JSON: {e} — model said: {content[start:end][:300]}") from e
 
 
 def _parse_video_prompts(content):

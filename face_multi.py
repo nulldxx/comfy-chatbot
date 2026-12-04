@@ -26,10 +26,10 @@ def square_box(bbox, margin, width, height):
     that is covered as far as a square can cover it. The square is centred on
     the bbox, then shifted (not shrunk) back inside the image at an edge.
     """
-    l, t, r, b = bbox
-    side = max(r - l, b - t) + 2 * max(0, int(margin))
+    left_x, t, r, b = bbox
+    side = max(r - left_x, b - t) + 2 * max(0, int(margin))
     side = max(1, min(side, width, height))
-    cx = (l + r) / 2
+    cx = (left_x + r) / 2
     cy = (t + b) / 2
     left = int(round(cx - side / 2))
     top = int(round(cy - side / 2))
@@ -45,14 +45,14 @@ def feather_alpha(box, bbox):
     to 0 at the square's edge across whatever band lies between them. A side
     with no band (bbox touches the square edge, or margin 0) is hard.
     """
-    l, t, r, _ = box
-    side = r - l
+    box_left, t, r, _ = box
+    side = r - box_left
     alpha = Image.new("L", (side, side), 0)
     draw = ImageDraw.Draw(alpha)
     # Inner box relative to the square, clipped to it.
-    il = min(max(bbox[0] - l, 0), side)
+    il = min(max(bbox[0] - box_left, 0), side)
     it = min(max(bbox[1] - t, 0), side)
-    ir = min(max(bbox[2] - l, 0), side)
+    ir = min(max(bbox[2] - box_left, 0), side)
     ib = min(max(bbox[3] - t, 0), side)
     band = max(il, it, side - ir, side - ib)
     if band <= 0:

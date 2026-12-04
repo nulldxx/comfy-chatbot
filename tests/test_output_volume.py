@@ -241,13 +241,15 @@ class TestAgentClientSend(unittest.TestCase):
 
     def test_send_raises_on_empty_response(self):
         sock_path = self._start_server(b"")
-        import time; time.sleep(0.05)
+        import time
+        time.sleep(0.05)
         with self.assertRaises(RuntimeError):
             agent_client.send({"action": "ping"}, sock_path, timeout=2.0)
 
     def test_send_raises_on_malformed_json(self):
         sock_path = self._start_server(b"not json\n")
-        import time; time.sleep(0.05)
+        import time
+        time.sleep(0.05)
         with self.assertRaises(RuntimeError):
             agent_client.send({"action": "ping"}, sock_path, timeout=2.0)
 
@@ -308,7 +310,8 @@ class TestMountOutputErrorPaths(unittest.TestCase):
                 srv.close()
 
         threading.Thread(target=_serve, daemon=True).start()
-        import time; time.sleep(0.05)
+        import time
+        time.sleep(0.05)
 
         self._setenv(
             OUTPUT_VOLUME="/host/out.luks",
@@ -367,7 +370,8 @@ class TestUnmountOutputErrorPaths(unittest.TestCase):
                 srv.close()
 
         threading.Thread(target=_serve, daemon=True).start()
-        import time; time.sleep(0.05)
+        import time
+        time.sleep(0.05)
 
         self._setenv(OUTPUT_VOLUME="/host/out.luks", ARCHIVE_AGENT_SOCKET=sock_path)
         self.assertEqual(agent_client._unmount_output(), 1)

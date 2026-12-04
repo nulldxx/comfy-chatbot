@@ -45,7 +45,6 @@ function sheet() {
 }
 
 function i2iWorkflow() {
-  // eslint-disable-next-line no-undef
   return state.currentImage2ImageWorkflow || (typeof DEFAULT_IMAGE2IMAGE_WORKFLOW !== 'undefined' ? DEFAULT_IMAGE2IMAGE_WORKFLOW : null);
 }
 

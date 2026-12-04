@@ -1,0 +1,29 @@
+name: Lint
+
+# Called by Build Check and by the release build, so both apply the same rules.
+on:
+  workflow_call:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Install linters
+      run: |
+        pip install -r requirements-dev.txt
+        npm ci
+
+    # ShellCheck is preinstalled on GitHub's Ubuntu runners.
+    - name: Lint
+      run: ./scripts/lint

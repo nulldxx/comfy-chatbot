@@ -65,9 +65,9 @@ class ComfyServer:
                 workflow = json.load(f)
             return workflow
         except FileNotFoundError:
-            raise FileNotFoundError(f"Workflow file not found: {workflow_path}")
+            raise FileNotFoundError(f"Workflow file not found: {workflow_path}") from None
         except json.JSONDecodeError as e:
-            raise json.JSONDecodeError(f"Invalid JSON in workflow file: {e}", e.doc, e.pos)
+            raise json.JSONDecodeError(f"Invalid JSON in workflow file: {e}", e.doc, e.pos) from e
 
     def convert_ui_to_api_format(self, workflow):
         """
@@ -173,7 +173,7 @@ class ComfyServer:
                     raise RuntimeError(
                         f"Error submitting workflow: {response.status_code}\n"
                         f"Server response: {response.text}"
-                    )
+                    ) from None
 
             result = response.json()
 
@@ -183,7 +183,7 @@ class ComfyServer:
                 raise RuntimeError(f"Unexpected response format: {result}")
 
         except requests.exceptions.RequestException as e:
-            raise requests.exceptions.RequestException(f"Error connecting to server: {e}")
+            raise requests.exceptions.RequestException(f"Error connecting to server: {e}") from e
 
     def poll_status(self, prompt_id, timeout=600, callback=None, cancel_event=None,
                     retry_event=None):
@@ -398,7 +398,7 @@ class ComfyServer:
                 response = requests.post(url, files=files, data=data, timeout=120)
             response.raise_for_status()
         except requests.exceptions.RequestException as e:
-            raise requests.exceptions.RequestException(f"Error uploading media: {e}")
+            raise requests.exceptions.RequestException(f"Error uploading media: {e}") from e
 
         result = response.json()
         name = result.get("name", media_path.name)
@@ -459,7 +459,7 @@ class ComfyServer:
             if response.status_code not in (200, 204):
                 raise RuntimeError(f"Server returned {response.status_code}: {response.text}")
         except requests.exceptions.RequestException as e:
-            raise requests.exceptions.RequestException(f"Error connecting to server: {e}")
+            raise requests.exceptions.RequestException(f"Error connecting to server: {e}") from e
 
     def interrupt(self, prompt_id=None):
         """
@@ -481,7 +481,7 @@ class ComfyServer:
                     timeout=15,
                 )
         except requests.exceptions.RequestException as e:
-            raise requests.exceptions.RequestException(f"Error connecting to server: {e}")
+            raise requests.exceptions.RequestException(f"Error connecting to server: {e}") from e
 
     def download_images(self, images, output_path):
         """

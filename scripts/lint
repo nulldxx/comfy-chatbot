@@ -1,0 +1,34 @@
+#!/bin/bash
+# Run every linter. CI runs this same script (.github/workflows/lint.yml).
+# Setup: python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && npm ci
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+status=0
+
+if [ -x .venv/bin/ruff ]; then
+    ruff=.venv/bin/ruff
+else
+    ruff=ruff
+fi
+
+echo "== Ruff (Python)"
+"$ruff" check . || status=1
+
+echo "== ESLint (JavaScript)"
+npm run --silent lint || status=1
+
+echo "== ShellCheck (shell scripts)"
+mapfile -t shell_files < <(
+    git ls-files -- . ':!node_modules' | while read -r f; do
+        [ -f "$f" ] && head -n 1 "$f" | grep -qaE '^#!.*\b(ba|da)?sh\b' && echo "$f"
+    done
+)
+# This script is listed explicitly so it is checked before its first commit too.
+shellcheck --severity=warning scripts/lint "${shell_files[@]}" || status=1
+
+if [ "$status" -eq 0 ]; then
+    echo "Lint passed."
+else
+    echo "Lint failed."
+fi
+exit "$status"
