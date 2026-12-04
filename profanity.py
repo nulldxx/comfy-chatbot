@@ -9,7 +9,7 @@ exactly as it did.
 Scope is deliberately narrow: only the master prompt of /sequence,
 /video-sequence and /video-story is checked, because those are the commands
 that ship a user's words off the appliance to a third-party LLM (Grok). All
-three parse it through app._parse_sequence_request, which is where the check
+three parse it through routes.parsers.parse_sequence_request, which is where the check
 lives. The prompts Grok sends back, and local ComfyUI generation, are not
 filtered.
 

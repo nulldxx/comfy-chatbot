@@ -22,7 +22,8 @@ import image_store as image_store_module
 import persistence
 import seed_store
 import workflow
-import app as app_module
+import catalogue
+import config
 from app import app
 
 
@@ -303,13 +304,13 @@ class CharacterSheetRouteTests(unittest.TestCase):
         Image.new("RGB", (64, 64)).save(self.images / "src.png")
         Image.new("RGB", (64, 64)).save(self.images / "front.png")
         for p in [
-            patch.object(app_module, "IMAGES_DIR", self.images),
+            patch.object(config, "IMAGES_DIR", self.images),
             patch.object(image_store_module, "IMAGES_DIR", self.images),
-            patch.object(app_module, "list_image2image_workflows", return_value=["klein"]),
-            patch.object(app_module, "output_storage_error", return_value=None),
+            patch.object(catalogue, "list_image2image_workflows", return_value=["klein"]),
+            patch.object(image_store_module, "output_storage_error", return_value=None),
         ]:
             p.start()
-        self.start = patch.object(app_module, "start_character_sheet_job",
+        self.start = patch.object(gs, "start_character_sheet_job",
                                   return_value="job-1").start()
 
     def tearDown(self):
@@ -335,7 +336,7 @@ class CharacterSheetRouteTests(unittest.TestCase):
         self.assertIsNone(panels[0]["cached"])
         self.assertEqual(panels[1]["cached"].name, "front.png")
         self.assertEqual(shared.denoise, 1.0)
-        self.assertEqual(shared.workflow_dir, app_module.COMFY_IMAGE2IMAGE_DIR)
+        self.assertEqual(shared.workflow_dir, config.COMFY_IMAGE2IMAGE_DIR)
 
     def test_missing_cached_file_is_regenerated(self):
         resp = self._post(panels=[{"key": "front", "prompt": "f", "cached": "/images/gone.png"}])

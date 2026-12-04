@@ -1,6 +1,8 @@
-import sys
+import ast
 import os
+import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -34,36 +36,37 @@ class TestNormWorkflowDefault(unittest.TestCase):
 
 
 class TestDockerfilePackaging(unittest.TestCase):
-    """Every local module the app imports must be COPYed into the image.
+    """Every local module and package the app imports must be COPYed into the image.
 
-    The Dockerfile lists modules one COPY line at a time rather than copying the
-    directory, so adding a module and forgetting the line builds an image that
+    The Dockerfile lists them one COPY line at a time rather than copying the
+    directory, so adding one and forgetting the line builds an image that
     dies on import — and nothing catches it until the container test, minutes into
     a Docker build. This is the same check for the price of a few milliseconds."""
 
     def test_every_local_module_is_copied(self):
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        local = {f[:-3] for f in os.listdir(root)
-                 if f.endswith(".py") and not f.startswith("_")}
+        root = Path(__file__).resolve().parent.parent
+        modules = {p.stem for p in root.glob("*.py") if not p.stem.startswith("_")}
+        packages = {p.parent.name for p in root.glob("*/__init__.py")} - {"tests"}
+        dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
 
-        with open(os.path.join(root, "Dockerfile"), encoding="utf-8") as fh:
-            dockerfile = fh.read()
+        sources = list(root.glob("*.py"))
+        for package in packages:
+            sources += (root / package).glob("*.py")
 
-        with open(os.path.join(root, "app.py"), encoding="utf-8") as fh:
-            app_src = fh.read()
-
-        # Modules app.py imports directly, restricted to ones that live here.
+        # Every local name imported anywhere in the application's own source.
         imported = set()
-        for line in app_src.splitlines():
-            line = line.strip()
-            for prefix in ("import ", "from "):
-                if line.startswith(prefix):
-                    name = line[len(prefix):].split()[0].split(".")[0]
-                    if name in local:
-                        imported.add(name)
+        for source in sources:
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    imported.update(a.name.split(".")[0] for a in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imported.add(node.module.split(".")[0])
 
-        missing = sorted(m for m in imported
-                         if f"COPY {m}.py ." not in dockerfile)
+        missing = sorted(
+            [f"{m}.py" for m in imported & modules
+             if f"COPY {m}.py ." not in dockerfile]
+            + [f"{p}/" for p in imported & packages
+               if f"COPY {p}/ {p}/" not in dockerfile])
         self.assertEqual(missing, [], f"not COPYed in the Dockerfile: {missing}")
 
 

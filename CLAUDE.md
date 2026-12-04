@@ -105,9 +105,26 @@ gunicorn --config gunicorn.conf.py app:app
 ## Architecture Overview
 
 ### Core Application Structure
-- **app.py**: Main Flask application — chat API, generation threads, SSE streaming
+- **app.py**: Creates the Flask app, registers the blueprints and wires the idle-lock and
+  archive-browse watchdogs. Nothing else lives there.
+- **routes/**: one blueprint per area (`auth`, `pages`, `servers`, `media`, `gallery`,
+  `generation`, `runs`, `jobs`, `archive`, `library`, `settings`), plus `decorators.py`
+  (`login_required`, `requires_output_storage`) and `parsers.py` (request parsers)
+- **services/**: Flask-free logic: `auth_state` (session epoch, volume passphrase),
+  `volumes` (the two locks, host agent, lazy output mount), `lockdown`, `rekey`
+- **generation_service.py**: generation threads, job table, SSE channels
 - **gunicorn.conf.py**: Production WSGI server configuration with optimized worker settings
 - **templates/**: HTML templates for web interface (index.html, login.html)
+
+#### Adding or testing a route (`ADR/app-blueprints.md`)
+- Put it in the matching `routes/<area>.py` and add it to `ROUTES` in
+  `tests/test_url_map.py`. A new blueprint goes in `routes/__init__.py`; a new package
+  needs its own `COPY` line in the `Dockerfile`.
+- Read config as `config.X`, and call patched collaborators through their module
+  (`volumes.agent_request`, `generation_service.start_generation_job`,
+  `image_store.output_storage_error`), so tests patch one place.
+- `services/` must not import Flask. It logs to `logging.getLogger("app")`.
+- No threads at import (gunicorn `preload_app`).
 
 ### Key Components
 1. **Authentication System**: Session-based login with environment variable credentials
@@ -130,7 +147,7 @@ Environment variables for deployment:
 
 The login **password** is user-changeable at runtime via the `/change-password` slash
 command (also reachable from `/settings`), which POSTs `{current, new, confirm}` to
-`@login_required POST /api/change-password` in `app.py`. The username stays env-driven.
+`@login_required POST /api/change-password` in `routes/auth.py`. The username stays env-driven.
 
 Storage lives in `auth_store.py`, which writes a salted, memory-hard **scrypt** hash
 (implemented directly against `hashlib.scrypt` — the pinned Werkzeug 2.3.7 predates
@@ -161,11 +178,11 @@ archive and output volumes now depends on the login password, so a leaked compos
 - **`crypto_key.py`** — `derive_passphrase(secret_key, password)` = `sha256(secret_key
   \x00 password)` (**pinned**); `effective_passphrase(...)` returns `SECRET_KEY` until a
   UI password is set (bootstrap), the derived value once set, and raises
-  `VolumeLockedError` if set-but-not-logged-in. `app.effective_passphrase()` wraps it and
+  `VolumeLockedError` if set-but-not-logged-in. `services.auth_state.effective_passphrase()` wraps it and
   is used at every volume-open site (`api_archive`, `api_fscheck`, `api_host_mount`).
 - **In-memory password** (`auth_store.set_session_password`/`current_password`) — the
   plaintext login password, held in memory after login, never persisted; gone on restart.
-- **Re-key on change** (`app._rekey_and_commit`, `/api/change-password`): under
+- **Re-key on change** (`services.rekey.rekey_and_commit`, `/api/change-password`): under
   `archive_lock`, header-backup → add-key old→new (+ recovery on first set) → **commit**
   (save hash + set in-memory password) → remove-key old. Password is persisted only after
   the new key is proven to open every volume, so "password changed ⟺ new key unlocks".
@@ -173,14 +190,14 @@ archive and output volumes now depends on the login password, so a leaked compos
   to drop the last working key), `header-backup` — keyslot-only, safe while mounted.
 - **Lazy output mount**: once a password is set the output volume no longer auto-mounts
   at startup (`agent_client` skips it); it mounts on first login
-  (`app._lazy_output_check_and_mount`, fsck-then-mount with the derived passphrase).
+  (`services.volumes.lazy_output_check_and_mount`, fsck-then-mount with the derived passphrase).
   `login_required` forces a fresh login when a password is set but the process holds none
   (stale cookie after restart). Consequence: **no images/sessions until login** after a
   restart.
 - **Storage readiness (`/api/storage-status`)**: the lazy mount runs on a background
   thread, so for the first seconds after login `IMAGES_DIR` is an empty stand-in
   directory. Every endpoint backed by it — macros, aliases, default-macro, chats,
-  images, settings-backup — is wrapped in `@requires_output_storage` (`app.py`) and
+  images, settings-backup — is wrapped in `@requires_output_storage` (`routes/decorators.py`) and
   answers **503** until the mount lands, rather than reading an empty dir (which the UI
   cached as "no macros" for the life of the page — you had to sign out and in again) or
   writing under the mountpoint (which then vanishes beneath the mount). The client polls
@@ -203,8 +220,8 @@ everyone off, forgets the password and closes both volumes. **A restart, an idle
 lockdown or a `/logoff` means the next request lands on `/login`.**
 
 - **`/logoff` (and the header *Sign out* link) do the same thing on demand** — see the
-  "On-demand lockdown" section below. The lockdown body lives in `app._lock_down()`;
-  `_idle_lock_down()` is now just that plus the idle-specific log line.
+  "On-demand lockdown" section below. The lockdown body lives in `services.lockdown.lock_down()`;
+  `idle_lock_down()` is now just that plus the idle-specific log line.
 
 - **`idle_lock.py`** holds one activity timestamp plus a watchdog daemon thread that
   ticks every `TICK_SECONDS`. `configure(timeout, on_idle, is_busy)` wires it from
@@ -217,20 +234,20 @@ lockdown or a `/logoff` means the next request lands on `/login`.**
 - **Activity is marked inside `login_required`**, not a `before_request` hook — the
   Docker healthcheck polls `/health` unauthenticated and would otherwise reset the
   clock forever.
-- **`app._idle_busy()`** suspends the clock while any job is non-terminal. Essential:
+- **`lockdown.idle_busy()`** suspends the clock while any job is non-terminal. Essential:
   a `sequence-run` drives its loop in a daemon thread for up to
   `COMFY_POLL_TIMEOUT_SECONDS` (4h) with zero incoming requests, so a
   request-timestamp-only clock would unmount the output volume from under it.
-- **`app._idle_lock_down()`** takes `archive_lock` then `output_mount_lock`, both
+- **`lockdown.idle_lock_down()`** takes `archive_lock` then `output_mount_lock`, both
   **non-blocking** — it returns `False` and is retried next tick rather than leaving
   a half-locked state. It force-unmounts the host bind (`m`/samba) if active, closes
   the archive, unmounts output, then clears the password and bumps the auth epoch.
-- **Auth epoch** (`app.current_auth_epoch`/`bump_auth_epoch`) — session cookies are
+- **Auth epoch** (`services.auth_state.current_auth_epoch`/`bump_auth_epoch`) — session cookies are
   signed with the stable `SECRET_KEY` and carry no expiry, so a bump is the only way
   to revoke them all. Needed because `login_required`'s existing "password set but
   none in memory" check doesn't fire in bootstrap mode. Cookies with no epoch key
   default to `0` so pre-upgrade sessions stay valid until the first lockdown.
-- **Recovery is free**: `login()` already calls `_start_lazy_output_mount()`, which
+- **Recovery is free**: `login()` already calls `volumes.start_lazy_output_mount()`, which
   is idempotent and re-opens the output volume.
 - **Caveat**: the idle clock tracks *app* activity, which samba traffic does not
   touch — a long unattended copy over the `m` host mount can be cut off. Re-run `m`.
@@ -239,7 +256,7 @@ lockdown or a `/logoff` means the next request lands on `/login`.**
 
 `/logoff` re-locks the appliance without waiting for the idle timeout: it closes both
 encrypted volumes, forgets the in-memory password, revokes every session cookie and
-sends the browser to `/login`. It is the same `app._lock_down()` the idle watchdog runs.
+sends the browser to `/login`. It is the same `lockdown.lock_down()` the idle watchdog runs.
 
 - **`/logout` was the trap this fixes.** It used to pop the session cookie and *nothing
   else* — both volumes stayed mounted, the plaintext password stayed in memory (so the
@@ -252,13 +269,13 @@ sends the browser to `/login`. It is the same `app._lock_down()` the idle watchd
   `handleSlashCommand('/logoff')` rather than navigate, so a refusal shows up as a chat
   message instead of a silent bounce.
 - **Refuses rather than half-doing it**, in both directions: while any job is
-  non-terminal (`_logoff_refusal()`, the same `TERMINAL_STATUSES` check `_idle_busy()`
+  non-terminal (`logoff_refusal()`, the same `TERMINAL_STATUSES` check `idle_busy()`
   uses — a sequence run can go 4h with no request, and unmounting the output volume
-  under it loses its work), and when `_lock_down()` returns `False` because
+  under it loses its work), and when `lock_down()` returns `False` because
   `archive_lock`/`output_mount_lock` is held. Both answer **409** and **leave the
   session signed in** — signing out of a still-open appliance is the very thing being
   removed.
-- **`idle_lock.note_locked_down()`** is called at the end of `_lock_down()` so the
+- **`idle_lock.note_locked_down()`** is called at the end of `lock_down()` so the
   watchdog doesn't repeat the work — and mislog it as an idle lockdown — when the clock
   later runs out. `mark_activity()` clears the flag again on the next login.
 - **Cost:** every sign-out now pays the lazy output re-mount on next login (the
@@ -266,7 +283,7 @@ sends the browser to `/login`. It is the same `app._lock_down()` the idle watchd
   out non-trivial where it used to be free.
 - **Test note:** a lockdown bumps the process-global auth epoch, which revokes the
   forged `sess['authenticated'] = True` sessions the rest of the suite relies on. Any
-  test that triggers one must save and restore `app._auth_epoch` (see
+  test that triggers one must save and restore `services.auth_state._auth_epoch` (see
   `tests/test_logoff.py` and `tests/test_idle_lock.py`).
 
 ### Slash commands (`commands.js`, `static/js/commands/`)
@@ -566,7 +583,7 @@ survives the tab closing. See `ADR/server-side-batch-runs.md`.
   `run_still` (generate → auto face-detail → auto video) and `finish`.
   `run_sequence_run` and `run_batch_run` both use it. Change it once, for both.
 - **Steps**: `{kind: t2i|t2v|i2v|face-detail, prompt, workflow?, label?, image?,
-  last_frame?, sourcePrompt?, videoMeta?}`. `app._parse_batch_run` resolves each one
+  last_frame?, sourcePrompt?, videoMeta?}`. `routes.parsers.parse_batch_run` resolves each one
   (workflow allowlist per kind, image Paths) and validates each settings block (`t2i`,
   `video`, `face`) only if a step needs it, so a bad request is a 400 before any job
   starts. Capped at `BATCH_MAX_STEPS`.
@@ -727,7 +744,9 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 
 ### File Organization
 ```
-/app.py                 # Main application logic
+/app.py                 # Creates the app, registers blueprints
+/routes/                # Flask blueprints, decorators, request parsers
+/services/              # Flask-free: volumes, lockdown, re-keying
 /templates/             # Jinja2 HTML templates  
 /tests/                 # Unit tests and import verification
 /scripts/               # Build, setup, and release automation
@@ -835,7 +854,7 @@ pairing it by array index was only ever a convention nothing enforced.
   this"); `✕` resets the flag, so an empty slot never carries hidden state. Off is
   distinct from a video's **inactive** (on, but neither track ticked) — the row caption
   says which. Purely client-side: `referencesForRun` (`chat.js`) masks an off row to
-  `null`, so the wire format and `_resolve_references` are untouched.
+  `null`, so the wire format and `resolve_references` are untouched.
 - **12-file cap**: a video charges **once per ticked track**, so a both-tracks clip costs
   2 and an untouched-but-inactive clip costs 0; a switched-off row costs 0 whatever it
   holds. Enforced client-side (`countReferenceFiles`/`referenceSlotCost` + the live
@@ -843,7 +862,7 @@ pairing it by array index was only ever a convention nothing enforced.
   edits that can change a row's price — filling it, ticking a track, switching it on —
   all go through one prospective-cost check, `refWouldExceed` in `commands/references_table.js`; a drop
   with exactly one slot free lands video-only rather than being refused) and server-side
-  (`_resolve_references` in `app.py` returns **400** over `REFERENCE_MAX_FILES`, which
+  (`resolve_references` in `routes/parsers.py` returns **400** over `REFERENCE_MAX_FILES`, which
   now lives in `config.py` so both sides quote one number).
 - **Sources**: image slots hold gallery `/images/` URLs (chat media, or desktop images
   imported via `/api/import-image`). Videos may be a gallery clip or an uploaded
@@ -864,7 +883,7 @@ pairing it by array index was only ever a convention nothing enforced.
   and their loader nodes are removed by `strip_reference_nodes()` (`workflow.py`) after
   JSON parse — the node is deleted and any consumer input pointing at it is dropped (absent
   optional input).
-- **Video tracks on the wire**: `_resolve_references` resolves a video URL **once**, as a
+- **Video tracks on the wire**: `resolve_references` resolves a video URL **once**, as a
   video, and writes the same `Path` into `input_reference_videos[i]` and
   `input_reference_video_audios[i]` per its flags. "Same Path in both" therefore means
   both tracks — and `ref_upload_cache` (keyed on the path) uploads the clip to ComfyUI
@@ -1035,7 +1054,7 @@ a video as soon as its still is ready; `/video-sequence-auto-reset` turns it off
   mirrors the JS cases). I2VA only: an auto run never uses the 🎞️ end frame.
 - **Settings are snapshotted at request time** — `runSequenceRunJob` sends face workflow +
   denoise, the i2v workflow, `/video-settings`, optimisations, steps,
-  `referencesForRun(null)`, override prompt and replacements; `app._parse_sequence_auto`
+  `referencesForRun(null)`, override prompt and replacements; `routes.parsers.parse_sequence_auto`
   validates them with the ordinary i2v/face-detail parsers (400 before Grok is called).
   `autoVideo` is ignored for a plain `/sequence`.
 - **One retry loop per stage** (`run_stage`): a failed face-detail or video pauses on ⟳ and
@@ -1086,7 +1105,7 @@ adds the `LoadImage → resize → first_frame` sub-chain to T2V's graph.
   after the track drops and before the UI→API conversion — so, as with all of it, the
   template must be exported in **API format**.
 - **Wire format**: the client sends `video_opts` as `{key: bool}` for **every** key;
-  `_parse_video_opts` (`app.py`) returns the set of keys that are **off**, forwarded as
+  `parse_video_opts` (`routes/parsers.py`) returns the set of keys that are **off**, forwarded as
   `disabled_optimizations`. An absent `video_opts` disables nothing, so an older client
   or a non-video job runs the template exactly as authored — which is why every flag is
   sent explicitly rather than only the off ones (`videoOptsPayload` in `utils.js`).
@@ -1233,7 +1252,7 @@ never invisible.
   preserving models such as the LTX 2.3 `ref_t2v` graph. There is no first frame to fall
   back on here, so `_upload_references` raises a clear "needs a `<REFERENCE_IMAGE_1>`"
   error instead of substituting an empty `LoadImage` name.
-- **`/api/text2video`** (`app.py`) is `/api/image2video` minus the image plumbing: no
+- **`/api/text2video`** (`routes/generation.py`) is `/api/image2video` minus the image plumbing: no
   `image`, no `last_frame`, prompt required, `workflow_dir=COMFY_TEXT2VIDEO_DIR`. LoRA
   tags are parsed and discarded, as for i2v. `start_generation_job` classifies the job as
   `kind: "video"` off the video kwargs, so `/jobs` labels it correctly with no extra work.
@@ -1343,7 +1362,7 @@ and video it generated orphaned in `IMAGES_DIR`. It now deletes them too. See
   wouldn't self-heal.
 - **The chat JSON is unlinked first**, then each media file in its own `try/except
   OSError`: deleting the chat is what was asked for and must not be lost to one busy
-  file. `seed_store.forget()` runs in `app.py`, not `persistence.py` — `seed_store`
+  file. `seed_store.forget()` runs in `routes/gallery.py`, not `persistence.py` — `seed_store`
   imports `persistence`, so the reverse is circular.
 - **Two-step confirm in the row** (`.sidebar-confirm-label` + ✓/✕), modelled on the
   inline rename beside it. There is no `window.confirm` in this codebase, and the y/n
@@ -1367,7 +1386,7 @@ that plays every image and video in the current folder **and below** through the
   watchdog modelled on `idle_lock.py` — same lazy post-fork start, same no-import-of-app
   rule). A listing, every thumbnail and every slide is a separate request; mounting per
   request would mean a `zuluCrypt-cli` open/close per image. Holding `archive_lock` for
-  the session was rejected outright: `_lock_down()` acquires it **non-blocking** and gives
+  the session was rejected outright: `lock_down()` acquires it **non-blocking** and gives
   up, so a browse session holding it would defer the idle lockdown forever.
   `ARCHIVE_BROWSE_TIMEOUT_SECONDS` (default 600, `0` = never) closes it when idle.
 - **`_archive_browse_open()` has a fast path** — lease live *and* marker visible means
@@ -1379,7 +1398,7 @@ that plays every image and video in the current folder **and below** through the
 - **Refuses while the host has the volume** (`m`/samba), exactly as archive and fsck do —
   the lease's auto-close issues `unmount`, which would pop the bind samba serves from.
 - **Every existing unmount site calls `archive_browse.note_closed()`** — `api_archive`'s
-  `finally`, the fsck job, `api_host_mount`, `_lock_down()`. Otherwise the watchdog
+  `finally`, the fsck job, `api_host_mount`, `lock_down()`. Otherwise the watchdog
   unmounts a second time later. The client re-opens on its next request, so a lockdown or
   an archive op under an open browser is invisible apart from a stopped slideshow.
 - **The slideshow gained one seam:** `createSlideshow(bubble, images, { deleteMedia })`,
@@ -1413,7 +1432,7 @@ calls:
 - `GET /api/host-status` — reports `{configured, host_mounted, open}`.
 
 **Exclusive mode:** while the host mount is active, `/api/archive` and `/api/fscheck`
-refuse (HTTP 409, "run `m -u` first"), gated by `_host_mount_active()` in `app.py`
+refuse (HTTP 409, "run `m -u` first"), gated by `volumes.host_mount_active()` (`services/volumes.py`)
 which reads the agent's enhanced `status` action (`host_mounted`). Belt-and-suspenders:
 the agent's `fsck` also refuses whenever the backing file is attached to a loop
 device (`losetup -j`), catching any use its own mountpoint checks can't see.

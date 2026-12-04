@@ -19,7 +19,8 @@ import face_multi
 import generation_service as gs
 from generation_pipeline import GenerationRequest
 import image_store as image_store_module
-import app as app_module
+import catalogue
+import config
 from app import app
 
 
@@ -226,15 +227,15 @@ class FaceDetailMultiRouteTests(unittest.TestCase):
         (self.images / ".masks").mkdir(parents=True)
         Image.new("RGB", (64, 64)).save(self.images / "src.png")
         self.patchers = [
-            patch.object(app_module, "IMAGES_DIR", self.images),
+            patch.object(config, "IMAGES_DIR", self.images),
             patch.object(image_store_module, "IMAGES_DIR", self.images),
             patch.object(image_store_module, "MASKS_DIR", self.images / ".masks"),
-            patch.object(app_module, "list_facedetailer_workflows", return_value=["fd"]),
-            patch.object(app_module, "output_storage_error", return_value=None),
+            patch.object(catalogue, "list_facedetailer_workflows", return_value=["fd"]),
+            patch.object(image_store_module, "output_storage_error", return_value=None),
         ]
         for p in self.patchers:
             p.start()
-        self.start = patch.object(app_module, "start_face_detail_multi_job",
+        self.start = patch.object(gs, "start_face_detail_multi_job",
                                   return_value="job-1").start()
 
     def tearDown(self):

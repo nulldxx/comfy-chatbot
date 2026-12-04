@@ -14,7 +14,11 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import idle_lock
-import app as app_module
+from services import auth_state
+import config
+import generation_service
+from services import lockdown
+from services import volumes
 import auth_store
 from app import app
 
@@ -22,23 +26,23 @@ from app import app
 class LogoffTestBase(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
-        self._orig_archive = app_module.ARCHIVE_VOLUME
-        self._orig_output = app_module.OUTPUT_VOLUME
+        self._orig_archive = config.ARCHIVE_VOLUME
+        self._orig_output = config.OUTPUT_VOLUME
         # The auth epoch is process-global and a lockdown bumps it permanently, which
         # would invalidate the forged sessions every other test module relies on.
-        self._orig_epoch = app_module._auth_epoch
-        app_module.ARCHIVE_VOLUME = "/vol/archive.img"
-        app_module.OUTPUT_VOLUME = "/vol/output.img"
+        self._orig_epoch = auth_state._auth_epoch
+        config.ARCHIVE_VOLUME = "/vol/archive.img"
+        config.OUTPUT_VOLUME = "/vol/output.img"
         auth_store.set_session_password("livepass1")
         idle_lock._reset_for_tests()
 
     def tearDown(self):
-        app_module.ARCHIVE_VOLUME = self._orig_archive
-        app_module.OUTPUT_VOLUME = self._orig_output
-        app_module._auth_epoch = self._orig_epoch
+        config.ARCHIVE_VOLUME = self._orig_archive
+        config.OUTPUT_VOLUME = self._orig_output
+        auth_state._auth_epoch = self._orig_epoch
         auth_store.clear_session_password()
-        with app_module.jobs_lock:
-            app_module.jobs.clear()
+        with generation_service.jobs_lock:
+            generation_service.jobs.clear()
         idle_lock._reset_for_tests()
 
     def _recorder(self, events):
@@ -51,11 +55,11 @@ class LogoffTestBase(unittest.TestCase):
     def _sign_in(self):
         with self.client.session_transaction() as sess:
             sess["authenticated"] = True
-            sess["auth_epoch"] = app_module.current_auth_epoch()
+            sess["auth_epoch"] = auth_state.current_auth_epoch()
 
     def _running_job(self):
-        with app_module.jobs_lock:
-            app_module.jobs["job-1"] = {"status": "running"}
+        with generation_service.jobs_lock:
+            generation_service.jobs["job-1"] = {"status": "running"}
 
 
 class TestApiLogoff(LogoffTestBase):
@@ -64,9 +68,9 @@ class TestApiLogoff(LogoffTestBase):
     def test_closes_volumes_and_drops_the_credentials(self):
         self._sign_in()
         events = []
-        before = app_module.current_auth_epoch()
-        with patch.object(app_module, "_agent_request", self._recorder(events)), \
-             patch.object(app_module, "_host_mount_active", return_value=False):
+        before = auth_state.current_auth_epoch()
+        with patch.object(volumes, "agent_request", self._recorder(events)), \
+             patch.object(volumes, "host_mount_active", return_value=False):
             resp = self.client.post("/api/logoff")
 
         self.assertEqual(resp.status_code, 200)
@@ -74,12 +78,12 @@ class TestApiLogoff(LogoffTestBase):
         self.assertIn(("unmount", "output", "/vol/output.img"), events)
         self.assertIn(("unmount", None, "/vol/archive.img"), events)
         self.assertIsNone(auth_store.current_password())
-        self.assertNotEqual(app_module.current_auth_epoch(), before)
+        self.assertNotEqual(auth_state.current_auth_epoch(), before)
 
     def test_the_session_is_dead_afterwards(self):
         self._sign_in()
-        with patch.object(app_module, "_agent_request", self._recorder([])), \
-             patch.object(app_module, "_host_mount_active", return_value=False):
+        with patch.object(volumes, "agent_request", self._recorder([])), \
+             patch.object(volumes, "host_mount_active", return_value=False):
             self.client.post("/api/logoff")
         follow_up = self.client.get("/")
         self.assertEqual(follow_up.status_code, 302)
@@ -91,8 +95,8 @@ class TestApiLogoff(LogoffTestBase):
         self._sign_in()
         self._running_job()
         events = []
-        before = app_module.current_auth_epoch()
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
+        before = auth_state.current_auth_epoch()
+        with patch.object(volumes, "agent_request", self._recorder(events)):
             resp = self.client.post("/api/logoff")
 
         self.assertEqual(resp.status_code, 409)
@@ -100,41 +104,41 @@ class TestApiLogoff(LogoffTestBase):
         # Nothing touched -- the volumes stay open and the user stays signed in.
         self.assertEqual(events, [])
         self.assertEqual(auth_store.current_password(), "livepass1")
-        self.assertEqual(app_module.current_auth_epoch(), before)
+        self.assertEqual(auth_state.current_auth_epoch(), before)
         self.assertEqual(self.client.get("/").status_code, 200)
 
     def test_finished_jobs_do_not_block_it(self):
         self._sign_in()
-        with app_module.jobs_lock:
-            app_module.jobs["done-1"] = {"status": "done"}
-            app_module.jobs["err-1"] = {"status": "error"}
-            app_module.jobs["cancelled-1"] = {"status": "cancelled"}
-        with patch.object(app_module, "_agent_request", self._recorder([])), \
-             patch.object(app_module, "_host_mount_active", return_value=False):
+        with generation_service.jobs_lock:
+            generation_service.jobs["done-1"] = {"status": "done"}
+            generation_service.jobs["err-1"] = {"status": "error"}
+            generation_service.jobs["cancelled-1"] = {"status": "cancelled"}
+        with patch.object(volumes, "agent_request", self._recorder([])), \
+             patch.object(volumes, "host_mount_active", return_value=False):
             resp = self.client.post("/api/logoff")
         self.assertEqual(resp.status_code, 200)
 
     def test_refuses_while_the_archive_is_busy(self):
         self._sign_in()
         events = []
-        before = app_module.current_auth_epoch()
-        app_module.archive_lock.acquire()
+        before = auth_state.current_auth_epoch()
+        volumes.archive_lock.acquire()
         try:
-            with patch.object(app_module, "_agent_request", self._recorder(events)):
+            with patch.object(volumes, "agent_request", self._recorder(events)):
                 resp = self.client.post("/api/logoff")
         finally:
-            app_module.archive_lock.release()
+            volumes.archive_lock.release()
 
         self.assertEqual(resp.status_code, 409)
         self.assertEqual(events, [])
         self.assertEqual(auth_store.current_password(), "livepass1")
-        self.assertEqual(app_module.current_auth_epoch(), before)
+        self.assertEqual(auth_state.current_auth_epoch(), before)
 
     def test_forces_the_host_bind_off_when_samba_holds_the_archive(self):
         self._sign_in()
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)), \
-             patch.object(app_module, "_host_mount_active", return_value=True):
+        with patch.object(volumes, "agent_request", self._recorder(events)), \
+             patch.object(volumes, "host_mount_active", return_value=True):
             self.assertEqual(self.client.post("/api/logoff").status_code, 200)
         self.assertIn(("host-unmount", "host", "/vol/archive.img"), events)
 
@@ -143,8 +147,8 @@ class TestApiLogoff(LogoffTestBase):
             raise RuntimeError("agent socket refused")
 
         self._sign_in()
-        with patch.object(app_module, "_agent_request", broken), \
-             patch.object(app_module, "_host_mount_active", return_value=False):
+        with patch.object(volumes, "agent_request", broken), \
+             patch.object(volumes, "host_mount_active", return_value=False):
             resp = self.client.post("/api/logoff")
         self.assertEqual(resp.status_code, 200)
         self.assertIsNone(auth_store.current_password())
@@ -155,10 +159,10 @@ class TestApiLogoff(LogoffTestBase):
     def test_tells_the_watchdog_not_to_repeat_the_work(self):
         """A manual lockdown must not be re-run (and mislogged as an idle one) when
         the idle clock later runs out."""
-        idle_lock.configure(100, app_module._idle_lock_down, app_module._idle_busy)
+        idle_lock.configure(100, lockdown.idle_lock_down, lockdown.idle_busy)
         self._sign_in()
-        with patch.object(app_module, "_agent_request", self._recorder([])), \
-             patch.object(app_module, "_host_mount_active", return_value=False):
+        with patch.object(volumes, "agent_request", self._recorder([])), \
+             patch.object(volumes, "host_mount_active", return_value=False):
             self.client.post("/api/logoff")
         self.assertTrue(idle_lock._locked_down)
         self.assertFalse(idle_lock.check_now(now=idle_lock._last_activity + 10_000))
@@ -170,8 +174,8 @@ class TestLogoutRoute(LogoffTestBase):
     def test_closes_the_volumes_and_redirects_to_login(self):
         self._sign_in()
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)), \
-             patch.object(app_module, "_host_mount_active", return_value=False):
+        with patch.object(volumes, "agent_request", self._recorder(events)), \
+             patch.object(volumes, "host_mount_active", return_value=False):
             resp = self.client.get("/logout")
 
         self.assertEqual(resp.status_code, 302)
@@ -185,7 +189,7 @@ class TestLogoutRoute(LogoffTestBase):
         self._sign_in()
         self._running_job()
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
+        with patch.object(volumes, "agent_request", self._recorder(events)):
             resp = self.client.get("/logout")
 
         self.assertEqual(resp.status_code, 302)

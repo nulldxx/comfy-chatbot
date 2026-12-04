@@ -2255,7 +2255,7 @@ function autoFaceDetailPayload() {
 // survives the tab closing; this tab renders it exactly like a sequence run.
 //
 // Each step is {kind: 't2i'|'t2v'|'i2v'|'face-detail', prompt, …} (see
-// app._parse_batch_run). Settings are snapshotted now, per kind. Resolves true when the
+// routes.parsers.parse_batch_run). Settings are snapshotted now, per kind. Resolves true when the
 // batch completes, false on cancel/error — so a macro awaiting a command waits for it.
 function runBatchJob(steps) {
   if (!steps.length) return Promise.resolve(false);

@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app as app_module
+import config
+from services import volumes
 import auth_store
 import agent_client
 from app import app
@@ -66,22 +67,22 @@ class TestLazyOutputMount(unittest.TestCase):
         auth_store.save_password_hash("livepass1")
         auth_store.set_session_password("livepass1")
 
-        self._orig_output = app_module.OUTPUT_VOLUME
-        self._orig_images = app_module.IMAGES_DIR
-        self._orig_secret = app_module.SECRET_KEY
-        self._orig_fscheck = app_module.OUTPUT_FSCHECK_RESULT
-        app_module.OUTPUT_VOLUME = str(Path(self.tmp.name) / "out.img")
-        app_module.IMAGES_DIR = self.images_dir
-        app_module.SECRET_KEY = "sk"
-        app_module.OUTPUT_FSCHECK_RESULT = Path(self.tmp.name) / "fscheck.json"
+        self._orig_output = config.OUTPUT_VOLUME
+        self._orig_images = config.IMAGES_DIR
+        self._orig_secret = config.SECRET_KEY
+        self._orig_fscheck = config.OUTPUT_FSCHECK_RESULT
+        config.OUTPUT_VOLUME = str(Path(self.tmp.name) / "out.img")
+        config.IMAGES_DIR = self.images_dir
+        config.SECRET_KEY = "sk"
+        config.OUTPUT_FSCHECK_RESULT = Path(self.tmp.name) / "fscheck.json"
 
     def tearDown(self):
         auth_store.AUTH_FILE = self._orig_auth_file
         auth_store.clear_session_password()
-        app_module.OUTPUT_VOLUME = self._orig_output
-        app_module.IMAGES_DIR = self._orig_images
-        app_module.SECRET_KEY = self._orig_secret
-        app_module.OUTPUT_FSCHECK_RESULT = self._orig_fscheck
+        config.OUTPUT_VOLUME = self._orig_output
+        config.IMAGES_DIR = self._orig_images
+        config.SECRET_KEY = self._orig_secret
+        config.OUTPUT_FSCHECK_RESULT = self._orig_fscheck
         self.tmp.cleanup()
 
     def _recorder(self, events):
@@ -89,7 +90,7 @@ class TestLazyOutputMount(unittest.TestCase):
             events.append(payload.get("action"))
             if payload.get("action") == "mount":
                 # Real agent drops the marker at the volume root (IMAGES_DIR) on mount.
-                (self.images_dir / app_module.OUTPUT_MARKER).write_text("x")
+                (self.images_dir / config.OUTPUT_MARKER).write_text("x")
             if payload.get("action") == "fsck":
                 return {"ok": True, "clean": True}
             return {"ok": True}
@@ -97,15 +98,15 @@ class TestLazyOutputMount(unittest.TestCase):
 
     def test_mounts_and_writes_fscheck_result(self):
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
-            app_module._lazy_output_check_and_mount()
+        with patch.object(volumes, "agent_request", self._recorder(events)):
+            volumes.lazy_output_check_and_mount()
         # It fscks (unmounted) then mounts, and the marker is now visible.
         self.assertIn("fsck", events)
         self.assertIn("mount", events)
         self.assertLess(events.index("fsck"), events.index("mount"))
-        self.assertTrue(app_module._output_already_mounted())
+        self.assertTrue(volumes.output_already_mounted())
         # The output fscheck result was recorded for /api/fscheck to surface.
-        self.assertTrue(app_module.OUTPUT_FSCHECK_RESULT.exists())
+        self.assertTrue(config.OUTPUT_FSCHECK_RESULT.exists())
 
     def test_uses_derived_passphrase(self):
         from crypto_key import derive_passphrase
@@ -114,19 +115,19 @@ class TestLazyOutputMount(unittest.TestCase):
         def fake(payload, timeout=120.0):
             if payload.get("action") == "mount":
                 seen["pw"] = payload.get("password")
-                (self.images_dir / app_module.OUTPUT_MARKER).write_text("x")
+                (self.images_dir / config.OUTPUT_MARKER).write_text("x")
             return {"ok": True, "clean": True}
 
-        with patch.object(app_module, "_agent_request", fake):
-            app_module._lazy_output_check_and_mount()
+        with patch.object(volumes, "agent_request", fake):
+            volumes.lazy_output_check_and_mount()
         self.assertEqual(seen["pw"], derive_passphrase("sk", "livepass1"))
 
     def test_idempotent_when_already_mounted(self):
         # Marker already present -> already mounted -> no agent calls.
-        (self.images_dir / app_module.OUTPUT_MARKER).write_text("x")
+        (self.images_dir / config.OUTPUT_MARKER).write_text("x")
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
-            app_module._lazy_output_check_and_mount()
+        with patch.object(volumes, "agent_request", self._recorder(events)):
+            volumes.lazy_output_check_and_mount()
         self.assertEqual(events, [])
 
     def test_noop_when_no_password_set(self):
@@ -134,8 +135,8 @@ class TestLazyOutputMount(unittest.TestCase):
         # Delete the hash file so password_is_set() is False.
         Path(auth_store.AUTH_FILE).unlink()
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
-            app_module._lazy_output_check_and_mount()
+        with patch.object(volumes, "agent_request", self._recorder(events)):
+            volumes.lazy_output_check_and_mount()
         self.assertEqual(events, [])
 
 
@@ -146,21 +147,21 @@ class TestLoginPrimesPassword(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self._orig_auth_file = auth_store.AUTH_FILE
         self._orig_pw = auth_store.PASSWORD
-        self._orig_user = app_module.USERNAME
+        self._orig_user = config.USERNAME
         auth_store.AUTH_FILE = Path(self.tmp.name) / ".auth.json"
         auth_store.PASSWORD = "bootpass1"
-        app_module.USERNAME = "user"
+        config.USERNAME = "user"
         auth_store.clear_session_password()
 
     def tearDown(self):
         auth_store.AUTH_FILE = self._orig_auth_file
         auth_store.PASSWORD = self._orig_pw
-        app_module.USERNAME = self._orig_user
+        config.USERNAME = self._orig_user
         auth_store.clear_session_password()
         self.tmp.cleanup()
 
     def test_login_sets_in_memory_password_and_triggers_mount(self):
-        with patch.object(app_module, "_start_lazy_output_mount") as start:
+        with patch.object(volumes, "start_lazy_output_mount") as start:
             r = self.client.post("/login", data={"username": "user", "password": "bootpass1"})
         self.assertEqual(r.status_code, 302)
         self.assertEqual(auth_store.current_password(), "bootpass1")

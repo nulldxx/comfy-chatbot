@@ -118,12 +118,12 @@ DEFAULTS = {
 log = logging.getLogger("archive-agent")
 
 # Marker file written at the volume root on mount; the container verifies it
-# exists before deleting any originals. Keep in sync with app.py ARCHIVE_MARKER.
+# exists before deleting any originals. Keep in sync with config.py ARCHIVE_MARKER.
 MARKER_NAME = ".comfy-archive"
 
 # Upper bound for a single e2fsck run (the fsck action). A dirty 20G ext4 volume
 # checks+repairs in well under a minute on a Pi 5; 15 min is a generous ceiling.
-# The client side (app.py FSCK_TIMEOUT / agent_client) must wait LONGER than this
+# The client side (config.py FSCK_TIMEOUT / agent_client) must wait LONGER than this
 # so the agent returns its result before the client's socket read gives up.
 E2FSCK_TIMEOUT_SECONDS = 900
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent_client — talk to the host archive-agent over its Unix socket.
 
-Used both by app.py (the /archive-* mount/unmount flow) and by the container
+Used both by the app (the /archive-* mount/unmount flow) and by the container
 entrypoint (create + mount the encrypted output volume on start, unmount it on
 stop). Stdlib only, so it runs unchanged in the slim runtime image.
 
@@ -24,7 +24,7 @@ import time
 import socket
 
 # Marker file the agent drops at the volume root on mount. Kept in sync with
-# MARKER_NAME in packaging/agent/archive-agent and ARCHIVE_MARKER in app.py.
+# MARKER_NAME in packaging/agent/archive-agent and ARCHIVE_MARKER in config.py.
 MARKER_NAME = ".comfy-archive"
 
 
@@ -62,7 +62,7 @@ def _password_deferred():
     """True once a UI login password has been set. When it is, the encrypted volumes
     are keyed on a password-derived passphrase (see crypto_key) that isn't available
     at startup, so the entrypoint must NOT auto-mount/-check the output volume — it is
-    deferred to the app's first-login flow (app._lazy_output_check_and_mount). The
+    deferred to the app's first-login flow (services.volumes.lazy_output_check_and_mount). The
     login-hash file lives on the unencrypted workflows mount, readable at startup."""
     try:
         import auth_store

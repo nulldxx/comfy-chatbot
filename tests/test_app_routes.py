@@ -18,7 +18,15 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app as app_module
+from routes import archive
+import catalogue
+import config
+import flask
+import generation_service
+from routes import parsers
+import profanity
+import server_status
+from routes import settings
 import image_store as image_store_module
 import persistence as persistence_module
 import seed_store as seed_store_module
@@ -42,9 +50,9 @@ class _AppFixture(unittest.TestCase):
         self.images_dir.mkdir()
         self.references_dir = self.images_dir / ".references"
         self.references_dir.mkdir()
-        self._patcher_images = patch.object(app_module, "IMAGES_DIR", self.images_dir)
+        self._patcher_images = patch.object(config, "IMAGES_DIR", self.images_dir)
         self._patcher_images.start()
-        self._patcher_refs = patch.object(app_module, "REFERENCES_DIR", self.references_dir)
+        self._patcher_refs = patch.object(config, "REFERENCES_DIR", self.references_dir)
         self._patcher_refs.start()
         self._patcher_refs_store = patch.object(
             image_store_module, "REFERENCES_DIR", self.references_dir
@@ -117,7 +125,7 @@ class TestCatalogueEndpoints(_AppFixture):
                 "1": {"class_type": "UNETLoader",
                       "inputs": {"unet_name": "a_int8.safetensors, a_fp16.safetensors"}},
             }))
-            with patch.dict(app_module.WORKFLOW_KIND_DIRS, {"image2video": base}):
+            with patch.dict(config.WORKFLOW_KIND_DIRS, {"image2video": base}):
                 resp = self.client.get("/api/workflow-variants/image2video/wf")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["variants"], ["a_int8", "a_fp16"])
@@ -128,7 +136,7 @@ class TestCatalogueEndpoints(_AppFixture):
 
     def test_api_workflow_variants_unknown_workflow_returns_empty(self):
         with tempfile.TemporaryDirectory() as d:
-            with patch.dict(app_module.WORKFLOW_KIND_DIRS, {"image2video": Path(d)}):
+            with patch.dict(config.WORKFLOW_KIND_DIRS, {"image2video": Path(d)}):
                 resp = self.client.get("/api/workflow-variants/image2video/missing")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["variants"], [])
@@ -275,9 +283,10 @@ class TestArchiveMetadata(_SeedStoreFixture):
         super().setUp()
         self.archive_dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.archive_dir, ignore_errors=True)
-        for target, value in (("ARCHIVE_MOUNT_DIR", self.archive_dir),
-                              ("_archive_browse_open", lambda: None)):
-            patcher = patch.object(app_module, target, value)
+        for module, target, value in (
+                (config, "ARCHIVE_MOUNT_DIR", self.archive_dir),
+                (archive, "_archive_browse_open", lambda: None)):
+            patcher = patch.object(module, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -312,8 +321,8 @@ class TestArchiveMetadata(_SeedStoreFixture):
         self.assertIn(resp.status_code, (400, 404))
 
     def test_lease_refusal_passes_through(self):
-        with patch.object(app_module, "_archive_browse_open",
-                          lambda: (app_module.jsonify({"error": "busy"}), 409)):
+        with patch.object(archive, "_archive_browse_open",
+                          lambda: (flask.jsonify({"error": "busy"}), 409)):
             resp = self.client.get("/api/archive-metadata/a.png")
         self.assertEqual(resp.status_code, 409)
 
@@ -326,22 +335,22 @@ class TestArchiveMetadata(_SeedStoreFixture):
 
 class TestParseSeed(unittest.TestCase):
     def test_none_when_absent(self):
-        self.assertEqual(app_module._parse_seed({}), (None, None))
+        self.assertEqual(parsers.parse_seed({}), (None, None))
 
     def test_accepts_string_seed(self):
-        seed, err = app_module._parse_seed({"seed": "18446744073709551615"})
+        seed, err = parsers.parse_seed({"seed": "18446744073709551615"})
         self.assertIsNone(err)
         self.assertEqual(seed, 2**64 - 1)
 
     def test_rejects_out_of_range(self):
         with app.app_context():  # error path builds a jsonify response
-            seed, err = app_module._parse_seed({"seed": 2**64})
+            seed, err = parsers.parse_seed({"seed": 2**64})
         self.assertIsNone(seed)
         self.assertIsNotNone(err)
 
     def test_rejects_non_integer(self):
         with app.app_context():
-            seed, err = app_module._parse_seed({"seed": "abc"})
+            seed, err = parsers.parse_seed({"seed": "abc"})
         self.assertIsNone(seed)
         self.assertIsNotNone(err)
 
@@ -351,7 +360,7 @@ class TestAddServer(_AppFixture):
         super().setUp()
         self.wf_dir = Path(self.tmp) / "workflows"
         self.wf_dir.mkdir()
-        self._wf_patcher = patch.object(app_module, "COMFY_WORKFLOW_DIR", self.wf_dir)
+        self._wf_patcher = patch.object(config, "COMFY_WORKFLOW_DIR", self.wf_dir)
         self._wf_patcher.start()
         # api_add_server reads the existing list through catalogue.
         import catalogue as catalogue_module
@@ -405,7 +414,7 @@ class TestAddServer(_AppFixture):
         self.assertIs(saved[0]["auto_purge"], False)
 
     def test_restore_servers_keeps_bool_auto_purge(self):
-        n = app_module._restore_servers({"servers": [
+        n = settings._restore_servers({"servers": [
             {"name": "a", "host": "a", "port": 1, "os": "unix", "auto_purge": False},
             {"name": "b", "host": "b", "port": 2, "os": "unix", "auto_purge": "no"},
         ]})
@@ -458,7 +467,7 @@ class TestServerAutoPurgeEndpoint(_AppFixture):
         self.assertEqual(resp.status_code, 404)
 
     def test_disable_saves_and_cancels_pending_purge(self):
-        with patch.object(app_module, "cancel_auto_purge") as cancel:
+        with patch.object(generation_service, "cancel_auto_purge") as cancel:
             resp = self._post({"server": "mordor:8000", "enabled": False})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json(), {"server": "mordor:8000", "auto_purge": False})
@@ -468,7 +477,7 @@ class TestServerAutoPurgeEndpoint(_AppFixture):
         cancel.assert_called_once_with("mordor:8000")
 
     def test_enable_does_not_cancel(self):
-        with patch.object(app_module, "cancel_auto_purge") as cancel:
+        with patch.object(generation_service, "cancel_auto_purge") as cancel:
             resp = self._post({"server": "10.0.0.9:8188", "enabled": True})
         self.assertEqual(resp.status_code, 200)
         cancel.assert_not_called()
@@ -481,7 +490,7 @@ class TestServerStatusEndpoints(_AppFixture):
     error-to-status-code mapping."""
 
     def _with_catalogue(self):
-        return patch.object(app_module, "server_catalogue_with_default",
+        return patch.object(catalogue, "server_catalogue_with_default",
                             return_value=list(_CATALOGUE))
 
     def test_status_probes_every_catalogue_server(self):
@@ -493,21 +502,21 @@ class TestServerStatusEndpoints(_AppFixture):
                       "uptime_seconds": 8040.0, "changed": False, "error": None}},
         ]
         with self._with_catalogue(), \
-             patch.object(app_module.server_status, "probe_all",
+             patch.object(server_status, "probe_all",
                           return_value=probed) as probe_all:
             resp = self.client.get("/api/server-status")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
         self.assertEqual(data["servers"], probed)
-        self.assertEqual(data["tray_port"], app_module.COMFY_TRAY_PORT)
+        self.assertEqual(data["tray_port"], config.COMFY_TRAY_PORT)
         self.assertEqual(probe_all.call_args[0][0], _CATALOGUE)
 
     def test_power_start_reaches_the_right_host(self):
         status = {"reachable": True, "running": True, "pid": 1, "port": 8000,
                   "uptime_seconds": 0.1, "changed": True, "error": None}
         with self._with_catalogue(), \
-             patch.object(app_module.server_status, "tray_power",
+             patch.object(server_status, "tray_power",
                           return_value=status) as power:
             resp = self.client.post("/api/server-power",
                                     json={"server": "mordor:8000", "action": "start"})
@@ -519,7 +528,7 @@ class TestServerStatusEndpoints(_AppFixture):
 
     def test_power_stop_is_accepted(self):
         with self._with_catalogue(), \
-             patch.object(app_module.server_status, "tray_power",
+             patch.object(server_status, "tray_power",
                           return_value={"reachable": True, "running": False,
                                         "changed": True}) as power:
             resp = self.client.post("/api/server-power",
@@ -529,7 +538,7 @@ class TestServerStatusEndpoints(_AppFixture):
 
     def test_bad_action_is_400(self):
         with self._with_catalogue(), \
-             patch.object(app_module.server_status, "tray_power") as power:
+             patch.object(server_status, "tray_power") as power:
             resp = self.client.post("/api/server-power",
                                     json={"server": "mordor:8000", "action": "restart"})
         self.assertEqual(resp.status_code, 400)
@@ -539,7 +548,7 @@ class TestServerStatusEndpoints(_AppFixture):
         """The SSRF guard: this route can spawn a process on the far end, so it
         only ever posts to a host the catalogue names."""
         with self._with_catalogue(), \
-             patch.object(app_module.server_status, "tray_power") as power:
+             patch.object(server_status, "tray_power") as power:
             resp = self.client.post("/api/server-power",
                                     json={"server": "evil.example:80", "action": "start"})
         self.assertEqual(resp.status_code, 404)
@@ -547,7 +556,7 @@ class TestServerStatusEndpoints(_AppFixture):
 
     def test_right_host_wrong_port_is_still_rejected(self):
         with self._with_catalogue(), \
-             patch.object(app_module.server_status, "tray_power") as power:
+             patch.object(server_status, "tray_power") as power:
             resp = self.client.post("/api/server-power",
                                     json={"server": "mordor:22", "action": "start"})
         self.assertEqual(resp.status_code, 404)
@@ -555,8 +564,8 @@ class TestServerStatusEndpoints(_AppFixture):
 
     def test_tray_failure_is_502_carrying_its_message(self):
         with self._with_catalogue(), \
-             patch.object(app_module.server_status, "tray_power",
-                          side_effect=app_module.server_status.TrayError(
+             patch.object(server_status, "tray_power",
+                          side_effect=server_status.TrayError(
                               "ComfyUI folder not found")):
             resp = self.client.post("/api/server-power",
                                     json={"server": "mordor:8000", "action": "start"})
@@ -960,12 +969,11 @@ class TestCompositeVideos(_AppFixture):
 class TestGenerateValidation(_AppFixture):
     def setUp(self):
         super().setUp()
-        self._gen_patcher = patch(
-            "app.start_generation_job", return_value="fake-job-id"
+        self._gen_patcher = patch("generation_service.start_generation_job", return_value="fake-job-id"
         )
         self._gen_patcher.start()
         # Disable output-volume guard
-        self._vol_patcher = patch.object(app_module, "OUTPUT_VOLUME", "")
+        self._vol_patcher = patch.object(config, "OUTPUT_VOLUME", "")
         self._vol_patcher.start()
         self._vol_patcher2 = patch.object(image_store_module, "OUTPUT_VOLUME", "")
         self._vol_patcher2.start()
@@ -1008,9 +1016,9 @@ class TestParseDenoise(_AppFixture):
     def setUp(self):
         super().setUp()
         self._img = self._make_image("src.png")
-        self._gen_patcher = patch("app.start_generation_job", return_value="j")
+        self._gen_patcher = patch("generation_service.start_generation_job", return_value="j")
         self._gen_patcher.start()
-        self._vol_patcher = patch.object(app_module, "OUTPUT_VOLUME", "")
+        self._vol_patcher = patch.object(config, "OUTPUT_VOLUME", "")
         self._vol_patcher.start()
         self._vol_patcher2 = patch.object(image_store_module, "OUTPUT_VOLUME", "")
         self._vol_patcher2.start()
@@ -1054,9 +1062,9 @@ class TestImage2VideoSettings(_AppFixture):
     def setUp(self):
         super().setUp()
         self._img = self._make_image("src.png")
-        self._gen_patcher = patch("app.start_generation_job", return_value="j")
+        self._gen_patcher = patch("generation_service.start_generation_job", return_value="j")
         self._gen = self._gen_patcher.start()
-        self._vol_patcher = patch.object(app_module, "OUTPUT_VOLUME", "")
+        self._vol_patcher = patch.object(config, "OUTPUT_VOLUME", "")
         self._vol_patcher.start()
         self._vol_patcher2 = patch.object(image_store_module, "OUTPUT_VOLUME", "")
         self._vol_patcher2.start()
@@ -1181,9 +1189,9 @@ class TestText2Video(_AppFixture):
 
     def setUp(self):
         super().setUp()
-        self._gen_patcher = patch("app.start_generation_job", return_value="j")
+        self._gen_patcher = patch("generation_service.start_generation_job", return_value="j")
         self._gen = self._gen_patcher.start()
-        self._vol_patcher = patch.object(app_module, "OUTPUT_VOLUME", "")
+        self._vol_patcher = patch.object(config, "OUTPUT_VOLUME", "")
         self._vol_patcher.start()
         self._vol_patcher2 = patch.object(image_store_module, "OUTPUT_VOLUME", "")
         self._vol_patcher2.start()
@@ -1211,7 +1219,7 @@ class TestText2Video(_AppFixture):
         self.assertEqual(resp.status_code, 200)
         (request,), _ = self._gen.call_args
         self.assertEqual(request.prompt, "a cat in neon rain")
-        self.assertEqual(request.workflow_dir, app_module.COMFY_TEXT2VIDEO_DIR)
+        self.assertEqual(request.workflow_dir, config.COMFY_TEXT2VIDEO_DIR)
         self.assertEqual(request.video.duration, 5.0)
         self.assertEqual(request.video.frames, 125)
         self.assertEqual(request.video.fps, 25)
@@ -1398,7 +1406,7 @@ class TestSequenceRunRoute(_AppFixture):
     def setUp(self):
         super().setUp()
         self._job_patcher = patch.object(
-            app_module, "start_sequence_run_job", return_value="run-job-id"
+            generation_service, "start_sequence_run_job", return_value="run-job-id"
         )
         self._job = self._job_patcher.start()
 
@@ -1528,25 +1536,25 @@ class TestSequenceRunRoute(_AppFixture):
 
     def test_profanity_in_master_prompt_returns_400(self):
         # The master prompt is posted verbatim to Grok, so PROFANITY_FILTER guards it.
-        app_module.profanity.configure("damn,blast")
+        profanity.configure("damn,blast")
         try:
             resp = self.client.post("/api/sequence-run", json={
                 "prompt": "a damn cat", "recordingName": "r",
             })
         finally:
-            app_module.profanity.configure("")
+            profanity.configure("")
         self.assertEqual(resp.status_code, 400)
         self.assertIn("damn", resp.get_json()["error"])
         self._job.assert_not_called()
 
     def test_clean_prompt_passes_the_filter(self):
-        app_module.profanity.configure("damn,blast")
+        profanity.configure("damn,blast")
         try:
             resp = self.client.post("/api/sequence-run", json={
                 "prompt": "a cat", "recordingName": "r",
             })
         finally:
-            app_module.profanity.configure("")
+            profanity.configure("")
         self.assertEqual(resp.status_code, 200)
         self._job.assert_called_once()
 

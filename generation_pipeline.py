@@ -55,7 +55,7 @@ class VideoSpec:
 
     @classmethod
     def from_settings(cls, settings):
-        """From a parsed video-settings dict (app._parse_video_settings' keys)."""
+        """From a parsed video-settings dict (routes.parsers.parse_video_settings' keys)."""
         return cls(settings.get("duration"), settings.get("frames"), settings.get("fps"),
                    settings.get("video_width"), settings.get("video_height"))
 

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app as app_module
+import config
 import image_store as image_store_module
 import persistence as persistence_module
 import prompt_store
@@ -37,11 +37,11 @@ class _Fixture(unittest.TestCase):
         self.file = self.tmp / ".prompts.xml"
         self._patchers = [
             patch.object(prompt_store, "PROMPTS_FILE", self.file),
-            patch.object(app_module, "IMAGES_DIR", self.tmp),
+            patch.object(config, "IMAGES_DIR", self.tmp),
             patch.object(image_store_module, "IMAGES_DIR", self.tmp),
             patch.object(persistence_module, "IMAGES_DIR", self.tmp),
             # Encryption off: storage counts as ready.
-            patch.object(app_module, "OUTPUT_VOLUME", ""),
+            patch.object(config, "OUTPUT_VOLUME", ""),
             patch.object(image_store_module, "OUTPUT_VOLUME", ""),
         ]
         for p in self._patchers:
@@ -161,7 +161,7 @@ class TestRoutes(_Fixture):
 
     def test_503_while_storage_unmounted(self):
         self._auth()
-        with patch.object(app_module, "OUTPUT_VOLUME", "/host/output.luks"), \
+        with patch.object(config, "OUTPUT_VOLUME", "/host/output.luks"), \
              patch.object(image_store_module, "OUTPUT_VOLUME", "/host/output.luks"):
             self.assertEqual(self.client.get("/api/prompts").status_code, 503)
             resp = self.client.put("/api/prompts", json={"xml": EXAMPLE, "base_revision": "x"})

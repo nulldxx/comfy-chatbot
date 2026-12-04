@@ -8,7 +8,7 @@ volume decrypted and mounted and a valid session cookie in the browser.
 
 Here we keep a single "last activity" timestamp and a watchdog thread. After
 ``timeout`` seconds with no activity and nothing running, the registered ``on_idle``
-callback fires; app.py uses it to close the volumes, forget the password and
+callback fires; services.lockdown uses it to close the volumes, forget the password and
 invalidate every outstanding session cookie.
 
 Design notes:
@@ -92,7 +92,7 @@ def ensure_started():
 def note_locked_down():
     """Record that something else has already re-locked the appliance.
 
-    Called by app.py when a user asks for the lockdown explicitly (/logoff) rather
+    Called by services.lockdown when a user asks for the lockdown explicitly (/logoff) rather
     than waiting for the timeout. Without it the watchdog would still fire once the
     clock ran out and repeat work that is already done — harmless (unmounting an
     unmounted volume, clearing a cleared password) but it logs a misleading "idle

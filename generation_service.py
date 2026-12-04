@@ -1037,7 +1037,7 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
     Each shot is up to three ComfyUI stages: generate the still; face-detail it in
     place when ``auto["face"]`` is set (/face-detail-auto); then, for a /video-sequence
     with ``auto["video"]`` set (/video-sequence-auto), image2video the result. See
-    app._parse_sequence_auto for the shape of ``auto``.
+    routes.parsers.parse_sequence_auto for the shape of ``auto``.
     """
     with jobs_lock:
         session = jobs[job_id]["session"]
@@ -1198,7 +1198,7 @@ def _start_run_job(target, args, *, kind, recording_name, server, workflow_name,
 # instead. Same guarantees as a sequence run: the chain survives the tab closing and
 # every result is recorded into the chat session from this thread.
 #
-# Steps arrive fully resolved by app._parse_batch_run: workflow + workflow_dir, input
+# Steps arrive fully resolved by routes.parsers.parse_batch_run: workflow + workflow_dir, input
 # image Paths, and the user-facing prompt. Only the auto face-detail pass on a t2i
 # step builds its prompt here, since its image doesn't exist until the step runs.
 
@@ -1226,7 +1226,7 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
     ``settings`` carries server/server_os, the per-kind setting blocks ("t2i", "video",
     "face") and "record" (the JSON-safe snapshot persisted with the session). ``seed``
     pins the first primary (t2i/t2v/i2v) step, as a /getseed on the first run would.
-    See app._parse_batch_run for the step shapes.
+    See routes.parsers.parse_batch_run for the step shapes.
     """
     t2i = settings.get("t2i") or {}
     video = settings.get("video") or {}
@@ -1324,7 +1324,7 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
                     run.record(url, step.get("source_prompt") or "", step.get("video_meta"),
                                i, total, message_prompt=prompt, stage=stage)
 
-            else:  # validated in app._parse_batch_run; defensive only
+            else:  # validated in routes.parsers.parse_batch_run; defensive only
                 raise ValueError(f"Unknown batch step kind: {kind}")
 
         run.finish("done", batch=True)

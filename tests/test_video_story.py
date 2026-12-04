@@ -11,7 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import grok
 from grok import GrokError, _parse_video_story, generate_video_story
 
-import app as app_module
+import generation_service
+import profanity
 from app import app
 
 
@@ -139,7 +140,7 @@ class TestVideoStoryEndpoint(unittest.TestCase):
             return "job-1"
 
         items = [{"description": "d", "soundscape": "s", "music": "N/A"}]
-        with patch.object(app_module, "start_background_job", side_effect=fake_start), \
+        with patch.object(generation_service, "start_background_job", side_effect=fake_start), \
                 patch.object(grok, "generate_video_story", return_value=items) as gen:
             r = self._post({"prompt": "a story", "count": 3, "clip_seconds": 4})
             self.assertEqual(r.status_code, 200)
@@ -159,7 +160,7 @@ class TestVideoStoryEndpoint(unittest.TestCase):
 
         items = [{"description": "A bird flies; the bird lands",
                   "soundscape": "Bird song", "music": "N/A"}]
-        with patch.object(app_module, "start_background_job", side_effect=fake_start), \
+        with patch.object(generation_service, "start_background_job", side_effect=fake_start), \
                 patch.object(grok, "generate_video_story", return_value=items):
             r = self._post({"prompt": "a story", "count": 1, "clip_seconds": 4,
                             "replacements": [["bird", "dog"]]})
@@ -172,29 +173,29 @@ class TestVideoStoryEndpoint(unittest.TestCase):
     def test_profanity_in_master_prompt_returns_400(self):
         # The master prompt is posted verbatim to Grok, so PROFANITY_FILTER guards it
         # here exactly as it does for /sequence and /video-sequence.
-        app_module.profanity.configure("damn,blast")
+        profanity.configure("damn,blast")
         try:
             # A return value, so a regression fails the assertions below rather
             # than erroring on an unserialisable MagicMock job id.
-            with patch.object(app_module, "start_background_job",
+            with patch.object(generation_service, "start_background_job",
                               return_value="job-1") as start, \
                     patch.object(grok, "generate_video_story") as gen:
                 r = self._post({"prompt": "a damn story", "count": 3})
         finally:
-            app_module.profanity.configure("")
+            profanity.configure("")
         self.assertEqual(r.status_code, 400)
         self.assertIn("damn", r.get_json()["error"])
         start.assert_not_called()
         gen.assert_not_called()
 
     def test_clean_prompt_passes_the_filter(self):
-        app_module.profanity.configure("damn,blast")
+        profanity.configure("damn,blast")
         try:
-            with patch.object(app_module, "start_background_job",
+            with patch.object(generation_service, "start_background_job",
                               return_value="job-1") as start:
                 r = self._post({"prompt": "a story", "count": 3})
         finally:
-            app_module.profanity.configure("")
+            profanity.configure("")
         self.assertEqual(r.status_code, 200)
         start.assert_called_once()
 

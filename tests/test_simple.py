@@ -6,6 +6,8 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import app
+from services import auth_state
+import config
 
 
 class TestComfyChatbot(unittest.TestCase):
@@ -143,8 +145,7 @@ class TestComfyChatbot(unittest.TestCase):
         # /logout now performs a full lockdown, which bumps the process-global auth
         # epoch. Restore it, or every other test's forged session (which carries no
         # epoch key, and so defaults to 0) is revoked for the rest of the run.
-        import app as app_module
-        original_epoch = app_module._auth_epoch
+        original_epoch = auth_state._auth_epoch
         try:
             with self.client.session_transaction() as sess:
                 sess['authenticated'] = True
@@ -155,7 +156,7 @@ class TestComfyChatbot(unittest.TestCase):
             self.assertEqual(response.status_code, 302)
             self.assertIn('/login', response.location)
         finally:
-            app_module._auth_epoch = original_epoch
+            auth_state._auth_epoch = original_epoch
 
     def test_requests_module_available(self):
         import requests
@@ -287,16 +288,15 @@ class TestSettingsRestore(unittest.TestCase):
         import tempfile
         import zipfile
         from pathlib import Path
-        import app as app_module
         import persistence
 
         macros_path = persistence.macros_file()
         aliases_path = persistence.aliases_file()
         orig_macros = macros_path.read_text() if macros_path.is_file() else None
         orig_aliases = aliases_path.read_text() if aliases_path.is_file() else None
-        orig_wf = app_module.COMFY_WORKFLOW_DIR
+        orig_wf = config.COMFY_WORKFLOW_DIR
         tmp = tempfile.mkdtemp()
-        app_module.COMFY_WORKFLOW_DIR = Path(tmp)
+        config.COMFY_WORKFLOW_DIR = Path(tmp)
         session_created = None
         try:
             buf = io.BytesIO()
@@ -323,7 +323,7 @@ class TestSettingsRestore(unittest.TestCase):
             self.assertTrue((Path(tmp) / 'servers.json').is_file())
             self.assertTrue(session_created.is_file())
         finally:
-            app_module.COMFY_WORKFLOW_DIR = orig_wf
+            config.COMFY_WORKFLOW_DIR = orig_wf
             shutil.rmtree(tmp, ignore_errors=True)
             if session_created and session_created.is_file():
                 session_created.unlink()

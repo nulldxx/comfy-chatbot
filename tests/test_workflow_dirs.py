@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app
+import catalogue
+import config
 import generation_service
 from generation_pipeline import GenerationRequest
 
@@ -22,12 +23,12 @@ class TestListWorkflowNames(unittest.TestCase):
             (base / "flux" / "standard.json").write_text("{}")
             (base / "flux" / "turbo.json").write_text("{}")
 
-            names = app.list_workflow_names(base)
+            names = catalogue.list_workflow_names(base)
 
         self.assertEqual(names, ["flux/standard", "flux/turbo", "top"])
 
     def test_missing_dir_returns_empty(self):
-        self.assertEqual(app.list_workflow_names(Path("/no/such/dir")), [])
+        self.assertEqual(catalogue.list_workflow_names(Path("/no/such/dir")), [])
 
 
 class TestRunGenerationTraversalGuard(unittest.TestCase):
@@ -89,7 +90,7 @@ class TestRunGenerationTraversalGuard(unittest.TestCase):
 
 class TestText2VideoWiring(unittest.TestCase):
     def test_dir_sits_under_workflow_dir(self):
-        self.assertEqual(app.COMFY_TEXT2VIDEO_DIR, app.COMFY_WORKFLOW_DIR / "text2video")
+        self.assertEqual(config.COMFY_TEXT2VIDEO_DIR, config.COMFY_WORKFLOW_DIR / "text2video")
 
     def test_listing_reads_that_dir(self):
         import catalogue
@@ -99,7 +100,7 @@ class TestText2VideoWiring(unittest.TestCase):
             (base / "ltx").mkdir()
             (base / "ltx" / "ref-t2v.json").write_text("{}")
             with patch.object(catalogue, "COMFY_TEXT2VIDEO_DIR", base):
-                self.assertEqual(app.list_text2video_workflows(),
+                self.assertEqual(catalogue.list_text2video_workflows(),
                                  ["ltx/ref-t2v", "minimax-h3-t2v"])
 
 
@@ -107,13 +108,13 @@ class TestImage2ImageWiring(unittest.TestCase):
     def test_listing_resolves_under_workflow_dir(self):
         # list_image2image_workflows() reads the image2image/ subdir using the
         # same recursive name listing as the other families.
-        self.assertEqual(app.COMFY_IMAGE2IMAGE_DIR, app.COMFY_WORKFLOW_DIR / "image2image")
+        self.assertEqual(config.COMFY_IMAGE2IMAGE_DIR, config.COMFY_WORKFLOW_DIR / "image2image")
 
     def test_listing_finds_nested_names(self):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
             (base / "zit-i2i.json").write_text("{}")
-            self.assertEqual(app.list_workflow_names(base), ["zit-i2i"])
+            self.assertEqual(catalogue.list_workflow_names(base), ["zit-i2i"])
 
 
 if __name__ == "__main__":
