@@ -152,8 +152,6 @@ export const sessionCommands = [
     help: 'push a snapshot of all generation settings (workflows, resolution, denoise, video settings, override prompts, replacements) onto an in-memory stack; pair with <code>/settings-restore</code> to bracket a macro so it leaves settings unchanged',
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
-      addMessage('user', escapeHtml(raw), raw);
       state.settingsStack.push({
         workflow:                  state.currentWorkflow,
         faceWorkflow:              state.currentFaceWorkflow,
@@ -199,8 +197,6 @@ export const sessionCommands = [
     args: '',
     help: 'pop and reapply the most recent <code>/settings-save</code> snapshot; warns if the stack is empty; stack-based so nested macros work correctly without cross-contaminating each other',
     run({ raw, deps }) {
-      addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       addMessage('user', escapeHtml(raw), raw);
       if (!state.settingsStack.length) {
         addMessage('bot', '<span style="color:var(--danger)">⚠ Nothing to restore — settings stack is empty.</span>');

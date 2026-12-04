@@ -34,11 +34,14 @@ also smoke-tested in headless Chromium.
 * `/help` now lists `/getseed-reset` and `/change-password`, which it had missed.
 * `/help` and autocomplete are sorted by name.
 
+## Duplicate echo, fixed afterwards
+
+The old chain had a shared echo partway down, and the sixteen commands below it that
+also echoed for themselves showed the user's line twice. The move kept that, so the
+comparison above stayed exact; a following commit removed the extra echo.
+
 ## Left alone
 
-* Some commands still echo the user's line twice. The old chain had a shared echo
-  partway down, and commands below it that echoed for themselves got two. The move
-  kept this; the entries are marked *Echoed twice*.
 * The long settings editors (`/video-settings`, `/image-settings`) are still single
   handlers. Session settings repetition is #12; shared fetch handling is #17.
 

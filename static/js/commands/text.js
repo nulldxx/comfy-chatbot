@@ -29,9 +29,7 @@ export const textCommands = [
     notes: 'e.g. <code>/alias-create prophoto "Professional Photo, Medium format look"</code> &nbsp;·&nbsp; quotes are optional',
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       const argStr = raw.slice('/alias-create'.length).trim();
-      addMessage('user', escapeHtml(raw), raw);
       if (!argStr) {
         addMessage('bot', 'Usage: <code>/alias-create &lt;word&gt; &lt;expansion&gt;</code><br>' +
           'e.g. <code>/alias-create prophoto "Professional Photo, Medium format look"</code><br>' +
@@ -82,8 +80,6 @@ export const textCommands = [
     args: '',
     help: 'list all defined aliases',
     run({ raw }) {
-      addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       addMessage('user', escapeHtml(raw), raw);
       const entries = Object.entries(state.ALIASES).sort(([a], [b]) => a.localeCompare(b));
       if (!entries.length) {
@@ -153,8 +149,6 @@ export const textCommands = [
     notes: 'invoke the macro later by typing <code>#name</code> — e.g. <code>/macro-create warmup</code> then <code>#warmup</code><br>re-run <code>/macro-create name</code> to edit an existing macro',
     run({ raw, parts }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
-      addMessage('user', escapeHtml(raw), raw);
       const macroName = parts[1];
       if (!macroName) {
         addMessage('bot', 'Usage: <code>/macro-create &lt;name&gt;</code> — opens an editor to define the macro steps.<br>' +
@@ -177,8 +171,6 @@ export const textCommands = [
     args: '',
     help: 'list all defined macros with a delete button for each',
     run({ raw }) {
-      addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       addMessage('user', escapeHtml(raw), raw);
       const entries = Object.entries(state.MACROS).sort(([a], [b]) => a.localeCompare(b));
       if (!entries.length) {
@@ -345,8 +337,6 @@ export const textCommands = [
     help: 'choose a default macro for the 🤖 button on images — clicking 🤖 runs that macro with the image URL substituted for <code>&lt;PARAM&gt;</code>',
     notes: 'pass a name (e.g. <code>/macro-set-default warmup</code>) to set it directly without the picker',
     run({ raw, parts }) {
-      addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       addMessage('user', escapeHtml(raw), raw);
       const entries = Object.entries(state.MACROS).sort(([a], [b]) => a.localeCompare(b));
       if (!entries.length) {

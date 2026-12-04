@@ -409,8 +409,6 @@ export const workflowsCommands = [
     help: 'table of every workflow type and its current selection; click a row to switch it inline',
     run({ raw, deps }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
-      addMessage('user', escapeHtml(raw), raw);
       renderWorkflowsTable(deps);
     },
   },
@@ -422,10 +420,8 @@ export const workflowsCommands = [
     help: 'choose an image generation workflow template (no arg = picker)',
     run({ raw, deps }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       const wfArg = raw.slice('/t2i-workflow'.length).trim();
       if (wfArg) {
-        addMessage('user', escapeHtml(raw), raw);
         state.currentWorkflow = wfArg;
         deps.updateHeaderStatus();
         addMessage('bot', `Workflow set to <strong style="color:var(--neon)">${escapeHtml(wfArg)}</strong>`);
@@ -450,8 +446,6 @@ export const workflowsCommands = [
     help: 'reset the main generation workflow to its default',
     run({ raw, deps }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
-      addMessage('user', escapeHtml(raw), raw);
       state.currentWorkflow = null;
       deps.updateHeaderStatus();
       addMessage('bot', 'Workflow reset to default.');
@@ -465,10 +459,8 @@ export const workflowsCommands = [
     help: 'choose which face-detailer workflow the face icons use (no arg = picker)',
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       const wfArg = raw.slice('/face-detail-workflow'.length).trim();
       if (wfArg) {
-        addMessage('user', escapeHtml(raw), raw);
         state.currentFaceWorkflow = wfArg;
         addMessage('bot', `Face-detailer workflow set to <strong style="color:var(--neon)">${escapeHtml(wfArg)}</strong>`);
         return;
@@ -492,8 +484,6 @@ export const workflowsCommands = [
     args: '',
     help: 'reset the face-detailer workflow to its default',
     run({ raw }) {
-      addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       addMessage('user', escapeHtml(raw), raw);
       state.currentFaceWorkflow = null;
       addMessage('bot', 'Face-detailer workflow reset to default.');

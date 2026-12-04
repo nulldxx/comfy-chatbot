@@ -179,8 +179,6 @@ export const serverCommands = [
     notes: 'ComfyUI is probed directly, so its state is reported for every server &nbsp;·&nbsp; <strong>ComfyTray</strong> (<code>COMFY_TRAY_PORT</code>, default <code>8765</code>, same host as ComfyUI) is what supplies the ▶/■ buttons; a server without one reads <em>unmanaged</em> and can only be reported on &nbsp;·&nbsp; starting is asynchronous — the panel keeps polling until ComfyUI actually answers &nbsp;·&nbsp; each row can also make its server the active one, like <code>/server</code> &nbsp;·&nbsp; <strong>Auto-purge GPU memory</strong> (on by default) frees that server\'s GPU memory once it has been idle for <code>AUTO_PURGE_SECONDS</code> after a generation; untick it to keep models loaded',
     run({ raw, deps }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
-      addMessage('user', escapeHtml(raw), raw);
       const bubble = addMessage('bot', '<div class="status-text">Probing servers…</div>');
       renderServerStatusGrid(bubble, deps);
     },

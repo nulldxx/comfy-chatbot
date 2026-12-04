@@ -280,8 +280,8 @@ is nowhere else to describe a command. See `ADR/command-registry.md`.
   duplicate name or a missing description.
 - `ctx` is `{ raw, parts, cmd, deps, dispatch, commands, gridRunners,
   runDefaultMacroOnImage }`. **Return a promise** if a macro should wait for the command.
-- A command echoes the user's line itself (`addMessage('user', …)`). Entries marked
-  *Echoed twice* kept a quirk of the old if-chain.
+- A command echoes the user's line itself (`addMessage('user', …)`), **once**; the
+  dispatcher only echoes unknown commands.
 - `commands.js` holds only `makeCommandHandler`: dispatch, `newChat` and the default
   macro runner.
 - Tests load the real modules over `tests/js/helpers/fake_dom.js`

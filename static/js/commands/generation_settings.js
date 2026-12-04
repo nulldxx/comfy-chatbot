@@ -17,8 +17,6 @@ export const generationSettingsCommands = [
     notes: 'resolution presets: ipad, hd, fhd, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; tick <em>Use workflow default</em> to ignore the override &nbsp;·&nbsp; steps does not affect face-detail, upscale, image2image or image2video',
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
-      addMessage('user', escapeHtml(raw), raw);
       const DEFAULT_RES = { width: 1365, height: 768 };
       const work = {
         width:  state.currentResolution ? state.currentResolution.width  : DEFAULT_RES.width,
@@ -224,8 +222,6 @@ export const generationSettingsCommands = [
     notes: 'session-only; snapshotted by <code>/settings-save</code> and shown under <code>/settings</code>',
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
-      addMessage('user', escapeHtml(raw), raw);
       const DENOISE_ROWS = [
         { key: 'face',        label: 'Face-detailer' },
         { key: 'image2image', label: 'Image2image'   },
@@ -305,8 +301,6 @@ export const generationSettingsCommands = [
     help: 'set video duration, frames, fps, resolution &amp; audio for image2video',
     notes: 'lock one value (🔒); editing either of the other two keeps <code>frames = duration × fps</code> &nbsp;·&nbsp; only one lock at a time &nbsp;·&nbsp; resolution presets: 360p, 540p, 720p, 1080p, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; resolution is separate from <code>/image-settings</code> (videos have different constraints) &nbsp;·&nbsp; steps overrides the video workflow&rsquo;s sampler steps (tick <em>Use workflow default</em> to leave them alone) &nbsp;·&nbsp; untick Audio for a silent clip (<code>overall_soundscape</code> &amp; <code>non_diegetic_music</code> sent as N/A) &nbsp;·&nbsp; the five <em>Optimisations</em> boxes bypass the matching <code>[opt:&hellip;]</code> nodes in the video workflow (all on = fast, lower-quality preview) &nbsp;·&nbsp; ticking <em>Turbo 4-step LoRA</em> sets Steps to 4, unticking it returns them to the workflow default',
     run({ raw }) {
-      addMessage('user', escapeHtml(raw), raw);
-      // Echoed twice: carried over unchanged from the old if-chain.
       addMessage('user', escapeHtml(raw), raw);
       const VIDEO_ROWS = [
         { key: 'duration', label: 'Duration (s)' },

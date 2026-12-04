@@ -134,3 +134,23 @@ describe('command registry', () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe('echoing the input', () => {
+  // Several commands once showed the typed line twice.
+  test.each(registry.list.map(c => c.name))('%s echoes it at most once', name => {
+    const originalFetch = globalThis.fetch;
+    // The echo is synchronous, so nothing needs to come back from the server.
+    globalThis.fetch = () => new Promise(() => {});
+    try {
+      for (const raw of [name, `${name} x`]) {
+        messagesEl.innerHTML = '';
+        const deps = new Proxy({}, { get: () => () => Promise.resolve(true) });
+        makeCommandHandler(deps).handleSlashCommand(raw);
+        const echoes = transcript().filter(([role, html]) => role === 'user' && html === raw);
+        expect(echoes.length).toBeLessThanOrEqual(1);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
