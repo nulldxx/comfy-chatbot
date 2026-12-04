@@ -3,6 +3,7 @@ import { state } from './state.js';
 import { addMessage, clearBubble, scrollBottom, createMediaElement, deleteArchiveFile } from './dom.js';
 import { openLightbox } from './lightbox.js';
 import { createSlideshow } from './slideshow.js';
+import { api } from './api.js';
 
 // The in-chat folder browser for the encrypted archive (/archive-explore).
 //
@@ -23,16 +24,6 @@ function fmtSize(bytes) {
   return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-// The house idiom for endpoints that report errors with a non-2xx status.
-function getJson(url, opts) {
-  return fetch(url, opts)
-    .then(r => r.json().then(data => ({ ok: r.ok, data })))
-    .then(({ ok, data }) => {
-      if (!ok || (data && data.error)) throw new Error((data && data.error) || 'Request failed');
-      return data;
-    });
-}
-
 export function renderArchiveBrowser(bubble) {
   let cwd = '';
 
@@ -50,7 +41,7 @@ export function renderArchiveBrowser(bubble) {
     loading.className = 'status-text';
     loading.textContent = 'Opening the encrypted archive…';
     bubble.appendChild(loading);
-    getJson('/api/archive-browse?path=' + encodeURIComponent(path || ''))
+    api('/api/archive-browse?path=' + encodeURIComponent(path || ''))
       .then(data => { cwd = data.path; render(data); })
       .catch(err => fail(err.message));
   }
@@ -99,7 +90,7 @@ export function renderArchiveBrowser(bubble) {
     slideBtn.title = 'Play every image and video in this folder and below';
     slideBtn.addEventListener('click', () => {
       slideBtn.disabled = true;
-      getJson('/api/archive-browse/media?path=' + encodeURIComponent(cwd))
+      api('/api/archive-browse/media?path=' + encodeURIComponent(cwd))
         .then(urls => {
           if (!urls.length) {
             status(`Nothing to play in ${cwd || ROOT_LABEL}.`);
@@ -131,7 +122,7 @@ export function renderArchiveBrowser(bubble) {
     closeBtn.title = 'Unmount the encrypted volume now (needed before /fscheck)';
     closeBtn.addEventListener('click', () => {
       closeBtn.disabled = true;
-      getJson('/api/archive-browse/close', { method: 'POST' })
+      api('/api/archive-browse/close', { method: 'POST' })
         .then(() => {
           clearBubble(bubble);
           const done = document.createElement('div');

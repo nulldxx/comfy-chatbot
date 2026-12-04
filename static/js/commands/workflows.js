@@ -7,6 +7,7 @@ import { workflowLabelHtml, escapeHtml, splitWorkflowVariant } from '../utils.js
 import {
   renderVariantButtons, fetchWorkflowVariants, renderWorkflowPicker,
 } from './workflow_picker.js';
+import { api } from '../api.js';
 
 // Select a template for one kind; null goes back to the server default. The header
 // shows the t2i or t2v workflow, so it is refreshed after any change.
@@ -105,7 +106,7 @@ function renderWorkflowsTable(deps) {
 
   function loadChoices(row) {
     row.choices.innerHTML = '<div class="status-text">Loading…</div>';
-    fetch(listingUrl(row.type.kind)).then(r => r.json()).then(workflows => {
+    api(listingUrl(row.type.kind)).then(workflows => {
       row.workflows = workflows;
       renderChoices(row, workflows);
     }).catch(() => {

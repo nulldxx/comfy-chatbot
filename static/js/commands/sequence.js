@@ -7,6 +7,7 @@ import {
 import { state } from '../state.js';
 import { renderVideoStoryTable, notifyVideoStoryChanged } from '../story.js';
 import { renderSequenceReview } from '../grids.js';
+import { api, streamJob } from '../api.js';
 
 export const sequenceCommands = [
   {
@@ -96,32 +97,24 @@ export const sequenceCommands = [
       const count = videoStoryCount(state.iterations);
       const clipSeconds = videoClipSeconds(state.currentVideoSettings) || 5;
       const bubble = addMessage('bot', `<div class="status-text">Writing a ${count}-clip story…</div>`);
-      return fetch('/api/video-story', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      return api('/api/video-story', {
+        json: {
           prompt: master, count, clip_seconds: clipSeconds,
           replacements: state.sequenceReplacements,
-        }),
+        },
+        fallback: 'Could not start the story',
       })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => new Promise((resolve, reject) => {
-          if (!ok || data.error || !data.job_id) throw new Error(data.error || 'Could not start the story');
-          const es = new EventSource(`/api/progress/${data.job_id}`);
-          es.onmessage = e => {
-            const msg = JSON.parse(e.data);
-            if (msg.type === 'progress') {
+        .then(data => new Promise((resolve, reject) => {
+          if (!data.job_id) throw new Error('Could not start the story');
+          streamJob(data.job_id, {
+            progress: msg => {
               bubble.innerHTML = `<div class="status-text">${escapeHtml(msg.message)}</div>`;
               scrollBottom();
-            } else if (msg.type === 'done') {
-              es.close();
-              resolve(msg);
-            } else if (msg.type === 'error') {
-              es.close();
-              reject(new Error(msg.message || 'unknown error'));
-            }
-          };
-          es.onerror = () => { es.close(); reject(new Error('Lost connection to the story job.')); };
+            },
+            done: resolve,
+            error: msg => reject(new Error(msg.message || 'unknown error')),
+            lost: () => reject(new Error('Lost connection to the story job.')),
+          });
         }))
         .then(msg => {
           state.videoStory = {

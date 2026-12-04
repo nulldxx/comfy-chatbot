@@ -4,6 +4,7 @@ import { addMessage, inputEl, scrollBottom, messagesEl } from '../dom.js';
 import { escapeHtml } from '../utils.js';
 import { state, takeSnapshot, applySnapshot } from '../state.js';
 import { showChatSummary } from './chat_summary.js';
+import { apiBlob } from '../api.js';
 
 // Declarative registry backing the /settings launcher menu. Each item runs an
 // existing command: mode 'run' executes it inline (its own editor/picker
@@ -89,17 +90,11 @@ export const sessionCommands = [
       addMessage('user', escapeHtml(raw), raw);
       const bubble = addMessage('bot', '<div class="status-text">Building settings backup…</div>').parentElement.querySelector('.bubble');
       let filename = 'comfy-settings-backup.zip';
-      fetch('/api/settings-backup')
-        .then(res => {
-          if (!res.ok) {
-            return res.json().then(d => { throw new Error(d.error || ('HTTP ' + res.status)); });
-          }
-          const cd = res.headers.get('Content-Disposition') || '';
+      apiBlob('/api/settings-backup')
+        .then(({ blob, response }) => {
+          const cd = response.headers.get('Content-Disposition') || '';
           const m = cd.match(/filename="?([^"]+)"?/);
           if (m) filename = m[1];
-          return res.blob();
-        })
-        .then(blob => {
           const url = URL.createObjectURL(blob);
           const kb = (blob.size / 1024).toFixed(1);
           bubble.innerHTML = `

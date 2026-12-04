@@ -17,6 +17,7 @@ import { state } from './state.js';
 import { isVideoUrl, clampMenuPosition, escapeHtml, renderMetadataTable } from './utils.js';
 import { addMessage, clearBubble } from './dom.js';
 import { isLightboxOpen, closeLightbox } from './lightbox.js';
+import { api, apiBlob } from './api.js';
 
 // Copying an image (as opposed to its address) needs navigator.clipboard.write,
 // which browsers expose only in a secure context — HTTPS or localhost. The
@@ -73,10 +74,7 @@ function saveMedia(url) {
 // holds .webp/.jpg/.gif (IMAGE_EXTS in config.py), so anything else is transcoded
 // through a canvas first.
 async function asPngBlob(url) {
-  const blob = await fetch(url).then(r => {
-    if (!r.ok) throw new Error('fetch failed');
-    return r.blob();
-  });
+  const { blob } = await apiBlob(url);
   if (blob.type === 'image/png') return blob;
   const bmp = await createImageBitmap(blob);
   const canvas = document.createElement('canvas');
@@ -136,12 +134,7 @@ function inspectMedia(url) {
     clearBubble(bubble);
     bubble.insertAdjacentHTML('afterbegin', html);
   };
-  fetch(metadataEndpoint(url))
-    .then(async r => {
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-      return data;
-    })
+  api(metadataEndpoint(url))
     .then(data => {
       const { html, copies } = renderMetadataTable(data);
       show(html);
@@ -261,8 +254,7 @@ function openMediaMenu(url, x, y) {
       // Fetched on open so the row can say up front whether there is a seed to take,
       // rather than failing after the click.
       const seedRow = row('Copy seed…', () => {}, { enabled: false });
-      fetch('/api/image-seed/' + encodeURIComponent(url.split('/').pop()))
-        .then(r => r.ok ? r.json() : Promise.reject(new Error('unavailable')))
+      api('/api/image-seed/' + encodeURIComponent(url.split('/').pop()))
         .then(data => {
           if (data.seed == null) { seedRow.textContent = 'No seed recorded'; return; }
           const shown = data.seed.length > 12 ? data.seed.slice(0, 12) + '…' : data.seed;

@@ -18,6 +18,7 @@ import { state, activeWorkflow } from './state.js';
 import { addMessage, scrollBottom, deleteImageFile } from './dom.js';
 import { openLightbox } from './lightbox.js';
 import { buildComparisonSlider } from './editors.js';
+import { api, cancelJob, streamJob } from './api.js';
 
 // The one job a tab can have running: { jobId, keys:Set (still to come), current,
 // status, tick, error }. Module-level, not per table, so a second table opened while
@@ -152,10 +153,8 @@ export function renderCharacterSheetTable(bubble, deps) {
     const fd = new FormData();
     fd.append('file', file);
     zone.textContent = 'Uploading…';
-    fetch('/api/import-image', { method: 'POST', body: fd })
-      .then(r => r.json())
+    api('/api/import-image', { method: 'POST', body: fd })
       .then(data => {
-        if (data.error) throw new Error(data.error);
         setSource(data.url);
       })
       .catch(err => flash(err.message || 'Upload failed'));
@@ -191,7 +190,7 @@ export function renderCharacterSheetTable(bubble, deps) {
   cancelBtn.addEventListener('click', () => {
     if (!activeJob || !activeJob.jobId) return;
     activeJob.status = 'Cancelling…';
-    fetch('/api/cancel/' + activeJob.jobId, { method: 'POST' }).catch(() => {});
+    cancelJob(activeJob.jobId);
     redraw();
   });
 
@@ -428,36 +427,38 @@ function startJob(panels, compose, deps) {
   lastError = null;
   jobChanged();
 
-  fetch('/api/character-sheet', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  api('/api/character-sheet', {
+    json: {
       image: s.source,
       workflow: i2iWorkflow() || undefined,
       panels,
       compose,
       ...(state.currentServer ? { server: state.currentServer.address, server_os: state.currentServer.os } : {}),
-    }),
+    },
   })
-    .then(r => r.json())
     .then(data => {
-      if (data.error) throw new Error(data.error);
       activeJob.jobId = data.job_id;
       jobChanged();
-      const es = new EventSource(`/api/progress/${data.job_id}`);
-      es.onmessage = e => {
-        const msg = JSON.parse(e.data);
-        if (msg.type === 'progress') {
+      const finish = error => {
+        activeJob = null;
+        lastError = error;
+        jobChanged();
+      };
+      streamJob(data.job_id, {
+        progress: msg => {
           activeJob.status = msg.message;
           jobChanged();
-        } else if (msg.type === 'tick') {
+        },
+        tick: msg => {
           activeJob.tick = msg;
           jobChanged();
-        } else if (msg.type === 'panel_start') {
+        },
+        panel_start: msg => {
           activeJob.current = msg.key;
           activeJob.tick = null;
           jobChanged();
-        } else if (msg.type === 'panel') {
+        },
+        panel: msg => {
           const cur = sheet();
           const old = cur.results[msg.key];
           cur.results[msg.key] = msg.url;
@@ -465,29 +466,17 @@ function startJob(panels, compose, deps) {
           if (old && old !== msg.url) deleteImageFile(old).catch(() => {});
           activeJob.keys.delete(msg.key);
           notifyCharacterSheetChanged();
-        } else if (msg.type === 'done') {
-          es.close();
+        },
+        done: msg => {
           const url = (msg.images || [])[0];
           activeJob = null;
           if (url) addSheetToChat(url, deps);
           jobChanged();
-        } else if (msg.type === 'error' || msg.type === 'cancelled') {
-          es.close();
-          activeJob = null;
-          lastError = msg.type === 'cancelled' ? 'Cancelled' : (msg.message || 'Failed');
-          jobChanged();
-        }
-      };
-      es.onerror = () => {
-        // The server closes the stream after a terminal event; only a drop before
-        // that is a real failure.
-        if (activeJob && activeJob.jobId === data.job_id) {
-          es.close();
-          activeJob = null;
-          lastError = 'Lost connection to the job — check /jobs';
-          jobChanged();
-        }
-      };
+        },
+        error: msg => finish(msg.message || 'Failed'),
+        cancelled: () => finish('Cancelled'),
+        lost: () => finish('Lost connection to the job — check /jobs'),
+      });
     })
     .catch(err => {
       activeJob = null;

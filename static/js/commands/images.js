@@ -6,6 +6,7 @@ import {
 import { state } from '../state.js';
 import { addMessage, scrollBottom } from '../dom.js';
 import { fetchWorkflowVariants } from './workflow_picker.js';
+import { api } from '../api.js';
 
 // /face-detail <N> and /face-detail-session: one server-side batch of face-detail
 // steps. Images with no derivable face prompt are skipped with one warning, where the
@@ -170,8 +171,7 @@ export const imagesCommands = [
     notes: 'one-shot: reverts to random seeds after the next generation &nbsp;·&nbsp; <code>/getseed-reset</code> cancels a pending reuse &nbsp;·&nbsp; to take the seed of a <em>specific</em> image rather than the most recent one, right-click it and choose <em>Copy seed</em>',
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
-      fetch('/api/last-seed')
-        .then(r => r.json())
+      api('/api/last-seed')
         .then(data => {
           if (data.seed == null) {
             addMessage('bot', 'No seed remembered yet — generate an image or video (t2i, i2v or t2v) first, then run <code>/getseed</code>.');
@@ -294,7 +294,7 @@ export const imagesCommands = [
         return;
       }
       const bubble = addMessage('bot', '<div class="status-text">Loading workflows…</div>').parentElement.querySelector('.bubble');
-      fetch('/api/workflows').then(r => r.json()).then(workflows => {
+      api('/api/workflows').then(workflows => {
         if (!workflows.length) {
           bubble.innerHTML = 'No workflows available.';
           return null;

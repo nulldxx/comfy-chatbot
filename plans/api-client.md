@@ -43,8 +43,6 @@ Behaviour to keep:
 Accepted changes:
 
 - Every call now notices an expired session and goes to `/login`.
-- `/fscheck` and `/video-story` report a cancelled job as cancelled, not as a lost
-  connection.
 
 ## Tests
 

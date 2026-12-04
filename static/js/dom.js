@@ -1,5 +1,6 @@
 import { isVideoUrl } from './utils.js';
 import { state } from './state.js';
+import { api } from './api.js';
 
 export const messagesEl = document.getElementById('messages');
 export const inputEl    = document.getElementById('prompt-input');
@@ -69,12 +70,15 @@ export function createMediaElement(url, { autoplay = false } = {}) {
   return img;
 }
 
+// Already gone is as good as deleted.
+function deleteMediaAt(endpoint) {
+  return api(endpoint, { method: 'DELETE', fallback: 'Delete failed' })
+    .then(() => {}, err => { if (err.status !== 404) throw err; });
+}
+
 export function deleteImageFile(url) {
   const filename = url.split('/').pop();
-  return fetch('/api/images/' + encodeURIComponent(filename), { method: 'DELETE' })
-    .then(r => r.json().then(data => {
-      if (!r.ok && r.status !== 404) throw new Error(data.error || 'Delete failed');
-    }));
+  return deleteMediaAt('/api/images/' + encodeURIComponent(filename));
 }
 
 // The archive's equivalent, for media served from /archive-file/. The whole
@@ -82,10 +86,7 @@ export function deleteImageFile(url) {
 // so it goes in a query parameter rather than the URL path.
 export function deleteArchiveFile(url) {
   const rel = url.replace(/^\/archive-file\//, '');
-  return fetch('/api/archive-browse?path=' + encodeURIComponent(rel), { method: 'DELETE' })
-    .then(r => r.json().then(data => {
-      if (!r.ok && r.status !== 404) throw new Error(data.error || 'Delete failed');
-    }));
+  return deleteMediaAt('/api/archive-browse?path=' + encodeURIComponent(rel));
 }
 
 export function removeImageFromChat(url) {

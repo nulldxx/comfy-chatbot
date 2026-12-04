@@ -21,6 +21,7 @@ import {
   renameAt, prepareForTarget, countNodes, getAt, dropPlacement, setDisabledAt,
   isEffectivelyDisabled,
 } from './prompt_tree.js';
+import { api, ApiError, isStorageLocked } from './api.js';
 
 const NODE_DND_TYPE = 'application/x-comfy-prompt-node';
 const SAVE_DEBOUNCE_MS = 400;
@@ -98,11 +99,15 @@ function load() {
   if (loading) return loading;
   loading = (async () => {
     for (let n = 0; ; n++) {
-      let r;
-      try { r = await fetch('/api/prompts'); } catch (_) { r = null; }
-      if (r && r.redirected) { window.location.reload(); return; }
-      if (r && r.ok) {
-        const data = await r.json();
+      let data = null;
+      try {
+        data = await api('/api/prompts');
+      } catch (e) {
+        if (e.status === 401) return;   // session expired: on the way to /login
+        // Retry while the volume mounts, or if the request never got an answer.
+        if (e instanceof ApiError && !isStorageLocked(e)) throw e;
+      }
+      if (data) {
         try {
           roots = parsePromptDocument(data.xml);
         } catch (e) {
@@ -113,10 +118,6 @@ function load() {
         revision = data.revision;
         ensureUids(roots);
         return;
-      }
-      if (r && r.status !== 503) {
-        const data = await r.json().catch(() => ({}));
-        throw new Error(data.error || `HTTP ${r.status}`);
       }
       if (n === 0) setStatus('🔒 Unlocking encrypted storage…');
       if (n >= MAX_LOAD_RETRIES) throw new Error('Encrypted storage did not become ready');
@@ -137,24 +138,22 @@ async function save() {
   saving = true;
   setStatus('Saving…');
   try {
-    const r = await fetch('/api/prompts', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ xml: serialisePromptXml(roots), base_revision: revision }),
-    });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) {
+    try {
+      const data = await api('/api/prompts', {
+        method: 'PUT',
+        json: { xml: serialisePromptXml(roots), base_revision: revision },
+      });
       revision = data.revision;
       setStatus(saveAgain ? 'Saving…' : 'Saved ✓', 'ok');
-    } else if (r.status === 409) {
-      roots = parsePromptDocument(data.xml);
-      revision = data.revision;
+    } catch (e) {
+      // Saved elsewhere first: the server's copy, sent with the 409, wins.
+      if (e.status !== 409) throw e;
+      roots = parsePromptDocument(e.data.xml);
+      revision = e.data.revision;
       ensureUids(roots);
       saveAgain = false;
       renderAll();
       setStatus('Prompts were changed elsewhere — reloaded the saved copy; your last edit was not kept.', 'error');
-    } else {
-      setStatus(`Not saved: ${data.error || `HTTP ${r.status}`}. It will retry on your next edit.`, 'error');
     }
   } catch (e) {
     setStatus(`Not saved: ${e.message}. It will retry on your next edit.`, 'error');

@@ -10,7 +10,8 @@
 // them.
 // ---------------------------------------------------------------------------
 
-import { escapeHtml, parseJsonResponse } from './utils.js';
+import { escapeHtml } from './utils.js';
+import { api } from './api.js';
 
 export function initSidebar(deps) {
   const { newChat, restoreSession, getRecordingName, setRecordingName } = deps;
@@ -63,8 +64,7 @@ export function initSidebar(deps) {
 
   function refreshChatList() {
     if (!isExpanded()) return; // no point fetching while collapsed/hidden
-    fetch('/api/chats')
-      .then(parseJsonResponse)
+    api('/api/chats')
       .then(sessions => {
         if (!Array.isArray(sessions) || !sessions.length) { renderEmpty(); return; }
         const current = getRecordingName();
@@ -114,10 +114,8 @@ export function initSidebar(deps) {
   }
 
   function switchTo(name) {
-    fetch('/api/chats/' + encodeURIComponent(name))
-      .then(parseJsonResponse)
+    api('/api/chats/' + encodeURIComponent(name))
       .then(data => {
-        if (data.error) throw new Error(data.error);
         restoreSession(data);
         refreshChatList();
         if (isMobile()) setCollapsed(true);
@@ -153,10 +151,9 @@ export function initSidebar(deps) {
     // The list's image_count is len(sessionImages) with no disk check, so it
     // overstates once anything has been archived or deleted. Ask for the real
     // number; leave the plain wording if it can't be had.
-    fetch('/api/chats/' + encodeURIComponent(name) + '/delete-preview')
-      .then(parseJsonResponse)
+    api('/api/chats/' + encodeURIComponent(name) + '/delete-preview')
       .then(data => {
-        if (!data || data.error || !data.media) return;
+        if (!data.media) return;
         label.textContent = `Delete + ${data.media} media?`;
       })
       .catch(() => {});
@@ -172,10 +169,8 @@ export function initSidebar(deps) {
       yesBtn.disabled = true;
       noBtn.disabled = true;
       yesBtn.style.opacity = '0.4';
-      fetch('/api/chats/' + encodeURIComponent(name) + '?media=1', { method: 'DELETE' })
-        .then(parseJsonResponse)
-        .then(data => {
-          if (data.error) throw new Error(data.error);
+      api('/api/chats/' + encodeURIComponent(name) + '?media=1', { method: 'DELETE' })
+        .then(() => {
           // The open chat's images are now gone; leaving it on screen would just
           // show a wall of broken media.
           if (name === getRecordingName()) newChat();
@@ -210,14 +205,10 @@ export function initSidebar(deps) {
       if (!to || to === name) { cancel(); return; }
       done = true;
       input.disabled = true;
-      fetch('/api/chats/rename', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: name, to }),
+      api('/api/chats/rename', {
+        json: { from: name, to },
       })
-        .then(parseJsonResponse)
         .then(data => {
-          if (data.error) throw new Error(data.error);
           if (name === getRecordingName()) setRecordingName(data.name);
           refreshChatList();
         })

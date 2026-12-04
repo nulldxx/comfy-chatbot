@@ -3,6 +3,7 @@
 import { scrollBottom, addMessage } from '../dom.js';
 import { escapeHtml, isVideoUrl } from '../utils.js';
 import { state } from '../state.js';
+import { api, cancelJob } from '../api.js';
 
 const JOB_STATUS_LABELS = {
   pending:   { label: 'Queued',      color: 'var(--g-400)' },
@@ -40,8 +41,7 @@ export function renderJobsGrid(bubble, deps) {
   }
 
   function load() {
-    fetch('/api/jobs')
-      .then(r => r.json())
+    api('/api/jobs')
       .then(jobs => {
         if (!Array.isArray(jobs)) throw new Error('Unexpected response');
         if (!jobs.length) {
@@ -115,7 +115,7 @@ export function renderJobsGrid(bubble, deps) {
       cancelBtn.textContent = '✕ Cancel';
       cancelBtn.addEventListener('click', () => {
         cancelBtn.disabled = true;
-        fetch('/api/cancel/' + encodeURIComponent(job.job_id), { method: 'POST' })
+        cancelJob(job.job_id)
           .finally(() => setTimeout(load, 500));
       });
       actions.appendChild(cancelBtn);
@@ -126,7 +126,8 @@ export function renderJobsGrid(bubble, deps) {
       dismissBtn.title = 'Remove from this list (does not delete the asset)';
       dismissBtn.addEventListener('click', () => {
         dismissBtn.disabled = true;
-        fetch('/api/jobs/' + encodeURIComponent(job.job_id), { method: 'DELETE' })
+        api('/api/jobs/' + encodeURIComponent(job.job_id), { method: 'DELETE' })
+          .catch(() => {})
           .finally(load);
       });
       actions.appendChild(dismissBtn);

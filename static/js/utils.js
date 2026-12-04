@@ -72,30 +72,6 @@ export function fuzzyScore(query, text) {
   return score;
 }
 
-// Parse a fetch Response as JSON, degrading gracefully when the body isn't
-// JSON (e.g. a gunicorn/proxy timeout page or an empty body).
-export async function parseJsonResponse(r) {
-  // login_required answers with a 302 to /login (for /api/* too), and fetch follows
-  // redirects transparently — so an expired session arrives here as the login page's
-  // HTML with status 200. Detect it and send the browser to the login page rather
-  // than surfacing a baffling "non-JSON response: <!DOCTYPE html..." error.
-  if (r.redirected && new URL(r.url).pathname === '/login') {
-    if (typeof window !== 'undefined') window.location.href = '/login';
-    throw new Error('Session expired — please log in again');
-  }
-  const text = await r.text();
-  try {
-    return JSON.parse(text);
-  } catch (e) {
-    const snippet = text.trim().slice(0, 120);
-    throw new Error(
-      r.ok
-        ? `Server returned a non-JSON response${snippet ? ': ' + snippet : ''}`
-        : `Request failed (HTTP ${r.status})${snippet ? ': ' + snippet : ''}`
-    );
-  }
-}
-
 // Expand word-for-word aliases in `text` using the given aliases map.
 // Splits on whitespace runs so separators are preserved.
 export function expandAliases(text, aliases) {

@@ -1,8 +1,9 @@
 // The /server-status panel.
 
-import { escapeHtml, fmtUptime, parseJsonResponse } from '../utils.js';
+import { escapeHtml, fmtUptime } from '../utils.js';
 import { clearBubble, scrollBottom } from '../dom.js';
 import { state } from '../state.js';
+import { api } from '../api.js';
 
 const SRV_UP    = 'var(--ok)';
 
@@ -88,12 +89,8 @@ export function renderServerStatusGrid(bubble, deps) {
   }
 
   function load() {
-    fetch('/api/server-status')
-      .then(parseJsonResponse)
+    api('/api/server-status')
       .then(data => {
-        // parseJsonResponse hands back the body even on a non-2xx, so the error
-        // has to be checked explicitly or a failure reads as "no servers".
-        if (data && data.error) throw new Error(data.error);
         const servers = (data && data.servers) || [];
         clearBubble(bubble);
         bubble.appendChild(buildHeader());
@@ -211,14 +208,10 @@ export function renderServerStatusGrid(bubble, deps) {
       const enabled = box.checked;
       box.disabled = true;
       err.textContent = '';
-      fetch('/api/server-auto-purge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ server: server.address, enabled }),
+      api('/api/server-auto-purge', {
+        json: { server: server.address, enabled },
       })
-        .then(parseJsonResponse)
-        .then(data => {
-          if (data && data.error) throw new Error(data.error);
+        .then(() => {
           server.auto_purge = enabled;
         })
         .catch(e => {
@@ -233,16 +226,10 @@ export function renderServerStatusGrid(bubble, deps) {
   function power(server, action) {
     notes.set(server.address,
       `<span style="color:var(--info)">${action === 'start' ? 'Starting' : 'Stopping'} ComfyUI…</span>`);
-    fetch('/api/server-power', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ server: server.address, action }),
+    api('/api/server-power', {
+      json: { server: server.address, action },
     })
-      .then(parseJsonResponse)
       .then(data => {
-        // Same here: a 502 carrying ComfyTray's own message arrives as a resolved
-        // promise, so it must be turned into a rejection or it reads as success.
-        if (data && data.error) throw new Error(data.error);
         const tray = (data && data.tray) || {};
         // Idempotent by design: "it was already in that state" is a success, and
         // saying so is more use than silently showing the same card again.

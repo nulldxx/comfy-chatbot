@@ -1,5 +1,5 @@
 import {
-  escapeHtml, parseJsonResponse, expandAliases, applyReplacements,
+  escapeHtml, expandAliases, applyReplacements,
   deriveFaceDetailPrompt, isVideoUrl,
   buildVideoPrompt, i2vTooltip, normalizeVideoMeta, videoPromptOpts, COMFY_URL_DND_TYPE, videoOptsPayload,
   progressPercent, progressCaption, runStagePrefix, videoStoryNext, shouldAutoStoryNext,
@@ -24,13 +24,13 @@ import { initMediaMenu } from './mediamenu.js';
 import { initPrivacyMode, isPrivacyMode } from './privacy.js';
 import { renderVideoStoryTable } from './story.js';
 import { renderCharacterSheetTable } from './charsheet.js';
+import { api, cancelJob, streamJob } from './api.js';
 
 // ---------------------------------------------------------------------------
 // LoRA catalogue and alias catalogue — populated from server on load
 // ---------------------------------------------------------------------------
 
-fetch('/api/loras')
-  .then(r => r.json())
+api('/api/loras', { errorInBody: true })
   .then(data => {
     // Endpoint returns { loras: [...], error: str|null }.
     const loras = Array.isArray(data) ? data : (data.loras || []);
@@ -57,14 +57,11 @@ const STORAGE_POLL_MS  = 1000;
 const STORAGE_MAX_POLLS = 600; // ~10 min: a big volume's e2fsck is not quick
 
 function pollStorageReady(attempt, notify) {
-  return fetch('/api/storage-status')
-    .then(r => {
-      // Followed a redirect to /login: the session went away (idle lockdown, or a
-      // restart). Nothing here can recover it — reload onto the login form.
-      if (r.redirected) { window.location.reload(); return false; }
-      return r.json().then(s => (s && s.ready) ? true : retryStorage(attempt, notify));
-    })
-    .catch(() => retryStorage(attempt, notify));
+  return api('/api/storage-status')
+    .then(s => (s && s.ready) ? true : retryStorage(attempt, notify))
+    // An expired session (idle lockdown, or a restart) is already on its way to the
+    // login form; polling on would be pointless.
+    .catch(err => err.status === 401 ? false : retryStorage(attempt, notify));
 }
 
 function retryStorage(attempt, notify) {
@@ -97,18 +94,15 @@ const storageReady = (() => {
 storageReady.then(ready => {
   if (!ready) return;
 
-  fetch('/api/aliases')
-    .then(r => r.json())
+  api('/api/aliases')
     .then(data => { if (data && typeof data === 'object') state.ALIASES = data; })
     .catch(() => {});
 
-  fetch('/api/macros')
-    .then(r => r.json())
+  api('/api/macros')
     .then(data => { if (data && typeof data === 'object') state.MACROS = data; })
     .catch(() => {});
 
-  fetch('/api/default-macro')
-    .then(r => r.json())
+  api('/api/default-macro')
     .then(data => { if (data && typeof data.name === 'string') state.defaultMacro = data.name; })
     .catch(() => {});
 });
@@ -163,8 +157,7 @@ function isLiveRunKind(kind) {
 }
 
 function resumeRunningSequenceRunOnStartup() {
-  fetch('/api/jobs')
-    .then(r => r.json())
+  api('/api/jobs')
     .then(jobsList => {
       if (!Array.isArray(jobsList)) return;
       const job = jobsList.find(j =>
@@ -173,9 +166,8 @@ function resumeRunningSequenceRunOnStartup() {
         && j.recording_name
       );
       if (!job) return;
-      return fetch('/api/chats/' + encodeURIComponent(job.recording_name))
-        .then(parseJsonResponse)
-        .then(data => { if (data && !data.error) restoreSession(data); });
+      return api('/api/chats/' + encodeURIComponent(job.recording_name))
+        .then(restoreSession);
     })
     .catch(() => {});
 }
@@ -391,10 +383,8 @@ function importDroppedImage(file) {
   const bubble = addMessage('bot', `<div class="status-text">Importing <code>${escapeHtml(file.name)}</code>…</div>`);
   const fd = new FormData();
   fd.append('file', file);
-  fetch('/api/import-image', { method: 'POST', body: fd })
-    .then(r => r.json())
+  api('/api/import-image', { method: 'POST', body: fd })
     .then(data => {
-      if (data.error) throw new Error(data.error);
       bubble.innerHTML = '';
       state.sessionImages.push(data.url);
       appendChatImage(bubble, data.url);
@@ -413,10 +403,8 @@ function importSettingsFile(file) {
   const bubble = addMessage('bot', `<div class="status-text">Inspecting <code>${escapeHtml(file.name)}</code>…</div>`);
   const detectFd = new FormData();
   detectFd.append('file', file);
-  fetch('/api/settings-restore', { method: 'POST', body: detectFd })
-    .then(r => r.json())
+  api('/api/settings-restore', { method: 'POST', body: detectFd })
     .then(data => {
-      if (data.error) throw new Error(data.error);
       const det = data.detected || {};
       if (det.kind === 'unknown' || !det.kind) {
         bubble.innerHTML = `<span style="color:var(--danger)">⚠ <code>${escapeHtml(file.name)}</code> isn't a recognised settings backup.</span>`;
@@ -440,10 +428,8 @@ function importSettingsFile(file) {
         const applyFd = new FormData();
         applyFd.append('file', file);
         applyFd.append('apply', '1');
-        fetch('/api/settings-restore', { method: 'POST', body: applyFd })
-          .then(r => r.json())
+        api('/api/settings-restore', { method: 'POST', body: applyFd })
           .then(res => {
-            if (res.error) throw new Error(res.error);
             const r = res.restored || {};
             const parts = [];
             if (r.macros != null)  parts.push(`${r.macros} macros`);
@@ -473,14 +459,8 @@ function importSettingsFile(file) {
 // Resolves to the new still's URL, or null if the cut failed (the bubble says why).
 function extractLastFrame(url) {
   const bubble = addMessage('bot', '<div class="status-text">Cutting last frame…</div>');
-  return fetch('/api/extract-last-frame', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url }),
-  })
-    .then(r => r.json())
+  return api('/api/extract-last-frame', { json: { url } })
     .then(data => {
-      if (data.error) throw new Error(data.error);
       bubble.innerHTML = '';
       if (state.imageVideoMeta[url]) state.imageVideoMeta[data.url] = { ...state.imageVideoMeta[url] };
       if (state.imagePrompts[url]) state.imagePrompts[data.url] = state.imagePrompts[url];
@@ -1431,13 +1411,8 @@ function appendChatImage(container, url) {
     if (cropBtn.disabled || sendBtn.disabled) return;
     cropBtn.disabled = true;
     openCropEditor(url)
-      .then(b64 => fetch('/api/save-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: b64 }),
-      }).then(r => r.json()))
+      .then(b64 => api('/api/save-image', { json: { data: b64 } }))
       .then(data => {
-        if (data.error) throw new Error(data.error);
         const newUrl = data.url;
         state.sessionImages.push(newUrl);
         if (state.imagePrompts[url]) state.imagePrompts[newUrl] = state.imagePrompts[url];
@@ -1509,14 +1484,8 @@ function appendChatImage(container, url) {
       reinpaint.disabled = true;
       showI2IDialog(wrap, maskCtx.prompt || '', maskCtx.denoise != null ? maskCtx.denoise : state.currentDenoise.inpaint, 'Re-inpaint')
         .then(({ prompt, denoise }) => {
-          fetch('/api/upload-mask', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ data: maskCtx.maskB64 }),
-          })
-          .then(r => r.json())
+          api('/api/upload-mask', { json: { data: maskCtx.maskB64 } })
           .then(data => {
-            if (data.error) throw new Error(data.error);
             addMessage('user', `Inpaint: ${escapeHtml(prompt || '')}`);
             runInpaint(url, data.token, wrap, prompt, denoise, maskCtx.maskB64);
           })
@@ -1541,14 +1510,8 @@ function appendChatImage(container, url) {
 
 function compositeVideos(orderedUrls) {
   const bubble = addMessage('bot', '<div class="status-text">Compositing videos…</div>');
-  return fetch('/api/composite-videos', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ urls: orderedUrls }),
-  })
-    .then(parseJsonResponse)
+  return api('/api/composite-videos', { json: { urls: orderedUrls } })
     .then(data => {
-      if (data.error) throw new Error(data.error);
       bubble.innerHTML = '';
       state.sessionImages.push(data.url);
       appendChatImage(bubble, data.url);
@@ -1616,10 +1579,8 @@ function flushRecordSave() {
 function doRecordSave() {
   if (!state.recordingName) return Promise.resolve();
   if (state.liveRunSession) return Promise.resolve();
-  return fetch('/api/chats', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return api('/api/chats', {
+    json: {
       name: state.recordingName,
       recordingName: state.recordingName,
       settings: saveSettings(state),
@@ -1632,7 +1593,7 @@ function doRecordSave() {
       characterSheet: state.characterSheet,
       promptHistory: state.history.slice(),
       messages: captureSessionMessages(),
-    }),
+    },
   })
     .then(() => { document.dispatchEvent(new CustomEvent('chats-changed')); })
     .catch(() => {});
@@ -1873,23 +1834,23 @@ function resetProgress(barWrap, captionEl) {
 // recoverable via /session-load) even if the browser closes mid-run.
 
 // Tracks the sequence-run this TAB is currently watching (started here, or
-// reattached to after a /session-load) — { jobId, es } or null. Lets other code
+// reattached to after a /session-load) — { jobId, stream } or null. Lets other code
 // (e.g. /session-new) detach/cancel it without reaching into a closure, and lets
 // a stray SSE handler know it's still the authoritative one (see stop() below).
 let activeSequenceRun = null;
 
 function detachActiveSequenceRun(opts = {}) {
   if (activeSequenceRun) {
-    if (activeSequenceRun.es) activeSequenceRun.es.close();
+    if (activeSequenceRun.stream) activeSequenceRun.stream.close();
     if (opts.cancel) {
-      fetch('/api/cancel/' + activeSequenceRun.jobId, { method: 'POST' }).catch(() => {});
+      cancelJob(activeSequenceRun.jobId);
     }
     activeSequenceRun = null;
   }
   state.liveRunSession = null;
 }
 
-// Wires an EventSource for a sequence-run job onto statusBubble/cancelBtn,
+// Wires the job stream of a sequence-run onto statusBubble/cancelBtn,
 // dispatching on every event type the run emits. Shared by runSequenceRunJob
 // (a freshly-started run) and reattachLiveSequenceRun (rejoining one still in
 // progress after /session-load or on startup).
@@ -1900,14 +1861,14 @@ function detachActiveSequenceRun(opts = {}) {
 // collapses to the image with a "Done — 1 result in Xs" timer in its border. The
 // top statusBubble is only the run header (Grok phase + terminal summary).
 //
-// `replay`: a reattaching client's fresh EventSource replays the job's full
+// `replay`: a reattaching client's fresh stream replays the job's full
 // event backlog (_JobChannel). With replay=true we suppress rendering until the
 // server's `caught_up` marker, because restoreSession already drew the persisted
 // shots — replaying them would duplicate images/failures and flash empty shells.
 // A freshly-started run (replay=false) treats everything as live from the start.
 function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFail, replay = false } = {}) {
   const statusText = statusBubble.querySelector('.status-text');
-  activeSequenceRun = { jobId, es: null };
+  activeSequenceRun = { jobId, stream: null };
 
   let caughtUp = !replay;   // when false, we're still replaying backlog
   let shell = null;         // the currently-open per-shot bubble, or null
@@ -1917,7 +1878,7 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
     btn.addEventListener('click', () => {
       btn.disabled = true;
       if (btn.__statusText) btn.__statusText.textContent = 'Cancelling…';
-      fetch('/api/cancel/' + jobId, { method: 'POST' }).catch(() => {});
+      cancelJob(jobId);
     });
   };
 
@@ -1930,7 +1891,7 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
     btn.addEventListener('click', () => {
       btn.disabled = true;
       if (btn.__statusText) btn.__statusText.textContent = 'Retrying…';
-      fetch('/api/retry-shot/' + jobId, { method: 'POST' }).catch(() => {});
+      api('/api/retry-shot/' + jobId, { method: 'POST' }).catch(() => {});
     });
   };
 
@@ -2017,11 +1978,8 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
     if (sh.cancelBtn) sh.cancelBtn.disabled = false;
   };
 
-  const es = new EventSource(`/api/progress/${jobId}`);
-  activeSequenceRun.es = es;
-
+  // Tidies up once the stream has closed (a terminal event, or a lost connection).
   const stop = () => {
-    es.close();
     if (activeSequenceRun && activeSequenceRun.jobId === jobId) activeSequenceRun = null;
     state.liveRunSession = null;
     if (cancelBtn.parentNode) cancelBtn.remove();
@@ -2029,27 +1987,25 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
     if (shell && shell.retryBtn && shell.retryBtn.parentNode) shell.retryBtn.remove();
   };
 
-  es.onmessage = e => {
-    const msg = JSON.parse(e.data);
+  // Per-shot events are suppressed while replaying backlog — restoreSession
+  // already drew those shots from the persisted session.
+  const live = handler => msg => { if (caughtUp) handler(msg); };
 
-    if (msg.type === 'caught_up') {
-      caughtUp = true;
-      return;
-    }
+  activeSequenceRun.stream = streamJob(jobId, {
+    caught_up: () => { caughtUp = true; },
 
-    if (msg.type === 'prompts') {
+    prompts: msg => {
       const items = msg.prompts || [];
       state.lastSequence = msg.video
         ? { video: true,  items: items.map(s => ({ prompt: s.prompt || '', ...normalizeVideoMeta(s, s.prompt) })) }
         : { video: false, items: items.map(p => ({ prompt: p, ...normalizeVideoMeta(null) })) };
       if (statusText) statusText.textContent = `Grok returned ${items.length} ${msg.video ? 'shot' : 'prompt'}(s) — generating one after another…`;
       scrollBottom();
-      return;
-    }
+    },
 
     // Terminal events always render (even during replay) so a reattaching
     // client sees the run's final state.
-    if (msg.type === 'done') {
+    done: msg => {
       stop();
       const assets = msg.images || [];
       const nVideos = assets.filter(isVideoUrl).length;
@@ -2058,35 +2014,30 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
       statusBubble.innerHTML = `<div class="status-text">${what} complete — ${counts}. Recorded to session <strong style="color:var(--neon)">${escapeHtml(state.recordingName || '')}</strong>.</div>`;
       scrollBottom();
       if (onDone) onDone(msg);
-      return;
-    }
-    if (msg.type === 'cancelled') {
+    },
+    cancelled: () => {
       if (shell) { if (shell.dotsEl) shell.dotsEl.remove(); if (shell.cancelBtn) shell.cancelBtn.remove(); if (shell.retryBtn) shell.retryBtn.remove(); if (shell.statusText) shell.statusText.textContent = 'Cancelled'; shell = null; }
       stop();
       statusBubble.innerHTML = `<span style="color:var(--danger)">⚠ Cancelled</span>`;
       scrollBottom();
       if (onFail) onFail('Cancelled');
-      return;
-    }
-    if (msg.type === 'error') {
+    },
+    error: msg => {
       if (shell) { if (shell.dotsEl) shell.dotsEl.remove(); if (shell.cancelBtn) shell.cancelBtn.remove(); if (shell.retryBtn) shell.retryBtn.remove(); shell = null; }
       stop();
       statusBubble.innerHTML = `<span style="color:var(--danger)">⚠ ${escapeHtml(msg.message)}</span>`;
       scrollBottom();
       if (onFail) onFail(msg.message);
-      return;
-    }
+    },
 
-    // Per-shot events are suppressed while replaying backlog — restoreSession
-    // already drew those shots from the persisted session.
-    if (!caughtUp) return;
-
-    if (msg.type === 'shot') {
+    shot: live(msg => {
       shell = openShell(msg.prompt, msg.stage, msg.label || '');
       scrollBottom();
-    } else if (msg.type === 'tick') {
+    }),
+    tick: live(msg => {
       if (shell) applyProgressTick(shell.barWrap, shell.captionEl, msg);
-    } else if (msg.type === 'progress') {
+    }),
+    progress: live(msg => {
       if (shell && shell.statusText) {
         shell.statusText.textContent = msg.message + (shell.label || '');
         // A progress event means the (possibly retried) generation is live
@@ -2105,7 +2056,8 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
         statusText.textContent = msg.message;
       }
       scrollBottom();
-    } else if (msg.type === 'image') {
+    }),
+    image: live(msg => {
       const url = msg.url;
       if (state.sessionImages.indexOf(url) === -1) {
         state.sessionImages.push(url);
@@ -2132,7 +2084,8 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
         }
         scrollBottom();
       }
-    } else if (msg.type === 'shot_failed') {
+    }),
+    shot_failed: live(msg => {
       // Retryable pause: the shot failed but the run is waiting on this shot.
       // Keep the bubble open with its ⟳ retry live; don't null `shell` or advance.
       if (shell) {
@@ -2143,7 +2096,8 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
         addMessage('bot', `<span style="color:var(--danger)">⚠ Generation failed: ${escapeHtml(msg.error || 'unknown error')} — press ⟳ to retry</span>`);
       }
       scrollBottom();
-    } else if (msg.type === 'failed') {
+    }),
+    failed: live(msg => {
       // Legacy non-fatal failure event (older jobs / replay): render and advance.
       if (shell) {
         finishShellWithError(shell, msg.error);
@@ -2153,9 +2107,10 @@ function attachSequenceRunStream(jobId, statusBubble, cancelBtn, { onDone, onFai
         addMessage('bot', `<span style="color:var(--danger)">⚠ Generation failed: ${escapeHtml(msg.error || 'unknown error')}</span>`);
       }
       scrollBottom();
-    }
-  };
-  es.onerror = () => { stop(); if (onFail) onFail('Connection lost'); };
+    }),
+
+    lost: () => { stop(); if (onFail) onFail('Connection lost'); },
+  });
 }
 
 function runSequenceRunJob(master, count, opts = {}) {
@@ -2172,10 +2127,8 @@ function runSequenceRunJob(master, count, opts = {}) {
     cancelBtn.disabled = true;
     statusBubble.appendChild(cancelBtn);
 
-    flushRecordSave().then(() => fetch('/api/sequence-run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    flushRecordSave().then(() => api('/api/sequence-run', {
+      json: {
         prompt: master,
         count,
         video,
@@ -2209,12 +2162,9 @@ function runSequenceRunJob(master, count, opts = {}) {
             replacements: state.image2videoReplacements,
           },
         } : {}),
-      }),
+      },
     }))
-    .then(parseJsonResponse)
     .then(data => {
-      if (data.error) throw new Error(data.error);
-
       // The server is now the sole writer of this session file — suppress the
       // client's own auto-save for its duration (see scheduleRecordSave).
       state.liveRunSession = state.recordingName;
@@ -2276,10 +2226,8 @@ function runBatchJob(steps) {
     cancelBtn.disabled = true;
     statusBubble.appendChild(cancelBtn);
 
-    flushRecordSave().then(() => fetch('/api/batch-run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    flushRecordSave().then(() => api('/api/batch-run', {
+      json: {
         recordingName: state.recordingName,
         steps,
         settings: {
@@ -2310,11 +2258,9 @@ function runBatchJob(steps) {
         },
         ...autoFaceDetailPayload(),
         ...(seedToUse != null ? { seed: seedToUse } : {}),
-      }),
+      },
     }))
-    .then(parseJsonResponse)
     .then(data => {
-      if (data.error) throw new Error(data.error);
       if (seedToUse != null && state.reuseSeed === seedToUse) state.reuseSeed = null;
       // The server is now the sole writer of this session file (see scheduleRecordSave).
       state.liveRunSession = state.recordingName;
@@ -2339,8 +2285,7 @@ function runBatchJob(steps) {
 // for how already-persisted images are deduped against the just-restored session.
 function reattachLiveSequenceRun(recordingName) {
   if (!recordingName) return;
-  fetch('/api/jobs')
-    .then(r => r.json())
+  api('/api/jobs')
     .then(jobsList => {
       if (!Array.isArray(jobsList)) return;
       const job = jobsList.find(j =>
@@ -2440,10 +2385,8 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
   // remembered seed. It is one-shot: cleared once this request is accepted.
   const primaryGen = !job || image2video || text2video;
   const seedToUse = (primaryGen && state.reuseSeed != null) ? state.reuseSeed : null;
-  fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  api(endpoint, {
+    json: {
       prompt: finalPrompt,
       ...(state.currentServer ? { server: state.currentServer.address, server_os: state.currentServer.os } : {}),
       ...(wf ? { workflow: wf } : {}),
@@ -2467,11 +2410,9 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
       ...(inpaint ? { denoise: inpaint.denoise != null ? inpaint.denoise : state.currentDenoise.inpaint } : {}),
       ...(preserveMtimeFrom ? { preserve_mtime_from: preserveMtimeFrom } : {}),
       ...(seedToUse != null ? { seed: seedToUse } : {}),
-    }),
+    },
   })
-  .then(r => r.json())
   .then(data => {
-    if (data.error) throw new Error(data.error);
     // One-shot: the pinned seed has now been consumed by an accepted request.
     if (seedToUse != null && state.reuseSeed === seedToUse) state.reuseSeed = null;
 
@@ -2479,23 +2420,20 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
     cancelBtn.addEventListener('click', () => {
       cancelBtn.disabled = true;
       statusLine.textContent = 'Cancelling…' + label;
-      fetch('/api/cancel/' + data.job_id, { method: 'POST' }).catch(() => {});
+      cancelJob(data.job_id);
     });
 
-    const es = new EventSource(`/api/progress/${data.job_id}`);
-
-    es.onmessage = e => {
-      const msg = JSON.parse(e.data);
-
-      if (msg.type === 'progress') {
+    streamJob(data.job_id, {
+      progress: msg => {
         statusLine.textContent = msg.message + label;
         if (!inPlaceWrap) scrollBottom();
+      },
 
-      } else if (msg.type === 'tick') {
+      tick: msg => {
         applyProgressTick(barWrap, captionEl, msg);
+      },
 
-      } else if (msg.type === 'done') {
-        es.close();
+      done: msg => {
         dotsEl.remove();
         barWrap.remove();
         captionEl.remove();
@@ -2688,9 +2626,9 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
         } else {
           resolve(true);
         }
+      },
 
-      } else if (msg.type === 'cancelled') {
-        es.close();
+      cancelled: () => {
         dotsEl.remove();
         barWrap.remove();
         captionEl.remove();
@@ -2698,9 +2636,9 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
         statusLine.textContent = 'Cancelled' + label;
         if (!inPlaceWrap) scrollBottom();
         resolve(false);
+      },
 
-      } else if (msg.type === 'error') {
-        es.close();
+      error: msg => {
         dotsEl.remove();
         barWrap.remove();
         captionEl.remove();
@@ -2709,18 +2647,17 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
         botBubble.innerHTML += `<span style="color:var(--danger)">⚠ ${escapeHtml(msg.message)}</span>`;
         if (!inPlaceWrap) scrollBottom();
         resolve(false);
-      }
-    };
+      },
 
-    es.onerror = () => {
-      es.close();
-      if (dotsEl.parentNode) dotsEl.remove();
-      if (barWrap.parentNode) barWrap.remove();
-      if (captionEl.parentNode) captionEl.remove();
-      cancelBtn.remove();
-      botBubble.innerHTML += `<span style="color:var(--danger)">⚠ Connection lost — check server logs.</span>`;
-      resolve(false);
-    };
+      lost: () => {
+        if (dotsEl.parentNode) dotsEl.remove();
+        if (barWrap.parentNode) barWrap.remove();
+        if (captionEl.parentNode) captionEl.remove();
+        cancelBtn.remove();
+        botBubble.innerHTML += `<span style="color:var(--danger)">⚠ Connection lost — check server logs.</span>`;
+        resolve(false);
+      },
+    });
   })
   .catch(err => {
     if (dotsEl.parentNode) dotsEl.remove();

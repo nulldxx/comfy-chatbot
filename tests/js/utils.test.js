@@ -1,4 +1,4 @@
-import { escapeHtml, fuzzyScore, parseJsonResponse, expandAliases, applyReplacements, upsertReplacement, deriveFaceDetailPrompt, isVideoUrl,
+import { escapeHtml, fuzzyScore, expandAliases, applyReplacements, upsertReplacement, deriveFaceDetailPrompt, isVideoUrl,
          fmtDuration, clampVideo, recomputeVideo, DEFAULT_VIDEO_SETTINGS, buildVideoPrompt, i2vTooltip, reorderList,
          normalizeVideoMeta, videoPromptOpts, fl2vaInstruction, I2VA_INSTRUCTION, FL2VA_LANDING,
          formatFscheckResult, computeDiffBox, clampMenuPosition,
@@ -186,58 +186,6 @@ describe('fuzzyScore', () => {
 
   test('returns -1 when query is longer than text', () => {
     expect(fuzzyScore('abcdef', 'abc')).toBe(-1);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// parseJsonResponse
-// ---------------------------------------------------------------------------
-
-function makeResponse(body, { ok = true, status = 200 } = {}) {
-  return {
-    ok,
-    status,
-    text: () => Promise.resolve(body),
-  };
-}
-
-describe('parseJsonResponse', () => {
-  test('parses valid JSON', async () => {
-    const result = await parseJsonResponse(makeResponse('{"key":"value"}'));
-    expect(result).toEqual({ key: 'value' });
-  });
-
-  test('parses JSON array', async () => {
-    const result = await parseJsonResponse(makeResponse('[1,2,3]'));
-    expect(result).toEqual([1, 2, 3]);
-  });
-
-  test('throws with snippet when ok response contains non-JSON', async () => {
-    await expect(parseJsonResponse(makeResponse('<html>timeout</html>')))
-      .rejects.toThrow('Server returned a non-JSON response');
-  });
-
-  test('includes snippet from non-JSON ok response', async () => {
-    await expect(parseJsonResponse(makeResponse('Gateway Timeout')))
-      .rejects.toThrow('Gateway Timeout');
-  });
-
-  test('throws with HTTP status when non-ok response contains non-JSON', async () => {
-    await expect(parseJsonResponse(makeResponse('Not Found', { ok: false, status: 404 })))
-      .rejects.toThrow('Request failed (HTTP 404)');
-  });
-
-  test('throws without snippet when body is empty', async () => {
-    const err = await parseJsonResponse(makeResponse('', { ok: false, status: 500 }))
-      .catch(e => e);
-    expect(err.message).toBe('Request failed (HTTP 500)');
-  });
-
-  test('truncates long snippet to 120 characters', async () => {
-    const longBody = 'x'.repeat(200);
-    const err = await parseJsonResponse(makeResponse(longBody)).catch(e => e);
-    const snippet = err.message.split(': ')[1];
-    expect(snippet.length).toBeLessThanOrEqual(120);
   });
 });
 

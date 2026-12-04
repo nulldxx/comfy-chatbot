@@ -6,6 +6,7 @@ import {
 import { escapeHtml, formatFscheckResult } from '../utils.js';
 import { state } from '../state.js';
 import { renderArchiveBrowser } from '../archive.js';
+import { api, streamJob } from '../api.js';
 
 export const filesCommands = [
   {
@@ -81,8 +82,7 @@ export const filesCommands = [
           return;
         }
         const bubble = addMessage('bot', '<div class="status-text">Deleting today\'s images…</div>').parentElement.querySelector('.bubble');
-        fetch('/api/images?filter=today')
-          .then(r => r.json())
+        api('/api/images?filter=today')
           .then(images => {
             if (!images.length) {
               bubble.innerHTML = 'No images generated today.';
@@ -123,10 +123,8 @@ export const filesCommands = [
           return;
         }
         const bubble = addMessage('bot', '<div class="status-text">Deleting all images…</div>').parentElement.querySelector('.bubble');
-        fetch('/api/images', { method: 'DELETE' })
-          .then(r => r.json().then(data => ({ ok: r.ok, data })))
-          .then(({ ok, data }) => {
-            if (!ok || data.error) throw new Error(data.error || 'Delete failed');
+        api('/api/images', { method: 'DELETE', fallback: 'Delete failed' })
+          .then(data => {
             state.history.length = 0;
             state.historyIdx = -1;
             state.savedDraft = '';
@@ -159,38 +157,30 @@ export const filesCommands = [
         const color = toneColor[f.tone] || toneColor.muted;
         return `<div><span style="color:${color}">${f.icon}</span> <strong>${escapeHtml(label)}</strong> — <span style="color:${color}">${escapeHtml(f.label)}</span></div>`;
       };
-      fetch('/api/fscheck', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-          if (!ok || data.error || !data.job_id) throw new Error(data.error || 'Could not start filesystem check');
-          const es = new EventSource(`/api/progress/${data.job_id}`);
-          es.onmessage = e => {
-            const msg = JSON.parse(e.data);
-            if (msg.type === 'progress') {
+      api('/api/fscheck', { json: {}, fallback: 'Could not start filesystem check' })
+        .then(data => {
+          if (!data.job_id) throw new Error('Could not start filesystem check');
+          streamJob(data.job_id, {
+            progress: msg => {
               bubble.innerHTML = `<div class="status-text">${escapeHtml(msg.message)}</div>`;
               scrollBottom();
-            } else if (msg.type === 'done') {
-              es.close();
+            },
+            done: msg => {
               bubble.innerHTML =
                 '<div style="margin-bottom:4px"><strong>Filesystem check</strong></div>' +
                 renderRow('Output volume', msg.output) +
                 renderRow('Archive volume', msg.archive);
               scrollBottom();
-            } else if (msg.type === 'error') {
-              es.close();
+            },
+            error: msg => {
               bubble.innerHTML = `<span style="color:var(--danger)">⚠ Filesystem check failed: ${escapeHtml(msg.message || 'unknown error')}</span>`;
               scrollBottom();
-            }
-          };
-          es.onerror = () => {
-            es.close();
-            bubble.innerHTML = '<span style="color:var(--danger)">⚠ Lost connection to the filesystem check.</span>';
-            scrollBottom();
-          };
+            },
+            lost: () => {
+              bubble.innerHTML = '<span style="color:var(--danger)">⚠ Lost connection to the filesystem check.</span>';
+              scrollBottom();
+            },
+          });
         })
         .catch(err => {
           bubble.innerHTML = `<span style="color:var(--danger)">⚠ ${escapeHtml(err.message)}</span>`;
@@ -226,14 +216,11 @@ export const filesCommands = [
       const targets = [...state.sessionImages];
       const filenames = targets.map(url => decodeURIComponent(url.split('/').pop()));
       const bubble = addMessage('bot', '<div class="status-text">Archiving…</div>').parentElement.querySelector('.bubble');
-      fetch('/api/archive', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: 'session', filenames, name }),
+      api('/api/archive', {
+        json: { scope: 'session', filenames, name },
+        fallback: 'Archive failed',
       })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-          if (!ok || data.error) throw new Error(data.error || 'Archive failed');
+        .then(data => {
           targets.forEach(removeImageFromChat);
           bubble.innerHTML = `Archived ${data.archived} image(s) to <code>${escapeHtml(data.folder)}</code> on the encrypted volume.`;
           scrollBottom();
@@ -254,14 +241,11 @@ export const filesCommands = [
       addMessage('user', escapeHtml(raw), raw);
       const name = raw.trim().slice(parts[0].length).trim();
       const bubble = addMessage('bot', '<div class="status-text">Archiving today\'s images…</div>').parentElement.querySelector('.bubble');
-      fetch('/api/archive', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: 'today', name }),
+      api('/api/archive', {
+        json: { scope: 'today', name },
+        fallback: 'Archive failed',
       })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-          if (!ok || data.error) throw new Error(data.error || 'Archive failed');
+        .then(data => {
           if (!data.archived) {
             bubble.innerHTML = 'No images generated today to archive.';
             scrollBottom();
@@ -299,14 +283,11 @@ export const filesCommands = [
           return;
         }
         const bubble = addMessage('bot', '<div class="status-text">Archiving all images…</div>').parentElement.querySelector('.bubble');
-        fetch('/api/archive', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ scope: 'all', name }),
+        api('/api/archive', {
+          json: { scope: 'all', name },
+          fallback: 'Archive failed',
         })
-          .then(r => r.json().then(data => ({ ok: r.ok, data })))
-          .then(({ ok, data }) => {
-            if (!ok || data.error) throw new Error(data.error || 'Archive failed');
+          .then(data => {
             state.history.length = 0;
             state.historyIdx = -1;
             state.savedDraft = '';
