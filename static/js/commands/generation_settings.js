@@ -1,0 +1,604 @@
+// The image, video, denoise and iteration settings commands.
+
+import { addMessage, scrollBottom } from '../dom.js';
+import {
+  escapeHtml, activeAccelerator, VIDEO_OPTIMIZATIONS, BASE_VIDEO_STEPS, fmtDuration, clampVideo,
+  recomputeVideo, VIDEO_LIMITS, DEFAULT_VIDEO_SETTINGS,
+} from '../utils.js';
+import { state, RESOLUTION_PRESETS, DEFAULT_DENOISE, VIDEO_RESOLUTION_PRESETS } from '../state.js';
+
+export const generationSettingsCommands = [
+  {
+    name: '/image-settings',
+    usage: '/image-settings',
+    summary: 'set image resolution & generation steps (presets, flip, use workflow default)',
+    args: '',
+    help: 'set resolution &amp; generation steps for image generation',
+    notes: 'resolution presets: ipad, hd, fhd, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; tick <em>Use workflow default</em> to ignore the override &nbsp;·&nbsp; steps does not affect face-detail, upscale, image2image or image2video',
+    run({ raw }) {
+      addMessage('user', escapeHtml(raw), raw);
+      // Echoed twice: carried over unchanged from the old if-chain.
+      addMessage('user', escapeHtml(raw), raw);
+      const DEFAULT_RES = { width: 1365, height: 768 };
+      const work = {
+        width:  state.currentResolution ? state.currentResolution.width  : DEFAULT_RES.width,
+        height: state.currentResolution ? state.currentResolution.height : DEFAULT_RES.height,
+        useDefaultRes: !state.currentResolution,
+        steps: state.currentGenerationSteps !== null ? state.currentGenerationSteps : 20,
+        useDefaultSteps: state.currentGenerationSteps === null,
+      };
+
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:6px';
+
+      const resRow = document.createElement('div');
+      resRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300);flex-wrap:wrap';
+      const resLbl = document.createElement('span');
+      resLbl.textContent = 'Resolution:';
+      resLbl.style.cssText = 'min-width:92px;color:var(--g-400)';
+      const mkDim = key => {
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.style.cssText = 'width:62px;background:var(--g-900);border:1px solid var(--g-800);border-radius:4px;color:var(--g-100);padding:2px 4px;font-size:0.85rem;text-align:center';
+        inp.addEventListener('change', () => {
+          const v = parseInt(inp.value, 10);
+          if (!isNaN(v)) work[key] = Math.min(8192, Math.max(64, v));
+          inp.value = String(work[key]);
+          work.useDefaultRes = false;
+          defaultResBox.checked = false;
+        });
+        return inp;
+      };
+      const widthInp  = mkDim('width');
+      const heightInp = mkDim('height');
+      const times = document.createElement('span');
+      times.textContent = '×';
+      times.style.color = 'var(--g-700)';
+      const flipBtn = document.createElement('button');
+      flipBtn.textContent = '⇄';
+      flipBtn.className = 'sel-btn';
+      flipBtn.title = 'Swap width and height';
+      flipBtn.style.cssText = 'flex:none;width:30px;padding:2px 0;font-size:0.95rem;line-height:1';
+      const refreshRes = () => { widthInp.value = String(work.width); heightInp.value = String(work.height); };
+      flipBtn.addEventListener('click', () => {
+        [work.width, work.height] = [work.height, work.width];
+        work.useDefaultRes = false;
+        defaultResBox.checked = false;
+        refreshRes();
+      });
+      resRow.appendChild(resLbl); resRow.appendChild(widthInp); resRow.appendChild(times);
+      resRow.appendChild(heightInp); resRow.appendChild(flipBtn);
+      wrap.appendChild(resRow);
+
+      const presetRow = document.createElement('div');
+      presetRow.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:0.8rem;flex-wrap:wrap;padding-left:100px';
+      const setRes = (w, h) => {
+        work.width = w; work.height = h;
+        work.useDefaultRes = false;
+        defaultResBox.checked = false;
+        refreshRes();
+      };
+      const mkPreset = (label, onClick) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.className = 'sel-btn';
+        b.style.cssText = 'flex:none;padding:2px 8px;font-size:0.78rem;color:var(--g-400)';
+        b.addEventListener('click', onClick);
+        return b;
+      };
+      Object.entries(RESOLUTION_PRESETS).forEach(([key, p]) => {
+        presetRow.appendChild(mkPreset(key, () => setRes(p.width, p.height)));
+      });
+      presetRow.appendChild(mkPreset('phone', () => {
+        const dpr  = window.devicePixelRatio || 1;
+        const snap = v => Math.round(v / 8) * 8;
+        const physW = snap(window.screen.width  * dpr);
+        const physH = snap(window.screen.height * dpr);
+        setRes(Math.min(physW, physH), Math.max(physW, physH));
+      }));
+      wrap.appendChild(presetRow);
+
+      const defaultResRow = document.createElement('label');
+      defaultResRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.82rem;color:var(--g-300);cursor:pointer;padding-left:100px';
+      const defaultResBox = document.createElement('input');
+      defaultResBox.type = 'checkbox';
+      defaultResBox.checked = work.useDefaultRes;
+      defaultResBox.style.cssText = 'width:14px;height:14px;accent-color:var(--neon-2);cursor:pointer';
+      defaultResBox.addEventListener('change', () => { work.useDefaultRes = defaultResBox.checked; });
+      const defaultResLbl = document.createElement('span');
+      defaultResLbl.innerHTML = 'Use workflow default <span style="color:var(--g-700)">— ignore the resolution above</span>';
+      defaultResRow.appendChild(defaultResBox); defaultResRow.appendChild(defaultResLbl);
+      wrap.appendChild(defaultResRow);
+
+      const stepsRow = document.createElement('div');
+      stepsRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300);margin-top:4px';
+      const stepsLbl = document.createElement('span');
+      stepsLbl.textContent = 'Steps:';
+      stepsLbl.style.cssText = 'min-width:92px;color:var(--g-400)';
+      const stepsSlider = document.createElement('input');
+      stepsSlider.type = 'range';
+      stepsSlider.min = '1'; stepsSlider.max = '100'; stepsSlider.step = '1';
+      stepsSlider.value = String(work.steps);
+      stepsSlider.style.cssText = 'width:130px;accent-color:var(--neon-2);cursor:pointer';
+      const stepsInp = document.createElement('input');
+      stepsInp.type = 'text';
+      stepsInp.value = String(work.steps);
+      stepsInp.style.cssText = 'width:52px;background:var(--g-900);border:1px solid var(--g-800);border-radius:4px;color:var(--g-100);padding:2px 4px;font-size:0.85rem;text-align:center';
+      const onStepsEdit = v => {
+        const n = parseInt(v, 10);
+        if (isNaN(n)) { stepsInp.value = String(work.steps); return; }
+        work.steps = Math.min(200, Math.max(1, n));
+        stepsInp.value = String(work.steps);
+        stepsSlider.value = String(Math.min(100, work.steps));
+        work.useDefaultSteps = false;
+        defaultStepsBox.checked = false;
+      };
+      stepsSlider.addEventListener('input', () => onStepsEdit(stepsSlider.value));
+      stepsInp.addEventListener('change', () => onStepsEdit(stepsInp.value));
+      stepsRow.appendChild(stepsLbl); stepsRow.appendChild(stepsSlider); stepsRow.appendChild(stepsInp);
+      wrap.appendChild(stepsRow);
+
+      const defaultStepsRow = document.createElement('label');
+      defaultStepsRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.82rem;color:var(--g-300);cursor:pointer;padding-left:100px';
+      const defaultStepsBox = document.createElement('input');
+      defaultStepsBox.type = 'checkbox';
+      defaultStepsBox.checked = work.useDefaultSteps;
+      defaultStepsBox.style.cssText = 'width:14px;height:14px;accent-color:var(--neon-2);cursor:pointer';
+      defaultStepsBox.addEventListener('change', () => { work.useDefaultSteps = defaultStepsBox.checked; });
+      const defaultStepsLbl = document.createElement('span');
+      defaultStepsLbl.innerHTML = 'Use workflow default <span style="color:var(--g-700)">— does not affect face-detail, upscale, image2image or image2video</span>';
+      defaultStepsRow.appendChild(defaultStepsBox); defaultStepsRow.appendChild(defaultStepsLbl);
+      wrap.appendChild(defaultStepsRow);
+
+      const btnRow = document.createElement('div');
+      btnRow.style.cssText = 'display:flex;gap:8px;margin-top:4px';
+      const applyBtn = document.createElement('button');
+      applyBtn.textContent = 'Apply';
+      applyBtn.className = 'sel-btn';
+      applyBtn.style.cssText = 'flex:none;padding:4px 14px;font-size:0.85rem';
+      const resetBtn = document.createElement('button');
+      resetBtn.textContent = 'Reset to defaults';
+      resetBtn.className = 'sel-btn';
+      resetBtn.style.cssText = 'flex:none;padding:4px 14px;font-size:0.85rem;color:var(--g-400)';
+      applyBtn.addEventListener('click', () => {
+        state.currentResolution = work.useDefaultRes ? null : { width: work.width, height: work.height };
+        state.currentGenerationSteps = work.useDefaultSteps ? null : work.steps;
+        const resTxt = state.currentResolution
+          ? `<strong style="color:var(--neon)">${state.currentResolution.width}×${state.currentResolution.height}</strong>`
+          : '<span style="color:var(--g-700)">workflow default</span>';
+        const stepsTxt = state.currentGenerationSteps !== null
+          ? `<strong style="color:var(--neon)">${state.currentGenerationSteps}</strong>`
+          : '<span style="color:var(--g-700)">workflow default</span>';
+        addMessage('bot', `Image settings set — Resolution ${resTxt} · Steps ${stepsTxt}`);
+        scrollBottom();
+      });
+      resetBtn.addEventListener('click', () => {
+        work.width = DEFAULT_RES.width; work.height = DEFAULT_RES.height;
+        work.useDefaultRes = false;
+        work.steps = 20; work.useDefaultSteps = true;
+        defaultResBox.checked = false;
+        defaultStepsBox.checked = true;
+        stepsSlider.value = String(work.steps);
+        stepsInp.value = String(work.steps);
+        refreshRes();
+      });
+      btnRow.appendChild(applyBtn);
+      btnRow.appendChild(resetBtn);
+      wrap.appendChild(btnRow);
+
+      refreshRes();
+      const bubble = addMessage('bot', '<strong>Image settings</strong> <span style="color:var(--g-700)">(image generation)</span>').parentElement.querySelector('.bubble');
+      bubble.appendChild(wrap);
+      scrollBottom();
+    },
+  },
+  {
+    name: '/iterations',
+    usage: '/iterations <n>',
+    summary: 'set images generated per prompt',
+    args: ' ',
+    help: 'generate n images per prompt (default 1)',
+    notes: 'runs server-side — keeps going and records to the chat if you close the tab &nbsp;·&nbsp; a failed step pauses for ⟳ retry',
+    run({ raw, parts }) {
+      addMessage('user', escapeHtml(raw), raw);
+      if (!parts[1]) {
+        addMessage('bot', `Each prompt currently generates <strong style="color:var(--neon)">${state.iterations}</strong> image(s).<br>Usage: <code>/iterations &lt;n&gt;</code> — e.g. <code>/iterations 8</code>`);
+        return;
+      }
+      const n = parseInt(parts[1], 10);
+      if (isNaN(n) || n < 1 || n > 64) {
+        addMessage('bot', '<span style="color:var(--danger)">⚠ Iterations must be a number between 1 and 64.</span>');
+        return;
+      }
+      state.iterations = n;
+      state.iterationsFromSequence = false;
+      addMessage('bot', `Each prompt will now generate <strong style="color:var(--neon)">${state.iterations}</strong> image(s)${n > 1 ? ', one after another' : ''}.`);
+    },
+  },
+  {
+    name: '/denoise',
+    usage: '/denoise',
+    summary: 'set denoise defaults for face-detail, image2image, inpainting, upscale',
+    args: '',
+    help: 'set the default denoise strength for this session for face-detail, image2image, inpainting and upscale (sliders; Reset restores defaults 0.35 / 0.30 / 0.45 / 0.15)',
+    notes: 'session-only; snapshotted by <code>/settings-save</code> and shown under <code>/settings</code>',
+    run({ raw }) {
+      addMessage('user', escapeHtml(raw), raw);
+      // Echoed twice: carried over unchanged from the old if-chain.
+      addMessage('user', escapeHtml(raw), raw);
+      const DENOISE_ROWS = [
+        { key: 'face',        label: 'Face-detailer' },
+        { key: 'image2image', label: 'Image2image'   },
+        { key: 'inpaint',     label: 'Inpainting'    },
+        { key: 'upscale',     label: 'Upscale'       },
+      ];
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:6px';
+      const sliders = {};
+      const inputs  = {};
+      DENOISE_ROWS.forEach(({ key, label }) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300)';
+        const lbl = document.createElement('span');
+        lbl.textContent = label + ':';
+        lbl.style.cssText = 'min-width:110px;color:var(--g-400)';
+        const sl = document.createElement('input');
+        sl.type = 'range'; sl.min = '0.01'; sl.max = '1'; sl.step = '0.01';
+        sl.value = state.currentDenoise[key].toFixed(2);
+        sl.style.cssText = 'width:130px;accent-color:var(--neon-2);cursor:pointer';
+        const inp = document.createElement('input');
+        inp.type = 'text'; inp.value = state.currentDenoise[key].toFixed(2);
+        inp.style.cssText = 'width:44px;background:var(--g-900);border:1px solid var(--g-800);border-radius:4px;color:var(--g-100);padding:2px 4px;font-size:0.85rem;text-align:center';
+        sl.addEventListener('input', () => { inp.value = parseFloat(sl.value).toFixed(2); });
+        inp.addEventListener('change', () => {
+          let v = parseFloat(inp.value);
+          if (isNaN(v)) v = state.currentDenoise[key];
+          v = Math.min(1, Math.max(0.01, Math.round(v * 100) / 100));
+          inp.value = v.toFixed(2);
+          sl.value  = v.toFixed(2);
+        });
+        sliders[key] = sl; inputs[key] = inp;
+        row.appendChild(lbl); row.appendChild(sl); row.appendChild(inp);
+        wrap.appendChild(row);
+      });
+      const btnRow = document.createElement('div');
+      btnRow.style.cssText = 'display:flex;gap:8px;margin-top:4px';
+      const applyBtn = document.createElement('button');
+      applyBtn.textContent = 'Apply';
+      applyBtn.className = 'sel-btn';
+      applyBtn.style.cssText = 'flex:none;padding:4px 14px;font-size:0.85rem';
+      const resetBtn = document.createElement('button');
+      resetBtn.textContent = 'Reset to defaults';
+      resetBtn.className = 'sel-btn';
+      resetBtn.style.cssText = 'flex:none;padding:4px 14px;font-size:0.85rem;color:var(--g-400)';
+      applyBtn.addEventListener('click', () => {
+        DENOISE_ROWS.forEach(({ key }) => {
+          state.currentDenoise[key] = parseFloat(sliders[key].value);
+        });
+        const summary = DENOISE_ROWS.map(({ key, label }) =>
+          `${label}: <strong style="color:var(--neon)">${state.currentDenoise[key].toFixed(2)}</strong>`).join(' · ');
+        addMessage('bot', `Denoise defaults set — ${summary}`);
+        scrollBottom();
+      });
+      resetBtn.addEventListener('click', () => {
+        state.currentDenoise = { ...DEFAULT_DENOISE };
+        DENOISE_ROWS.forEach(({ key }) => {
+          sliders[key].value = DEFAULT_DENOISE[key].toFixed(2);
+          inputs[key].value  = DEFAULT_DENOISE[key].toFixed(2);
+        });
+        addMessage('bot', 'Denoise defaults reset to: Face-detailer <strong style="color:var(--neon)">0.35</strong> · Image2image <strong style="color:var(--neon)">0.30</strong> · Inpainting <strong style="color:var(--neon)">0.45</strong> · Upscale <strong style="color:var(--neon)">0.15</strong>');
+        scrollBottom();
+      });
+      btnRow.appendChild(applyBtn);
+      btnRow.appendChild(resetBtn);
+      wrap.appendChild(btnRow);
+      const bubble = addMessage('bot', '<strong>Denoise defaults</strong>').parentElement.querySelector('.bubble');
+      bubble.appendChild(wrap);
+      scrollBottom();
+    },
+  },
+  {
+    name: '/video-settings',
+    usage: '/video-settings',
+    summary: 'set video duration, frames, fps, resolution & audio (lock one, the others follow)',
+    args: '',
+    help: 'set video duration, frames, fps, resolution &amp; audio for image2video',
+    notes: 'lock one value (🔒); editing either of the other two keeps <code>frames = duration × fps</code> &nbsp;·&nbsp; only one lock at a time &nbsp;·&nbsp; resolution presets: 360p, 540p, 720p, 1080p, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; resolution is separate from <code>/image-settings</code> (videos have different constraints) &nbsp;·&nbsp; steps overrides the video workflow&rsquo;s sampler steps (tick <em>Use workflow default</em> to leave them alone) &nbsp;·&nbsp; untick Audio for a silent clip (<code>overall_soundscape</code> &amp; <code>non_diegetic_music</code> sent as N/A) &nbsp;·&nbsp; the five <em>Optimisations</em> boxes bypass the matching <code>[opt:&hellip;]</code> nodes in the video workflow (all on = fast, lower-quality preview) &nbsp;·&nbsp; ticking <em>Turbo 4-step LoRA</em> sets Steps to 4, unticking it returns them to the workflow default',
+    run({ raw }) {
+      addMessage('user', escapeHtml(raw), raw);
+      // Echoed twice: carried over unchanged from the old if-chain.
+      addMessage('user', escapeHtml(raw), raw);
+      const VIDEO_ROWS = [
+        { key: 'duration', label: 'Duration (s)' },
+        { key: 'frames',   label: 'Frames'       },
+        { key: 'fps',      label: 'FPS'          },
+      ];
+      const work    = { ...state.currentVideoSettings };
+      let   lockSel = state.videoLock;
+      // Collapse a pre-upgrade session's stacked accelerators (see activeAccelerator)
+      // down to the one in force, so the ticks below match what is actually sent.
+      const collapseAccels = () => {
+        const winner = activeAccelerator(work);
+        VIDEO_OPTIMIZATIONS.forEach(o => {
+          if (o.steps && (!winner || o.steps !== winner.steps)) work[o.stateKey] = false;
+        });
+      };
+      collapseAccels();
+      // Steps override is kept out of `work` (which is spread wholesale into
+      // state.currentVideoSettings on Apply) — it has its own state field.
+      // With an accelerator LoRA on and no explicit override the template's baked-in
+      // steps are wrong for it, so the panel opens pre-filled at that LoRA's count.
+      const accelSteps = () => {
+        const accel = activeAccelerator(work);
+        return { steps: accel ? accel.steps : BASE_VIDEO_STEPS, useDefault: !accel };
+      };
+      const stepsWork = state.currentVideoSteps !== null
+        ? { steps: state.currentVideoSteps, useDefault: false }
+        : accelSteps();
+      const els = {};
+
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:6px';
+
+      function refresh() {
+        VIDEO_ROWS.forEach(({ key }) => {
+          const locked = lockSel === key;
+          const { lockBtn, slider, input } = els[key];
+          lockBtn.textContent = locked ? '🔒' : '🔓';
+          lockBtn.title = locked ? `${key} is locked — drag the others` : `lock ${key}`;
+          slider.disabled = locked;
+          input.disabled  = locked;
+          slider.style.opacity = locked ? '0.35' : '';
+          slider.value = String(work[key]);
+          input.value  = key === 'duration' ? fmtDuration(work[key]) : String(work[key]);
+        });
+      }
+
+      function onEdit(key, rawVal) {
+        const v = parseFloat(rawVal);
+        if (isNaN(v)) { refresh(); return; }
+        work[key] = clampVideo(key, v);
+        recomputeVideo(work, lockSel, key);
+        refresh();
+      }
+
+      VIDEO_ROWS.forEach(({ key, label }) => {
+        const lim = VIDEO_LIMITS[key];
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300)';
+
+        const lockBtn = document.createElement('button');
+        lockBtn.className = 'sel-btn';
+        lockBtn.style.cssText = 'flex:none;width:30px;padding:2px 0;font-size:0.95rem;line-height:1';
+        lockBtn.addEventListener('click', () => {
+          if (lockSel === key) return;
+          lockSel = key;
+          refresh();
+        });
+
+        const lbl = document.createElement('span');
+        lbl.textContent = label + ':';
+        lbl.style.cssText = 'min-width:92px;color:var(--g-400)';
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.min = String(lim.min); slider.max = String(lim.max);
+        slider.step = key === 'duration' ? '0.1' : '1';
+        slider.style.cssText = 'width:130px;accent-color:var(--neon-2);cursor:pointer';
+        slider.addEventListener('input', () => onEdit(key, slider.value));
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.style.cssText = 'width:52px;background:var(--g-900);border:1px solid var(--g-800);border-radius:4px;color:var(--g-100);padding:2px 4px;font-size:0.85rem;text-align:center';
+        input.addEventListener('change', () => onEdit(key, input.value));
+
+        els[key] = { lockBtn, slider, input };
+        row.appendChild(lockBtn); row.appendChild(lbl); row.appendChild(slider); row.appendChild(input);
+        wrap.appendChild(row);
+      });
+
+      const resRow = document.createElement('div');
+      resRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300)';
+      const resLbl = document.createElement('span');
+      resLbl.textContent = 'Resolution:';
+      resLbl.style.cssText = 'min-width:92px;color:var(--g-400)';
+      const mkDim = key => {
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.style.cssText = 'width:58px;background:var(--g-900);border:1px solid var(--g-800);border-radius:4px;color:var(--g-100);padding:2px 4px;font-size:0.85rem;text-align:center';
+        inp.addEventListener('change', () => {
+          const v = parseFloat(inp.value);
+          if (!isNaN(v)) work[key] = clampVideo(key, v);
+          inp.value = String(work[key]);
+        });
+        return inp;
+      };
+      const widthInp  = mkDim('width');
+      const heightInp = mkDim('height');
+      const times = document.createElement('span');
+      times.textContent = '×';
+      times.style.color = 'var(--g-700)';
+      const flipBtn = document.createElement('button');
+      flipBtn.textContent = '⇄';
+      flipBtn.className = 'sel-btn';
+      flipBtn.title = 'Swap width and height';
+      flipBtn.style.cssText = 'flex:none;width:30px;padding:2px 0;font-size:0.95rem;line-height:1';
+      const refreshRes = () => { widthInp.value = String(work.width); heightInp.value = String(work.height); };
+      flipBtn.addEventListener('click', () => { [work.width, work.height] = [work.height, work.width]; refreshRes(); });
+      resRow.appendChild(resLbl); resRow.appendChild(widthInp); resRow.appendChild(times);
+      resRow.appendChild(heightInp); resRow.appendChild(flipBtn);
+      wrap.appendChild(resRow);
+      refreshRes();
+
+      const presetRow = document.createElement('div');
+      presetRow.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:0.8rem;flex-wrap:wrap;padding-left:100px';
+      const setRes = (w, h) => {
+        work.width  = clampVideo('width',  w);
+        work.height = clampVideo('height', h);
+        refreshRes();
+      };
+      const mkPreset = (label, onClick) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.className = 'sel-btn';
+        b.style.cssText = 'flex:none;padding:2px 8px;font-size:0.78rem;color:var(--g-400)';
+        b.addEventListener('click', onClick);
+        return b;
+      };
+      Object.entries(VIDEO_RESOLUTION_PRESETS).forEach(([key, p]) => {
+        presetRow.appendChild(mkPreset(key, () => setRes(p.width, p.height)));
+      });
+      presetRow.appendChild(mkPreset('phone', () => {
+        const dpr  = window.devicePixelRatio || 1;
+        const snap = v => Math.round(v / 16) * 16;
+        const physW = snap(window.screen.width  * dpr);
+        const physH = snap(window.screen.height * dpr);
+        setRes(Math.min(physW, physH), Math.max(physW, physH));
+      }));
+      wrap.appendChild(presetRow);
+
+      // Every boolean row goes through one factory, and every box it makes is
+      // registered in `boxes` so Reset can re-sync them all — forgetting one is how a
+      // stale tick survives a Reset.
+      const boxes = [];
+      const mkCheckbox = (key, labelHtml, onToggle) => {
+        const row = document.createElement('label');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300);cursor:pointer';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = work[key] !== false;
+        box.style.cssText = 'width:15px;height:15px;accent-color:var(--neon-2);cursor:pointer';
+        box.addEventListener('change', () => {
+          work[key] = box.checked;
+          if (onToggle) onToggle(box.checked);
+        });
+        const lbl = document.createElement('span');
+        lbl.innerHTML = labelHtml;
+        row.appendChild(box); row.appendChild(lbl);
+        boxes.push({ key, box });
+        wrap.appendChild(row);
+        return box;
+      };
+
+      mkCheckbox('audio', 'Audio <span style="color:var(--g-700)">— off asks for a silent clip (soundscape &amp; music sent as N/A)</span>');
+
+      const stepsRow = document.createElement('div');
+      stepsRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300);margin-top:4px';
+      const stepsLbl = document.createElement('span');
+      stepsLbl.textContent = 'Steps:';
+      stepsLbl.style.cssText = 'min-width:92px;color:var(--g-400)';
+      const stepsSlider = document.createElement('input');
+      stepsSlider.type = 'range';
+      stepsSlider.min = '1'; stepsSlider.max = '100'; stepsSlider.step = '1';
+      stepsSlider.value = String(stepsWork.steps);
+      stepsSlider.style.cssText = 'width:130px;accent-color:var(--neon-2);cursor:pointer';
+      const stepsInp = document.createElement('input');
+      stepsInp.type = 'text';
+      stepsInp.value = String(stepsWork.steps);
+      stepsInp.style.cssText = 'width:52px;background:var(--g-900);border:1px solid var(--g-800);border-radius:4px;color:var(--g-100);padding:2px 4px;font-size:0.85rem;text-align:center';
+      // Sync all three steps controls from stepsWork. Shared by manual edits, the
+      // Turbo checkbox and Reset, so they cannot drift apart.
+      const refreshSteps = () => {
+        stepsInp.value = String(stepsWork.steps);
+        stepsSlider.value = String(Math.min(100, stepsWork.steps));
+        defaultStepsBox.checked = stepsWork.useDefault;
+      };
+      const onStepsEdit = v => {
+        const n = parseInt(v, 10);
+        if (isNaN(n)) { stepsInp.value = String(stepsWork.steps); return; }
+        stepsWork.steps = Math.min(200, Math.max(1, n));
+        stepsWork.useDefault = false;
+        refreshSteps();
+      };
+      stepsSlider.addEventListener('input', () => onStepsEdit(stepsSlider.value));
+      stepsInp.addEventListener('change', () => onStepsEdit(stepsInp.value));
+      stepsRow.appendChild(stepsLbl); stepsRow.appendChild(stepsSlider); stepsRow.appendChild(stepsInp);
+      wrap.appendChild(stepsRow);
+
+      const defaultStepsRow = document.createElement('label');
+      defaultStepsRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.82rem;color:var(--g-300);cursor:pointer;padding-left:100px';
+      const defaultStepsBox = document.createElement('input');
+      defaultStepsBox.type = 'checkbox';
+      defaultStepsBox.checked = stepsWork.useDefault;
+      defaultStepsBox.style.cssText = 'width:14px;height:14px;accent-color:var(--neon-2);cursor:pointer';
+      defaultStepsBox.addEventListener('change', () => { stepsWork.useDefault = defaultStepsBox.checked; });
+      const defaultStepsLbl = document.createElement('span');
+      defaultStepsLbl.innerHTML = 'Use workflow default <span style="color:var(--g-700)">— ignore the steps above</span>';
+      defaultStepsRow.appendChild(defaultStepsBox); defaultStepsRow.appendChild(defaultStepsLbl);
+      wrap.appendChild(defaultStepsRow);
+
+      const optsHdr = document.createElement('div');
+      optsHdr.style.cssText = 'font-size:0.82rem;color:var(--g-400);margin-top:8px';
+      optsHdr.innerHTML = 'Optimisations <span style="color:var(--g-700)">— trade quality for speed; the accelerator LoRAs are mutually exclusive</span>';
+      wrap.appendChild(optsHdr);
+      VIDEO_OPTIMIZATIONS.forEach(({ stateKey, label, steps, hint: optHint }) => {
+        const labelHtml = escapeHtml(label) +
+          (optHint ? ` <span style="color:var(--g-700)">— ${escapeHtml(optHint)}</span>` : '');
+        // An accelerator carries its step count with it: the LoRA at the template's
+        // baked-in steps is wasted work, and the template's steps without the LoRA
+        // is mush. An explicit steps edit afterwards still wins.
+        mkCheckbox(stateKey, labelHtml, steps ? on => {
+          if (on) {
+            // Accelerators of a different step count cannot be stacked with this one.
+            VIDEO_OPTIMIZATIONS.forEach(o => {
+              if (!o.steps || o.stateKey === stateKey || o.steps === steps) return;
+              work[o.stateKey] = false;
+              const reg = boxes.find(b => b.key === o.stateKey);
+              if (reg) reg.box.checked = false;
+            });
+          }
+          Object.assign(stepsWork, accelSteps());
+          refreshSteps();
+        } : null);
+      });
+
+      const hint = document.createElement('div');
+      hint.style.cssText = 'font-size:0.78rem;color:var(--g-700);margin-top:2px';
+      hint.innerHTML = 'Lock one value (🔒), then drag or type the others — the third follows so that <code>frames = duration × fps</code>.';
+      wrap.appendChild(hint);
+
+      const btnRow = document.createElement('div');
+      btnRow.style.cssText = 'display:flex;gap:8px;margin-top:4px';
+      const applyBtn = document.createElement('button');
+      applyBtn.textContent = 'Apply';
+      applyBtn.className = 'sel-btn';
+      applyBtn.style.cssText = 'flex:none;padding:4px 14px;font-size:0.85rem';
+      const resetBtn = document.createElement('button');
+      resetBtn.textContent = 'Reset to defaults';
+      resetBtn.className = 'sel-btn';
+      resetBtn.style.cssText = 'flex:none;padding:4px 14px;font-size:0.85rem;color:var(--g-400)';
+      applyBtn.addEventListener('click', () => {
+        state.currentVideoSettings = { ...work };
+        state.videoLock = lockSel;
+        state.currentVideoSteps = stepsWork.useDefault ? null : stepsWork.steps;
+        const stepsTxt = state.currentVideoSteps !== null
+          ? `<strong style="color:var(--neon)">${state.currentVideoSteps}</strong>`
+          : '<span style="color:var(--g-700)">workflow default</span>';
+        addMessage('bot', `Video settings set — Duration <strong style="color:var(--neon)">${fmtDuration(work.duration)}s</strong> · Frames <strong style="color:var(--neon)">${work.frames}</strong> · FPS <strong style="color:var(--neon)">${work.fps}</strong> · Resolution <strong style="color:var(--neon)">${work.width}×${work.height}</strong> · Audio <strong style="color:var(--neon)">${work.audio !== false ? 'on' : 'off'}</strong> · Steps ${stepsTxt} <span style="color:var(--g-700)">(🔒 ${lockSel})</span>`);
+        const off = VIDEO_OPTIMIZATIONS.filter(o => work[o.stateKey] === false);
+        addMessage('bot', off.length
+          ? `Optimisations bypassed: <strong style="color:var(--neon)">${off.map(o => escapeHtml(o.label)).join(', ')}</strong>`
+          : `All <strong style="color:var(--neon)">${VIDEO_OPTIMIZATIONS.length}</strong> optimisations on <span style="color:var(--g-700)">— fast preview quality</span>`);
+        scrollBottom();
+      });
+      resetBtn.addEventListener('click', () => {
+        Object.assign(work, DEFAULT_VIDEO_SETTINGS);
+        lockSel = 'fps';
+        boxes.forEach(({ key, box }) => { box.checked = work[key] !== false; });
+        // Defaults have an accelerator on, so the steps override follows it.
+        Object.assign(stepsWork, accelSteps());
+        refreshSteps();
+        refreshRes();
+        refresh();
+      });
+      btnRow.appendChild(applyBtn);
+      btnRow.appendChild(resetBtn);
+      wrap.appendChild(btnRow);
+
+      refresh();
+      const bubble = addMessage('bot', '<strong>Video settings</strong> <span style="color:var(--g-700)">(image2video)</span>').parentElement.querySelector('.bubble');
+      bubble.appendChild(wrap);
+      scrollBottom();
+    },
+  },
+];

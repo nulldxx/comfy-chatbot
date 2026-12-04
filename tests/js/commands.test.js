@@ -5,6 +5,11 @@ installFakeDom();
 const { makeCommandHandler } = await import('../../static/js/commands.js');
 const { state } = await import('../../static/js/state.js');
 const { messagesEl } = await import('../../static/js/dom.js');
+const { registry } = await import('../../static/js/commands/index.js');
+const { createRegistry } = await import('../../static/js/commands/registry.js');
+const { SETTINGS_MENU } = await import('../../static/js/commands/session.js');
+const { SLASH_COMMANDS } = await import('../../static/js/autocomplete.js');
+const { escapeHtml } = await import('../../static/js/utils.js');
 
 // What each chat bubble says, in order, as [role, html].
 const transcript = () => messagesEl.children.map(wrap => [
@@ -90,5 +95,42 @@ describe('slash command dispatch', () => {
     release();
     await done;
     expect(finished).toBe(true);
+  });
+});
+
+describe('command registry', () => {
+  const entry = { name: '/x', usage: '/x <n>', summary: 's', args: ' ', help: 'h', run() {} };
+
+  test.each([
+    ['a duplicate name', [entry, entry], 'duplicate'],
+    ['a name that is not lower case', [{ ...entry, name: '/X', usage: '/X' }], 'bad command name'],
+    ['usage for another command', [{ ...entry, usage: '/y' }], 'usage'],
+    ['a missing description', [{ ...entry, help: '' }], 'missing description'],
+    ['no handler', [{ ...entry, run: undefined }], 'missing run'],
+  ])('rejects %s', (_what, entries, message) => {
+    expect(() => createRegistry(entries)).toThrow(message);
+  });
+
+  test('autocomplete offers exactly the registered commands', () => {
+    expect(SLASH_COMMANDS.map(c => c.cmd)).toEqual(registry.list.map(c => c.name));
+  });
+
+  test('/help lists every registered command', () => {
+    makeHandler().handleSlashCommand('/help');
+    const html = lastReply();
+    for (const { usage } of registry.list) expect(html).toContain(`<code>${escapeHtml(usage)}</code>`);
+  });
+
+  test('/help filters by word', () => {
+    makeHandler().handleSlashCommand('/help seed');
+    // The filter word is highlighted, which splits it up in the markup.
+    const text = lastReply().replace(/<[^>]*>/g, '');
+    expect(text).toContain('/getseed-reset');
+    expect(text).not.toContain('/privacy');
+  });
+
+  test('every /settings menu item is a registered command', () => {
+    const missing = SETTINGS_MENU.flatMap(s => s.items).filter(i => !registry.get(i.cmd));
+    expect(missing).toEqual([]);
   });
 });
