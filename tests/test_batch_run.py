@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import app as app_module
 import catalogue
 import generation_service as gs
+from generation_pipeline import ReferenceSet
 import image_store as image_store_module
 from app import app
 
@@ -140,7 +141,7 @@ class TestBatchRunRoute(unittest.TestCase):
         video = settings["video"]
         self.assertEqual((video["frames"], video["fps"], video["steps"]), (125, 25, 8))
         self.assertEqual(video["disabled_optimizations"], {"sage"})
-        self.assertEqual(video["references"]["input_reference_images"], [None] * 9)
+        self.assertEqual(video["references"], ReferenceSet())
         self.assertNotIn("t2i", settings)
 
     def test_t2v_step_uses_text2video_workflow(self):
@@ -237,23 +238,21 @@ class RunBatchRunTests(unittest.TestCase):
         gs.jobs.pop(self.JOB, None)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    REFS = {"input_reference_images": [None] * 9, "input_reference_videos": [None] * 3,
-            "input_reference_video_audios": [None] * 3, "input_reference_audios": [None] * 3}
-
     def settings(self, **overrides):
         s = {"server": "http://s", "server_os": "linux",
              "t2i": {"width": 512, "height": 768, "steps": 20, "extraPrompt": None},
              "video": {"duration": 5.0, "frames": 125, "fps": 25, "video_width": 960,
                        "video_height": 540, "steps": 8, "disabled_optimizations": {"sage"},
-                       "references": self.REFS},
+                       "references": ReferenceSet()},
              "face": {"denoise": 0.4},
              "record": {"server": "http://s", "workflow": "wf"}}
         s.update(overrides)
         return s
 
     def core(self, fail=None):
-        def fake(jid, channel, cancel, prompt, loras, server, server_os, workflow, **k):
-            self.calls.append((workflow, prompt, loras, k))
+        def fake(jid, channel, cancel, request, **k):
+            workflow, prompt = request.workflow_name, request.prompt
+            self.calls.append((workflow, prompt, request.loras, request))
             if fail:
                 fail(workflow, prompt)
             n = len(self.calls)
@@ -289,8 +288,8 @@ class RunBatchRunTests(unittest.TestCase):
         self.assertEqual([(c[0], c[1]) for c in self.calls],
                          [("wf", "a cat monet"), ("wf2", "a dog monet")])
         k = self.calls[0][3]
-        self.assertEqual((k["width"], k["height"], k["steps"]), (512, 768, 20))
-        self.assertTrue(k["track_seed"])
+        self.assertEqual((k.width, k.height, k.steps), (512, 768, 20))
+        self.assertTrue(k.track_seed)
         shots = [m for m in msgs if m["type"] == "shot"]
         self.assertEqual([s["prompt"] for s in shots], ["a cat", "a dog"])
         self.assertEqual(shots[0]["label"], " (1/2)")
@@ -319,10 +318,10 @@ class RunBatchRunTests(unittest.TestCase):
         msgs = self.run_batch([self.i2v(input_last_frame=self.images / "end.png")])
         workflow, prompt, loras, k = self.calls[0]
         self.assertEqual((workflow, prompt, loras), ("i2v-wf", "she waves", []))
-        self.assertEqual(k["input_image"], self.images / "src.png")
-        self.assertEqual(k["input_last_frame"], self.images / "end.png")
-        self.assertEqual((k["frames"], k["fps"], k["steps"]), (125, 25, 8))
-        self.assertEqual(k["disabled_optimizations"], {"sage"})
+        self.assertEqual(k.input_image, self.images / "src.png")
+        self.assertEqual(k.input_last_frame, self.images / "end.png")
+        self.assertEqual((k.video.frames, k.video.fps, k.steps), (125, 25, 8))
+        self.assertEqual(k.disabled_optimizations, {"sage"})
         # Recorded against the source image's prompt/meta; the user line is the i2v prompt.
         (args, kwargs), = self.appended
         self.assertEqual(args[1:4], ("/images/out1.mp4", "a woman", {"description": "waves"}))
@@ -347,22 +346,22 @@ class RunBatchRunTests(unittest.TestCase):
 
     def test_i2v_drops_reference_slot_1_when_it_is_the_source(self):
         src = self.images / "src.png"
-        refs = dict(self.REFS, input_reference_images=[src, self.images / "r2.png"] + [None] * 7)
+        refs = ReferenceSet(images=[src, self.images / "r2.png"])
         video = dict(self.settings()["video"], references=refs)
         self.run_batch([self.i2v(), self.i2v(input_image=self.images / "other.png")],
                        settings=self.settings(video=video))
-        self.assertEqual(self.calls[0][3]["input_reference_images"][:2],
-                         [None, self.images / "r2.png"])
-        self.assertEqual(self.calls[1][3]["input_reference_images"][0], src)
+        self.assertEqual(self.calls[0][3].references.images[:2],
+                         (None, self.images / "r2.png"))
+        self.assertEqual(self.calls[1][3].references.images[0], src)
         # The shared settings are never mutated by a step.
-        self.assertEqual(refs["input_reference_images"][0], src)
+        self.assertEqual(refs.images[0], src)
 
     def test_t2v_step(self):
         self.run_batch([{"kind": "t2v", "prompt": "a storm <lora:x:1>", "workflow": "t2v-wf",
                          "workflow_dir": Path("/wf/t2v"), "label": ""}])
         workflow, prompt, loras, k = self.calls[0]
         self.assertEqual((workflow, prompt, loras), ("t2v-wf", "a storm", []))
-        self.assertNotIn("input_image", k)
+        self.assertIsNone(k.input_image)
         (args, _), = self.appended
         self.assertEqual(args[1:3], ("/images/out1.mp4", "a storm <lora:x:1>"))
 
@@ -375,7 +374,7 @@ class RunBatchRunTests(unittest.TestCase):
         workflow, prompt, loras, k = self.calls[0]
         self.assertEqual(prompt, "a face")
         self.assertEqual(len(loras), 1)
-        self.assertEqual((k["denoise"], k["preserve_mtime_from"]), (0.4, "src.png"))
+        self.assertEqual((k.denoise, k.preserve_mtime_from), (0.4, "src.png"))
         self.assertTrue((self.images / "src.png").exists())
         (args, kwargs), = self.appended
         self.assertEqual(args[1:3], ("/images/out1.png", "a woman"))
@@ -388,8 +387,8 @@ class RunBatchRunTests(unittest.TestCase):
                 "input_image": self.images / "src.png", "preserve_mtime_from": "src.png",
                 "source_prompt": "", "video_meta": None}
         self.run_batch([face, self.t2i("a"), self.t2i("b")], seed=42)
-        self.assertNotIn("seed", self.calls[0][3])
-        self.assertEqual([c[3]["seed"] for c in self.calls[1:]], [42, None])
+        self.assertIsNone(self.calls[0][3].seed)
+        self.assertEqual([c[3].seed for c in self.calls[1:]], [42, None])
 
     def test_failed_step_pauses_then_retry_reruns_only_it(self):
         attempts = {"n": 0}

@@ -1081,10 +1081,10 @@ class TestImage2VideoSettings(_AppFixture):
                   "duration": 5, "frames": 125, "fps": 25},
         )
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertEqual(kwargs["duration"], 5.0)
-        self.assertEqual(kwargs["frames"], 125)
-        self.assertEqual(kwargs["fps"], 25)
+        (request,), _ = self._gen.call_args
+        self.assertEqual(request.video.duration, 5.0)
+        self.assertEqual(request.video.frames, 125)
+        self.assertEqual(request.video.fps, 25)
 
     def test_video_opts_forwarded_as_disabled_set(self):
         resp = self.client.post(
@@ -1096,9 +1096,9 @@ class TestImage2VideoSettings(_AppFixture):
                                  "spectrum": True}},
         )
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
+        (request,), _ = self._gen.call_args
         # Only the switched-off keys reach the workflow layer.
-        self.assertEqual(kwargs["disabled_optimizations"],
+        self.assertEqual(request.disabled_optimizations,
                          {"turbo", "cache", "sol", "kitchen"})
 
     def test_video_opts_absent_disables_nothing(self):
@@ -1107,8 +1107,8 @@ class TestImage2VideoSettings(_AppFixture):
             json={"image": "/images/src.png", "workflow": "vid"},
         )
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertEqual(kwargs["disabled_optimizations"], set())
+        (request,), _ = self._gen.call_args
+        self.assertEqual(request.disabled_optimizations, set())
 
     def test_unknown_video_opt_returns_400(self):
         resp = self.client.post(
@@ -1153,8 +1153,8 @@ class TestImage2VideoSettings(_AppFixture):
             json={"image": "/images/src.png", "workflow": "vid"},
         )
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertIsNone(kwargs["input_last_frame"])
+        (request,), _ = self._gen.call_args
+        self.assertIsNone(request.input_last_frame)
 
     def test_last_frame_resolved_and_forwarded(self):
         self._make_image("end.png")
@@ -1164,8 +1164,8 @@ class TestImage2VideoSettings(_AppFixture):
                   "last_frame": "/images/end.png"},
         )
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertEqual(Path(kwargs["input_last_frame"]).name, "end.png")
+        (request,), _ = self._gen.call_args
+        self.assertEqual(Path(request.input_last_frame).name, "end.png")
 
     def test_missing_last_frame_returns_404(self):
         resp = self.client.post(
@@ -1209,19 +1209,19 @@ class TestText2Video(_AppFixture):
                   "video_width": 1280, "video_height": 720},
         )
         self.assertEqual(resp.status_code, 200)
-        args, kwargs = self._gen.call_args
-        self.assertEqual(args[0], "a cat in neon rain")
-        self.assertEqual(kwargs["workflow_dir"], app_module.COMFY_TEXT2VIDEO_DIR)
-        self.assertEqual(kwargs["duration"], 5.0)
-        self.assertEqual(kwargs["frames"], 125)
-        self.assertEqual(kwargs["fps"], 25)
-        self.assertEqual(kwargs["video_width"], 1280)
-        self.assertEqual(kwargs["video_height"], 720)
+        (request,), _ = self._gen.call_args
+        self.assertEqual(request.prompt, "a cat in neon rain")
+        self.assertEqual(request.workflow_dir, app_module.COMFY_TEXT2VIDEO_DIR)
+        self.assertEqual(request.video.duration, 5.0)
+        self.assertEqual(request.video.frames, 125)
+        self.assertEqual(request.video.fps, 25)
+        self.assertEqual(request.video.width, 1280)
+        self.assertEqual(request.video.height, 720)
         # No source image is uploaded for a text2video run, and with no references
         # every reference slot is empty (9 images, 3 videos + their audio tracks,
         # 3 standalone audios).
-        self.assertNotIn("input_image", kwargs)
-        self.assertEqual(kwargs["input_reference_images"], [None] * 9)
+        self.assertIsNone(request.input_image)
+        self.assertEqual(request.references.images, (None,) * 9)
 
     def test_video_opts_forwarded(self):
         resp = self.client.post(
@@ -1230,11 +1230,11 @@ class TestText2Video(_AppFixture):
                   "video_opts": {"turbo": False, "spectrum": False}},
         )
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertEqual(kwargs["disabled_optimizations"], {"turbo", "spectrum"})
-        self.assertEqual(kwargs["input_reference_videos"], [None] * 3)
-        self.assertEqual(kwargs["input_reference_video_audios"], [None] * 3)
-        self.assertEqual(kwargs["input_reference_audios"], [None] * 3)
+        (request,), _ = self._gen.call_args
+        self.assertEqual(request.disabled_optimizations, {"turbo", "spectrum"})
+        self.assertEqual(request.references.videos, (None,) * 3)
+        self.assertEqual(request.references.video_audios, (None,) * 3)
+        self.assertEqual(request.references.audios, (None,) * 3)
 
     def test_empty_prompt_returns_400(self):
         resp = self.client.post("/api/text2video", json={"workflow": "t2v"})
@@ -1252,9 +1252,9 @@ class TestText2Video(_AppFixture):
             json={"prompt": "a cat <lora:foo:0.8>", "workflow": "t2v"},
         )
         self.assertEqual(resp.status_code, 200)
-        args, _ = self._gen.call_args
-        self.assertEqual(args[0], "a cat")
-        self.assertEqual(args[1], [])  # LoRAs are parsed then discarded, as for i2v
+        (request,), _ = self._gen.call_args
+        self.assertEqual(request.prompt, "a cat")
+        self.assertEqual(request.loras, [])  # LoRAs are parsed then discarded, as for i2v
 
     def test_reference_image_resolved_and_forwarded(self):
         self._make_image("face.png")
@@ -1264,8 +1264,8 @@ class TestText2Video(_AppFixture):
                   "references": {"images": ["/images/face.png"]}},
         )
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertEqual(Path(kwargs["input_reference_images"][0]).name, "face.png")
+        (request,), _ = self._gen.call_args
+        self.assertEqual(Path(request.references.images[0]).name, "face.png")
 
     def test_missing_reference_image_returns_404(self):
         resp = self.client.post(
@@ -1285,10 +1285,10 @@ class TestText2Video(_AppFixture):
                                  "videos": [], "videoTracks": [], "audios": []}},
         )
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertIsNone(kwargs["input_reference_images"][0])
-        self.assertEqual(Path(kwargs["input_reference_images"][1]).name, "a.png")
-        self.assertEqual(len(kwargs["input_reference_images"]), 9)
+        (request,), _ = self._gen.call_args
+        self.assertIsNone(request.references.images[0])
+        self.assertEqual(Path(request.references.images[1]).name, "a.png")
+        self.assertEqual(len(request.references.images), 9)
 
     def _make_reference(self, name="v.mp4"):
         p = self.references_dir / name
@@ -1310,9 +1310,9 @@ class TestText2Video(_AppFixture):
             "videoTracks": [{"video": True, "audio": True}],
         })
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        video = kwargs["input_reference_videos"][0]
-        audio = kwargs["input_reference_video_audios"][0]
+        (request,), _ = self._gen.call_args
+        video = request.references.videos[0]
+        audio = request.references.video_audios[0]
         self.assertEqual(Path(video).name, "v.mp4")
         self.assertEqual(video, audio)
 
@@ -1323,9 +1323,9 @@ class TestText2Video(_AppFixture):
             "videoTracks": [{"video": False, "audio": True}],
         })
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertIsNone(kwargs["input_reference_videos"][0])
-        self.assertEqual(Path(kwargs["input_reference_video_audios"][0]).name, "v.mp4")
+        (request,), _ = self._gen.call_args
+        self.assertIsNone(request.references.videos[0])
+        self.assertEqual(Path(request.references.video_audios[0]).name, "v.mp4")
 
     def test_inactive_video_slot_not_resolved(self):
         # Both boxes off: the clip is never resolved at all, so even a URL pointing at
@@ -1335,18 +1335,18 @@ class TestText2Video(_AppFixture):
             "videoTracks": [{"video": False, "audio": False}],
         })
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertIsNone(kwargs["input_reference_videos"][0])
-        self.assertIsNone(kwargs["input_reference_video_audios"][0])
+        (request,), _ = self._gen.call_args
+        self.assertIsNone(request.references.videos[0])
+        self.assertIsNone(request.references.video_audios[0])
 
     def test_missing_video_tracks_defaults_to_video_only(self):
         # A browser tab holding pre-checkbox JS across a deploy sends no videoTracks.
         self._make_reference("v.mp4")
         resp = self._t2v_with_refs({"videos": ["/references-file/v.mp4"]})
         self.assertEqual(resp.status_code, 200)
-        _, kwargs = self._gen.call_args
-        self.assertEqual(Path(kwargs["input_reference_videos"][0]).name, "v.mp4")
-        self.assertIsNone(kwargs["input_reference_video_audios"][0])
+        (request,), _ = self._gen.call_args
+        self.assertEqual(Path(request.references.videos[0]).name, "v.mp4")
+        self.assertIsNone(request.references.video_audios[0])
 
     def test_both_track_video_counts_two_against_cap(self):
         # 9 images + 2 clips using both tracks = 13.
@@ -1499,7 +1499,7 @@ class TestSequenceRunRoute(_AppFixture):
         self.assertFalse(video["audio"])
         self.assertEqual(video["override_prompt"], "zoom")
         self.assertEqual(video["replacements"], [("cat", "dog")])
-        self.assertEqual(video["references"]["input_reference_images"], [None] * 9)
+        self.assertEqual(video["references"].images, (None,) * 9)
 
     def test_auto_video_ignored_without_the_video_flag(self):
         self._workflow_dirs()

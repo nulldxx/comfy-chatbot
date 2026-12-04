@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import face_multi
 import generation_service as gs
+from generation_pipeline import GenerationRequest
 import image_store as image_store_module
 import app as app_module
 from app import app
@@ -146,10 +147,10 @@ class RunFaceDetailMultiTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _fake_core(self, colour):
-        def core(job_id, channel, cancel_event, prompt, loras, *a, **kw):
-            self.calls.append((prompt, kw))
-            self.assertTrue(Path(kw["input_image"]).is_file())
-            self.assertTrue(kw["cleanup_input_image"])
+        def core(job_id, channel, cancel_event, request):
+            self.calls.append((request.prompt, request))
+            self.assertTrue(Path(request.input_image).is_file())
+            self.assertTrue(request.cleanup_input_image)
             name = f"out_{len(self.calls)}.png"
             Image.new("RGB", (1024, 1024), colour).save(self.images / name)
             return [f"/images/{name}"]
@@ -158,11 +159,9 @@ class RunFaceDetailMultiTests(unittest.TestCase):
     def _start(self, faces, core, margin=10):
         with patch.object(gs, "_run_generation_core", side_effect=core), \
              patch.object(gs.threading, "Thread") as thread:
-            job_id = gs.start_face_detail_multi_job(
-                faces, self.src, margin, "srv:1", "linux", "fd.json", denoise=0.4)
-            args = thread.call_args.kwargs["args"]
-            kwargs = thread.call_args.kwargs["kwargs"]
-            gs.run_face_detail_multi(*args, **kwargs)
+            shared = GenerationRequest("", [], "srv:1", "linux", "fd.json", denoise=0.4)
+            job_id = gs.start_face_detail_multi_job(shared, faces, self.src, margin)
+            gs.run_face_detail_multi(*thread.call_args.kwargs["args"])
         return job_id
 
     def _faces(self):
@@ -176,7 +175,7 @@ class RunFaceDetailMultiTests(unittest.TestCase):
         self.assertEqual(len(done), 1)
         self.assertEqual(len(done[0]["images"]), 1)
         self.assertEqual([c[0] for c in self.calls], ["alice", "bob"])
-        self.assertEqual(self.calls[0][1]["denoise"], 0.4)
+        self.assertEqual(self.calls[0][1].denoise, 0.4)
         final = self.images / done[0]["images"][0].rsplit("/", 1)[1]
         with Image.open(final) as img:
             self.assertEqual(img.size, (200, 100))
@@ -259,14 +258,14 @@ class FaceDetailMultiRouteTests(unittest.TestCase):
         resp = self._post(margin=30, denoise=0.3)
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["job_id"], "job-1")
-        args, kwargs = self.start.call_args
-        faces, image_path, margin = args[0], args[1], args[2]
+        args, _ = self.start.call_args
+        shared, faces, image_path, margin = args
         self.assertEqual(faces[0]["prompt"], "a")
         self.assertEqual(faces[0]["loras"][0][0], "x")
         self.assertTrue(faces[0]["mask"].is_file())
         self.assertEqual(image_path.name, "src.png")
         self.assertEqual(margin, 30)
-        self.assertEqual(kwargs["denoise"], 0.3)
+        self.assertEqual(shared.denoise, 0.3)
 
     def test_no_faces(self):
         self.assertEqual(self._post(faces=[]).status_code, 400)

@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app
 import generation_service
+from generation_pipeline import GenerationRequest
 
 
 class TestListWorkflowNames(unittest.TestCase):
@@ -48,10 +49,10 @@ class TestRunGenerationTraversalGuard(unittest.TestCase):
             "finished_at": None,
             "error": None,
         }
-        generation_service.run_generation(
-            job_id, "a cat", [], "127.0.0.1:8000", "unix", workflow_name,
+        generation_service.run_generation(job_id, GenerationRequest(
+            "a cat", [], "127.0.0.1:8000", "unix", workflow_name,
             workflow_dir=workflow_dir,
-        )
+        ))
         status = generation_service.jobs[job_id]["status"]
         del generation_service.jobs[job_id]
         return status

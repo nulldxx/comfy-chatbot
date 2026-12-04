@@ -323,8 +323,8 @@ ever offer the *most recent* seed, which is rarely the image you are looking at.
   output volume, so a dict loaded before the mount lands would cache the empty stand-in
   directory for the life of the process — the exact failure `@requires_output_storage`
   exists to prevent. The file is small and generations are seconds apart.
-- **Written for every job kind.** `_run_generation_core` now reads `collect_seeds()`
-  unconditionally into `effective_seed` and calls `record_seeds()` after the output files
+- **Written for every job kind.** `edit_graph` returns the graph's seed
+  for every run and `collect_outputs` calls `record_seeds()` after the output files
   are renamed, so face-detail, upscale, i2i, inpaint, remove and each sequence-run shot
   all get a recorded seed — none of which `/getseed` ever covered. `set_last_seed` stays
   gated on `track_seed`, so `/getseed` semantics are unchanged. Best-effort: a failed
@@ -536,6 +536,22 @@ it to a snapshot the job thread reads. See `ADR/generation-progress-bars.md`.
   data and keep the marquee; `/jobs` still shows only a status label.
 - Client helpers `progressPercent`/`progressCaption` are pure and live in `utils.js`
   (unit-tested); `.determinate` on `.progress-bar-wrap` is what kills the CSS animation.
+
+### Generation pipeline (`generation_pipeline.py`)
+
+Every ComfyUI run is one frozen `GenerationRequest` (with `VideoSpec` and
+`ReferenceSet` blocks) passed to `_run_generation_core(job_id, channel, cancel_event,
+request, retry_event=None)`. See `ADR/generation-core-stages.md`.
+
+- **A new generation input** is a field on `GenerationRequest`, used in a stage. Loops
+  vary a shared request with `dataclasses.replace`.
+- **Stages**, in order: `build_mapping` → `upload_inputs` (returns an `UploadPlan` of
+  the graph edits that follow) → `edit_graph` → `_submit_and_poll`
+  (`generation_service.py`) → `collect_outputs`.
+- **`edit_graph` order**: node pruning runs before the UI→API conversion, model variant
+  selection after it.
+- Stages take the server and `send` as arguments and never touch `jobs`, so
+  `tests/test_generation_pipeline.py` needs no ComfyUI.
 
 ### Server-side batch runs (`/api/batch-run`)
 
@@ -779,7 +795,7 @@ Workflows stored in `~/dot-files/comfyui/` (and mounted at `/app/workflows`) are
 - Two LTX 2.3 workflows in `image2video/` preserve a character's identity from a **reference face image** via an `LTXIdentityOverlapConditioning` node (`layout: "overlap"`) plus a FaceID LoRA and a caption-rewriting `TextGenerate` node that reads the reference face and merges its visible appearance into the caption. Both keep the `ref_t2v: ` caption prefix the identity model expects (`"ref_t2v: <PROMPT>"`).
   - **`ltx23-faceid_i2v.json`** — *reference text-to-video*: an **empty** latent (`EmptyLTXVLatentVideo`), so the video content comes entirely from the prompt + the identity reference. **No first frame.** Frames are computed internally (`SimpleCalculatorKJ` = `((duration*fps)//8)*8+1`), so it has **no** `<FRAMES>` slot; it uses `<PROMPT>`, `<REFERENCE_IMAGE_1>`, `<DURATION>`, `<FPS>`, `<VIDEO_WIDTH>`, `<VIDEO_HEIGHT>`.
   - **`ltx23-faceid-firstlast_i2v.json`** — the same identity graph with the proven first-frame (`LTXVImgToVideoInplace`) + optional last-frame (`LTXVAddGuide` @ `frame_idx = -1`) sub-chain spliced between the empty latent and `LTXVConcatAVLatent`, ahead of the identity node. Adds `<INPUT_IMAGE>`, `<INPUT_LAST_FRAME>`, `<LAST_FRAME_STRENGTH>` to the set above. The optional-end-frame handling is the **existing** `strip_last_frame_guide()` path (no end frame → strength `0.0`, guide chain removed, `LTXVConcatAVLatent` falls back to the first-frame `LTXVImgToVideoInplace` latent).
-- **The `<REFERENCE_IMAGE_1>` placeholder** is filled in `_run_generation_core` (`generation_service.py`), guarded on `"<REFERENCE_IMAGE_1>" in template`: reference image slot 1 (uploaded via `ComfyServer.upload_media`) if supplied, else a fallback to the already-uploaded `<INPUT_IMAGE>` filename (and if there's no source image either, the job errors). So slot 1 is the **mandatory override-with-fallback** reference: for the ref_t2v template the triggered image is the reference by default; for the first/last-frame template the **first frame** is the reference by default. Image slots 2–9 are optional/strippable. See the **References** section below for the full multi-slot scheme.
+- **The `<REFERENCE_IMAGE_1>` placeholder** is filled in `_upload_references` (`generation_pipeline.py`), guarded on `"<REFERENCE_IMAGE_1>" in template`: reference image slot 1 (uploaded via `ComfyServer.upload_media`) if supplied, else a fallback to the already-uploaded `<INPUT_IMAGE>` filename (and if there's no source image either, the job errors). So slot 1 is the **mandatory override-with-fallback** reference: for the ref_t2v template the triggered image is the reference by default; for the first/last-frame template the **first frame** is the reference by default. Image slots 2–9 are optional/strippable. See the **References** section below for the full multi-slot scheme.
 - **UI:** `/references` opens a table whose rows are drop targets (images 1–9, videos 1–3 with per-clip video/audio track checkboxes, standalone audios 1–3), each with an on/off switch; `runImage2Video`/`runText2Video` send a `references` object to `/api/image2video`/`/api/text2video`. Only **image 1** is used by the LTX face-ID templates (and it's suppressed when it equals the triggered image, so the backend's `<INPUT_IMAGE>` fallback applies). Pick a template with `/i2v-workflow`.
 - **⚠ Experimental composition:** in `ltx23-faceid-firstlast_i2v.json` the last-frame `LTXVAddGuide` and the identity overlap both add/crop guide frames (the graph's `LTXVCropGuides` uses the identity node's conditioning, not the AddGuide's). This combination must be **test-rendered in the ComfyUI editor**; if the last-frame guide isn't cropped cleanly, move the `AddGuide` to operate on the identity node's output latent/conditioning instead of before it, then re-export.
 
@@ -840,7 +856,7 @@ pairing it by array index was only ever a convention nothing enforced.
   files (branch on MIME) and in-app drags of chat media (a custom `application/x-comfy-url`
   dataTransfer type set by `appendChatImage`, distinct from the global file-drop overlay's
   `Files` type).
-- **Tags & filling** (`generation_service.py` `_fill_reference` loop): each `<REFERENCE_*>`
+- **Tags & filling** (`generation_pipeline.py` `_upload_references`): each `<REFERENCE_*>`
   token is filled only if present in the template, uploaded via `ComfyServer.upload_media`
   (content-type by extension; ComfyUI's `/upload/image` routes video/audio too).
   `<REFERENCE_IMAGE_1>` keeps the `<INPUT_IMAGE>` fallback (mandatory); the other optional
@@ -1066,7 +1082,7 @@ adds the `LoadImage → resize → first_frame` sub-chain to T2V's graph.
   passthrough `strip_lora_nodes` uses. Nodes go **one at a time**, which makes chained
   removals correct without a special case: dropping sage first repoints sol's `model` at
   sage's upstream. A marked node with no `model` input **raises** rather than leaving a
-  dangling reference. Called in `_run_generation_core` alongside the other node surgery,
+  dangling reference. Called in `_prune_graph` (`generation_pipeline.py`) alongside the other node surgery,
   after the track drops and before the UI→API conversion — so, as with all of it, the
   template must be exported in **API format**.
 - **Wire format**: the client sends `video_opts` as `{key: bool}` for **every** key;
@@ -1165,7 +1181,7 @@ more level (type → workflow → model) to pick one:
   number**, and variant *n* takes the n-th entry from each — one pick, a matched pair of
   builds. A count mismatch **raises** rather than pairing the wrong files. Labels come
   from the first node (sorted by node id, so they are stable).
-- **`select_model_variant()` always runs** (`_run_generation_core`, right after the
+- **`select_model_variant()` always runs** (`_apply_overrides`, right after the
   UI→API conversion), with the first alternate as the default — so a comma list can never
   reach ComfyUI. It sits *after* the conversion, unlike the rest of the node surgery,
   because it only rewrites an input string: nothing depends on the ordering, and running
@@ -1211,11 +1227,11 @@ never invisible.
 - **Placeholder set**: `<PROMPT>`, `<DURATION>`, `<FRAMES>`, `<FPS>`, `<VIDEO_WIDTH>`,
   `<VIDEO_HEIGHT>`, and optionally the `<REFERENCE_*>` slots. A t2v template must have
   **no** `<INPUT_IMAGE>` — with no source image the mapping key is never set, and the
-  unfilled-placeholder check in `_run_generation_core` would fail the job with
+  unfilled-placeholder check in `_parse_graph` (`generation_pipeline.py`) would fail the job with
   `Unfilled workflow placeholders: <INPUT_IMAGE>`.
 - **`<REFERENCE_IMAGE_1>`** still works (set one via `/references`) for identity-
   preserving models such as the LTX 2.3 `ref_t2v` graph. There is no first frame to fall
-  back on here, so `_run_generation_core` raises a clear "needs a `<REFERENCE_IMAGE_1>`"
+  back on here, so `_upload_references` raises a clear "needs a `<REFERENCE_IMAGE_1>`"
   error instead of substituting an empty `LoadImage` name.
 - **`/api/text2video`** (`app.py`) is `/api/image2video` minus the image plumbing: no
   `image`, no `last_frame`, prompt required, `workflow_dir=COMFY_TEXT2VIDEO_DIR`. LoRA
