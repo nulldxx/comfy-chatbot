@@ -1,6 +1,6 @@
 """Secure, persistent storage for the user-changeable login password.
 
-The login password can be changed from the UI (see /api/change-password in app.py
+The login password can be changed from the UI (see /api/change-password in routes/auth.py
 and the /change-password slash command). The new value is stored as a salted,
 memory-hard **scrypt** hash in a JSON file on the non-encrypted, redeploy-surviving
 workflows mount (COMFY_WORKFLOW_DIR) -- deliberately NOT on the LUKS-encrypted

@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app as app_module
+import config
+from services import volumes
 import auth_store
 from app import app
 from crypto_key import derive_passphrase
@@ -38,14 +39,14 @@ class RekeyTestBase(unittest.TestCase):
         Path(self.archive_vol).write_bytes(b"x")
         Path(self.output_vol).write_bytes(b"x")
 
-        self._orig_archive = app_module.ARCHIVE_VOLUME
-        self._orig_output = app_module.OUTPUT_VOLUME
-        self._orig_output_pw = app_module.OUTPUT_PASSWORD
-        self._orig_secret = app_module.SECRET_KEY
-        app_module.ARCHIVE_VOLUME = self.archive_vol
-        app_module.OUTPUT_VOLUME = self.output_vol
-        app_module.OUTPUT_PASSWORD = ""
-        app_module.SECRET_KEY = "compose-secret"
+        self._orig_archive = config.ARCHIVE_VOLUME
+        self._orig_output = config.OUTPUT_VOLUME
+        self._orig_output_pw = config.OUTPUT_PASSWORD
+        self._orig_secret = config.SECRET_KEY
+        config.ARCHIVE_VOLUME = self.archive_vol
+        config.OUTPUT_VOLUME = self.output_vol
+        config.OUTPUT_PASSWORD = ""
+        config.SECRET_KEY = "compose-secret"
 
         # Authenticate directly (skip /login's lazy-mount thread for these tests).
         with self.client.session_transaction() as s:
@@ -55,10 +56,10 @@ class RekeyTestBase(unittest.TestCase):
         auth_store.AUTH_FILE = self._orig_auth_file
         auth_store.PASSWORD = self._orig_pw
         auth_store.clear_session_password()
-        app_module.ARCHIVE_VOLUME = self._orig_archive
-        app_module.OUTPUT_VOLUME = self._orig_output
-        app_module.OUTPUT_PASSWORD = self._orig_output_pw
-        app_module.SECRET_KEY = self._orig_secret
+        config.ARCHIVE_VOLUME = self._orig_archive
+        config.OUTPUT_VOLUME = self._orig_output
+        config.OUTPUT_PASSWORD = self._orig_output_pw
+        config.SECRET_KEY = self._orig_secret
         self.tmp.cleanup()
 
     def _recorder(self, events, fail_on=None):
@@ -92,8 +93,8 @@ class TestFirstMigration(RekeyTestBase):
             events.append(("SAVE", None, None))
             real_save(pw)
 
-        with patch.object(app_module, "_agent_request", self._recorder(events)), \
-             patch.object(app_module, "save_password_hash", recording_save):
+        with patch.object(volumes, "agent_request", self._recorder(events)), \
+             patch.object(auth_store, "save_password_hash", recording_save):
             r = self.client.post("/api/change-password", json={
                 "current": "bootpass1", "new": "brandnew123", "confirm": "brandnew123",
             })
@@ -140,9 +141,9 @@ class TestFirstMigration(RekeyTestBase):
         self.assertEqual(auth_store.current_password(), "brandnew123")
 
     def test_output_volume_uses_output_password_as_old_key(self):
-        app_module.OUTPUT_PASSWORD = "outpw"
+        config.OUTPUT_PASSWORD = "outpw"
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
+        with patch.object(volumes, "agent_request", self._recorder(events)):
             r = self.client.post("/api/change-password", json={
                 "current": "bootpass1", "new": "brandnew123", "confirm": "brandnew123",
             })
@@ -164,9 +165,9 @@ class TestRekeyFailureSafety(RekeyTestBase):
             saves.append(pw)
             real_save(pw)
 
-        with patch.object(app_module, "_agent_request",
+        with patch.object(volumes, "agent_request",
                           self._recorder(events, fail_on="add-key")), \
-             patch.object(app_module, "save_password_hash", recording_save):
+             patch.object(auth_store, "save_password_hash", recording_save):
             r = self.client.post("/api/change-password", json={
                 "current": "bootpass1", "new": "brandnew123", "confirm": "brandnew123",
             })
@@ -188,7 +189,7 @@ class TestRekeyFailureSafety(RekeyTestBase):
                 return {"ok": True, "host_mounted": True}
             return {"ok": True}
 
-        with patch.object(app_module, "_agent_request", fake):
+        with patch.object(volumes, "agent_request", fake):
             r = self.client.post("/api/change-password", json={
                 "current": "bootpass1", "new": "brandnew123", "confirm": "brandnew123",
             })
@@ -206,13 +207,13 @@ class TestExistenceViaAgent(RekeyTestBase):
     def test_rekey_runs_when_paths_absent_in_container(self):
         # Point the config at paths that do NOT exist in this (container-like) fs, so a
         # local Path.exists() would be False for both — yet the agent reports them.
-        app_module.ARCHIVE_VOLUME = "/nonexistent/archive.iso"
-        app_module.OUTPUT_VOLUME = "/nonexistent/output.iso"
-        self.assertFalse(Path(app_module.ARCHIVE_VOLUME).exists())
-        self.assertFalse(Path(app_module.OUTPUT_VOLUME).exists())
+        config.ARCHIVE_VOLUME = "/nonexistent/archive.iso"
+        config.OUTPUT_VOLUME = "/nonexistent/output.iso"
+        self.assertFalse(Path(config.ARCHIVE_VOLUME).exists())
+        self.assertFalse(Path(config.OUTPUT_VOLUME).exists())
 
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
+        with patch.object(volumes, "agent_request", self._recorder(events)):
             r = self.client.post("/api/change-password", json={
                 "current": "bootpass1", "new": "brandnew123", "confirm": "brandnew123",
             })
@@ -240,7 +241,7 @@ class TestExistenceViaAgent(RekeyTestBase):
             events.append((payload.get("action"), payload.get("volume")))
             return fake(payload, timeout)
 
-        with patch.object(app_module, "_agent_request", recording):
+        with patch.object(volumes, "agent_request", recording):
             r = self.client.post("/api/change-password", json={
                 "current": "bootpass1", "new": "brandnew123", "confirm": "brandnew123",
             })
@@ -257,7 +258,7 @@ class TestExistenceViaAgent(RekeyTestBase):
                 return {"ok": False, "error": "agent unreachable"}
             return {"ok": True}
 
-        with patch.object(app_module, "_agent_request", fake):
+        with patch.object(volumes, "agent_request", fake):
             r = self.client.post("/api/change-password", json={
                 "current": "bootpass1", "new": "brandnew123", "confirm": "brandnew123",
             })
@@ -273,7 +274,7 @@ class TestSecondChange(RekeyTestBase):
         auth_store.set_session_password("firstpw12")
 
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
+        with patch.object(volumes, "agent_request", self._recorder(events)):
             r = self.client.post("/api/change-password", json={
                 "current": "firstpw12", "new": "secondpw12", "confirm": "secondpw12",
             })

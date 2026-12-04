@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app as app_module
+import config
 import image_store as image_store_module
 import persistence as persistence_module
 from app import app
@@ -32,16 +32,16 @@ class TestStorageReadyGuard(unittest.TestCase):
         self.images_dir = Path(self.tmp) / "output"
         self.images_dir.mkdir()
         self._orig = {
-            (app_module, "IMAGES_DIR"): app_module.IMAGES_DIR,
-            (app_module, "OUTPUT_VOLUME"): app_module.OUTPUT_VOLUME,
+            (config, "IMAGES_DIR"): config.IMAGES_DIR,
+            (config, "OUTPUT_VOLUME"): config.OUTPUT_VOLUME,
             (image_store_module, "IMAGES_DIR"): image_store_module.IMAGES_DIR,
             (image_store_module, "OUTPUT_VOLUME"): image_store_module.OUTPUT_VOLUME,
             (persistence_module, "IMAGES_DIR"): persistence_module.IMAGES_DIR,
         }
-        app_module.IMAGES_DIR = self.images_dir
+        config.IMAGES_DIR = self.images_dir
         image_store_module.IMAGES_DIR = self.images_dir
         persistence_module.IMAGES_DIR = self.images_dir
-        app_module.OUTPUT_VOLUME = "/host/output.luks"
+        config.OUTPUT_VOLUME = "/host/output.luks"
         image_store_module.OUTPUT_VOLUME = "/host/output.luks"
 
     def tearDown(self):
@@ -54,7 +54,7 @@ class TestStorageReadyGuard(unittest.TestCase):
             sess["authenticated"] = True
 
     def _mount(self):
-        (self.images_dir / app_module.OUTPUT_MARKER).write_text("comfy-archive\n")
+        (self.images_dir / config.OUTPUT_MARKER).write_text("comfy-archive\n")
 
     # -- reads -------------------------------------------------------------
 
@@ -75,7 +75,7 @@ class TestStorageReadyGuard(unittest.TestCase):
 
     def test_reads_allowed_when_encryption_disabled(self):
         self._auth()
-        app_module.OUTPUT_VOLUME = ""
+        config.OUTPUT_VOLUME = ""
         image_store_module.OUTPUT_VOLUME = ""
         self.assertEqual(self.client.get("/api/macros").status_code, 200)
 
@@ -105,7 +105,7 @@ class TestStorageReadyGuard(unittest.TestCase):
 
     def test_storage_status_ready_when_encryption_disabled(self):
         self._auth()
-        app_module.OUTPUT_VOLUME = ""
+        config.OUTPUT_VOLUME = ""
         image_store_module.OUTPUT_VOLUME = ""
         self.assertEqual(self.client.get("/api/storage-status").json,
                          {"encrypted": False, "ready": True})

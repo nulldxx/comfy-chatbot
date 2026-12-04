@@ -13,7 +13,11 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import idle_lock
-import app as app_module
+from services import auth_state
+import config
+import generation_service
+from services import lockdown
+from services import volumes
 import auth_store
 from app import app
 
@@ -28,8 +32,8 @@ class TestIdleLockTimer(unittest.TestCase):
     def tearDown(self):
         # Put the app's real wiring back so later tests in the same process aren't
         # left with a disabled (or fake-callback) idle lock.
-        idle_lock.configure(app_module.IDLE_TIMEOUT_SECONDS,
-                            app_module._idle_lock_down, app_module._idle_busy)
+        idle_lock.configure(config.IDLE_TIMEOUT_SECONDS,
+                            lockdown.idle_lock_down, lockdown.idle_busy)
 
     def _configure(self, timeout=100, on_idle=None, is_busy=None):
         def default_on_idle():
@@ -116,45 +120,45 @@ class TestIdleBusy(unittest.TestCase):
     """app._idle_busy reads the real job registry."""
 
     def setUp(self):
-        self._orig = dict(app_module.jobs)
-        app_module.jobs.clear()
+        self._orig = dict(generation_service.jobs)
+        generation_service.jobs.clear()
 
     def tearDown(self):
-        app_module.jobs.clear()
-        app_module.jobs.update(self._orig)
+        generation_service.jobs.clear()
+        generation_service.jobs.update(self._orig)
 
     def test_false_when_no_jobs(self):
-        self.assertFalse(app_module._idle_busy())
+        self.assertFalse(lockdown.idle_busy())
 
     def test_false_when_all_jobs_terminal(self):
-        app_module.jobs["a"] = {"status": "done"}
-        app_module.jobs["b"] = {"status": "error"}
-        app_module.jobs["c"] = {"status": "cancelled"}
-        self.assertFalse(app_module._idle_busy())
+        generation_service.jobs["a"] = {"status": "done"}
+        generation_service.jobs["b"] = {"status": "error"}
+        generation_service.jobs["c"] = {"status": "cancelled"}
+        self.assertFalse(lockdown.idle_busy())
 
     def test_true_while_a_job_runs(self):
-        app_module.jobs["a"] = {"status": "done"}
-        app_module.jobs["b"] = {"status": "running"}
-        self.assertTrue(app_module._idle_busy())
+        generation_service.jobs["a"] = {"status": "done"}
+        generation_service.jobs["b"] = {"status": "running"}
+        self.assertTrue(lockdown.idle_busy())
 
 
 class TestIdleLockDown(unittest.TestCase):
     """app._idle_lock_down drives the agent and drops the credentials."""
 
     def setUp(self):
-        self._orig_archive = app_module.ARCHIVE_VOLUME
-        self._orig_output = app_module.OUTPUT_VOLUME
+        self._orig_archive = config.ARCHIVE_VOLUME
+        self._orig_output = config.OUTPUT_VOLUME
         # The auth epoch is process-global and a lockdown bumps it permanently, which
         # would invalidate the forged sessions every other test module relies on.
-        self._orig_epoch = app_module._auth_epoch
-        app_module.ARCHIVE_VOLUME = "/vol/archive.img"
-        app_module.OUTPUT_VOLUME = "/vol/output.img"
+        self._orig_epoch = auth_state._auth_epoch
+        config.ARCHIVE_VOLUME = "/vol/archive.img"
+        config.OUTPUT_VOLUME = "/vol/output.img"
         auth_store.set_session_password("livepass1")
 
     def tearDown(self):
-        app_module.ARCHIVE_VOLUME = self._orig_archive
-        app_module.OUTPUT_VOLUME = self._orig_output
-        app_module._auth_epoch = self._orig_epoch
+        config.ARCHIVE_VOLUME = self._orig_archive
+        config.OUTPUT_VOLUME = self._orig_output
+        auth_state._auth_epoch = self._orig_epoch
         auth_store.clear_session_password()
 
     def _recorder(self, events):
@@ -166,10 +170,10 @@ class TestIdleLockDown(unittest.TestCase):
 
     def test_closes_output_and_clears_credentials(self):
         events = []
-        before = app_module.current_auth_epoch()
-        with patch.object(app_module, "_agent_request", self._recorder(events)), \
-             patch.object(app_module, "_host_mount_active", return_value=False):
-            self.assertTrue(app_module._idle_lock_down())
+        before = auth_state.current_auth_epoch()
+        with patch.object(volumes, "agent_request", self._recorder(events)), \
+             patch.object(volumes, "host_mount_active", return_value=False):
+            self.assertTrue(lockdown.idle_lock_down())
 
         self.assertIn(("unmount", "output", "/vol/output.img"), events)
         self.assertIn(("unmount", None, "/vol/archive.img"), events)
@@ -177,44 +181,44 @@ class TestIdleLockDown(unittest.TestCase):
         self.assertNotIn("host-unmount", [e[0] for e in events])
         # Credentials gone and every outstanding cookie revoked.
         self.assertIsNone(auth_store.current_password())
-        self.assertNotEqual(app_module.current_auth_epoch(), before)
+        self.assertNotEqual(auth_state.current_auth_epoch(), before)
 
     def test_forces_host_unmount_when_the_host_holds_the_archive(self):
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)), \
-             patch.object(app_module, "_host_mount_active", return_value=True):
-            self.assertTrue(app_module._idle_lock_down())
+        with patch.object(volumes, "agent_request", self._recorder(events)), \
+             patch.object(volumes, "host_mount_active", return_value=True):
+            self.assertTrue(lockdown.idle_lock_down())
         self.assertIn(("host-unmount", "host", "/vol/archive.img"), events)
 
     def test_defers_without_clearing_credentials_when_archive_is_busy(self):
         events = []
-        before = app_module.current_auth_epoch()
-        app_module.archive_lock.acquire()
+        before = auth_state.current_auth_epoch()
+        volumes.archive_lock.acquire()
         try:
-            with patch.object(app_module, "_agent_request", self._recorder(events)):
-                self.assertFalse(app_module._idle_lock_down())
+            with patch.object(volumes, "agent_request", self._recorder(events)):
+                self.assertFalse(lockdown.idle_lock_down())
         finally:
-            app_module.archive_lock.release()
+            volumes.archive_lock.release()
         # Nothing touched: the retry on the next tick must find a consistent state.
         self.assertEqual(events, [])
         self.assertEqual(auth_store.current_password(), "livepass1")
-        self.assertEqual(app_module.current_auth_epoch(), before)
+        self.assertEqual(auth_state.current_auth_epoch(), before)
 
     def test_agent_failures_do_not_block_the_logoff(self):
         def broken(payload, timeout=120.0):
             raise RuntimeError("agent socket refused")
 
-        with patch.object(app_module, "_agent_request", broken), \
-             patch.object(app_module, "_host_mount_active", return_value=False):
-            self.assertTrue(app_module._idle_lock_down())
+        with patch.object(volumes, "agent_request", broken), \
+             patch.object(volumes, "host_mount_active", return_value=False):
+            self.assertTrue(lockdown.idle_lock_down())
         self.assertIsNone(auth_store.current_password())
 
     def test_skips_volume_work_when_encryption_is_disabled(self):
-        app_module.ARCHIVE_VOLUME = ""
-        app_module.OUTPUT_VOLUME = ""
+        config.ARCHIVE_VOLUME = ""
+        config.OUTPUT_VOLUME = ""
         events = []
-        with patch.object(app_module, "_agent_request", self._recorder(events)):
-            self.assertTrue(app_module._idle_lock_down())
+        with patch.object(volumes, "agent_request", self._recorder(events)):
+            self.assertTrue(lockdown.idle_lock_down())
         self.assertEqual(events, [])
         self.assertIsNone(auth_store.current_password())
 
@@ -226,10 +230,10 @@ class TestAuthEpochInvalidatesSessions(unittest.TestCase):
     def setUp(self):
         app.config["TESTING"] = True
         self.client = app.test_client()
-        self._orig_epoch = app_module._auth_epoch
+        self._orig_epoch = auth_state._auth_epoch
 
     def tearDown(self):
-        app_module._auth_epoch = self._orig_epoch
+        auth_state._auth_epoch = self._orig_epoch
 
     def test_session_without_epoch_is_accepted_before_any_lockdown(self):
         # Pre-upgrade cookies carry no auth_epoch and must keep working.
@@ -242,8 +246,8 @@ class TestAuthEpochInvalidatesSessions(unittest.TestCase):
     def test_stale_epoch_is_rejected(self):
         with self.client.session_transaction() as s:
             s["authenticated"] = True
-            s["auth_epoch"] = app_module.current_auth_epoch()
-        app_module.bump_auth_epoch()
+            s["auth_epoch"] = auth_state.current_auth_epoch()
+        auth_state.bump_auth_epoch()
         with patch.object(auth_store, "password_is_set", return_value=False):
             r = self.client.get("/", follow_redirects=False)
         self.assertEqual(r.status_code, 302)

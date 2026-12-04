@@ -13,7 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from app import app
+from app import app  # noqa: E402
 
 ROUTES = [
     ("/", "GET"),

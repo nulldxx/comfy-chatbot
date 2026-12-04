@@ -16,7 +16,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app as app_module
+import config
+import flask
 import catalogue
 import generation_service as gs
 from generation_pipeline import ReferenceSet
@@ -43,7 +44,7 @@ class TestBatchRunRoute(unittest.TestCase):
         self.images_dir.mkdir()
         for name in ("a.png", "b.png", "end.png"):
             (self.images_dir / name).write_bytes(b"x")
-        for mod in (app_module, image_store_module):
+        for mod in (config, image_store_module):
             p = patch.object(mod, "IMAGES_DIR", self.images_dir)
             p.start()
             self.addCleanup(p.stop)
@@ -56,7 +57,7 @@ class TestBatchRunRoute(unittest.TestCase):
             p = patch.object(catalogue, attr, d)
             p.start()
             self.addCleanup(p.stop)
-        job = patch.object(app_module, "start_batch_run_job", return_value="batch-job-id")
+        job = patch.object(gs, "start_batch_run_job", return_value="batch-job-id")
         self.job = job.start()
         self.addCleanup(job.stop)
 
@@ -88,7 +89,7 @@ class TestBatchRunRoute(unittest.TestCase):
         self.assertEqual(recording_name, "my-run")
         self.assertEqual([s["workflow"] for s in steps], ["wf", "other"])
         self.assertEqual(steps[0]["label"], " (1/2)")
-        self.assertEqual(steps[0]["workflow_dir"], app_module.COMFY_GENERATION_DIR)
+        self.assertEqual(steps[0]["workflow_dir"], config.COMFY_GENERATION_DIR)
         self.assertEqual(settings["t2i"]["width"], 512)
         self.assertEqual(settings["t2i"]["extraPrompt"], "monet")
         self.assertNotIn("video", settings)
@@ -107,7 +108,7 @@ class TestBatchRunRoute(unittest.TestCase):
         self.job.assert_not_called()
 
     def test_too_many_steps_400(self):
-        with patch.object(app_module, "BATCH_MAX_STEPS", 2):
+        with patch.object(config, "BATCH_MAX_STEPS", 2):
             resp = self.post([{"kind": "t2i", "prompt": "x"}] * 3)
         self.assertEqual(resp.status_code, 400)
         self.assertIn("limit is 2", resp.get_json()["error"])
@@ -149,7 +150,7 @@ class TestBatchRunRoute(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         step = self.parsed()[0][0]
         self.assertEqual(step["workflow"], "text2video-wf")
-        self.assertEqual(step["workflow_dir"], app_module.COMFY_TEXT2VIDEO_DIR)
+        self.assertEqual(step["workflow_dir"], config.COMFY_TEXT2VIDEO_DIR)
 
     def test_missing_source_image_rejected(self):
         resp = self.post([{"kind": "i2v", "prompt": "x", "image": "/images/gone.png"}],
@@ -206,8 +207,8 @@ class TestBatchRunRoute(unittest.TestCase):
         self.assertEqual(self.parsed()[3]["auto"], {})
 
     def test_storage_not_ready_503(self):
-        with patch.object(app_module, "output_storage_error",
-                          side_effect=lambda: (app_module.jsonify({"error": "locked"}), 503)):
+        with patch.object(image_store_module, "output_storage_error",
+                          side_effect=lambda: (flask.jsonify({"error": "locked"}), 503)):
             resp = self.post([{"kind": "t2i", "prompt": "x"}])
         self.assertEqual(resp.status_code, 503)
         self.job.assert_not_called()

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import app as app_module
+import config
 import archive_browse
 import image_store as image_store_module
 from app import app
@@ -98,24 +98,24 @@ class TestArchive(unittest.TestCase):
         # Point the app's module globals at our temp fixtures.
         from pathlib import Path
         self._orig = {
-            "IMAGES_DIR": app_module.IMAGES_DIR,
-            "ARCHIVE_VOLUME": app_module.ARCHIVE_VOLUME,
-            "SECRET_KEY": app_module.SECRET_KEY,
-            "ARCHIVE_AGENT_SOCKET": app_module.ARCHIVE_AGENT_SOCKET,
-            "ARCHIVE_MOUNT_DIR": app_module.ARCHIVE_MOUNT_DIR,
+            "IMAGES_DIR": config.IMAGES_DIR,
+            "ARCHIVE_VOLUME": config.ARCHIVE_VOLUME,
+            "SECRET_KEY": config.SECRET_KEY,
+            "ARCHIVE_AGENT_SOCKET": config.ARCHIVE_AGENT_SOCKET,
+            "ARCHIVE_MOUNT_DIR": config.ARCHIVE_MOUNT_DIR,
         }
         self._orig_image_store_images_dir = image_store_module.IMAGES_DIR
-        app_module.IMAGES_DIR = Path(self.images_dir)
-        app_module.ARCHIVE_VOLUME = "/host/archive.img"
+        config.IMAGES_DIR = Path(self.images_dir)
+        config.ARCHIVE_VOLUME = "/host/archive.img"
         # The archive volume is encrypted with SECRET_KEY (no separate password).
-        app_module.SECRET_KEY = "s3cret"
-        app_module.ARCHIVE_AGENT_SOCKET = self.sock_path
-        app_module.ARCHIVE_MOUNT_DIR = Path(self.mount_dir)
+        config.SECRET_KEY = "s3cret"
+        config.ARCHIVE_AGENT_SOCKET = self.sock_path
+        config.ARCHIVE_MOUNT_DIR = Path(self.mount_dir)
         image_store_module.IMAGES_DIR = Path(self.images_dir)
 
     def tearDown(self):
         for k, v in self._orig.items():
-            setattr(app_module, k, v)
+            setattr(config, k, v)
         image_store_module.IMAGES_DIR = self._orig_image_store_images_dir
         self.agent.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -153,7 +153,7 @@ class TestArchive(unittest.TestCase):
 
     def test_not_configured(self):
         self._auth()
-        app_module.ARCHIVE_VOLUME = ""
+        config.ARCHIVE_VOLUME = ""
         resp = self.client.post("/api/archive", json={"scope": "all"})
         self.assertEqual(resp.status_code, 503)
 
@@ -178,7 +178,7 @@ class TestArchive(unittest.TestCase):
         # Encrypted with SECRET_KEY, and asked to auto-create if the volume is absent.
         self.assertEqual(mount_req["password"], "s3cret")
         self.assertTrue(mount_req["create"])
-        self.assertEqual(mount_req["size"], app_module.ARCHIVE_SIZE)
+        self.assertEqual(mount_req["size"], config.ARCHIVE_SIZE)
 
     def test_archive_all_includes_videos(self):
         self._auth()
@@ -331,7 +331,7 @@ class TestArchive(unittest.TestCase):
 
     def test_host_mount_not_configured(self):
         self._auth()
-        app_module.ARCHIVE_VOLUME = ""
+        config.ARCHIVE_VOLUME = ""
         resp = self.client.post("/api/host-mount")
         self.assertEqual(resp.status_code, 503)
 
@@ -418,23 +418,23 @@ class TestArchiveExplore(unittest.TestCase):
 
         from pathlib import Path
         self._orig = {
-            "ARCHIVE_VOLUME": app_module.ARCHIVE_VOLUME,
-            "SECRET_KEY": app_module.SECRET_KEY,
-            "ARCHIVE_AGENT_SOCKET": app_module.ARCHIVE_AGENT_SOCKET,
-            "ARCHIVE_MOUNT_DIR": app_module.ARCHIVE_MOUNT_DIR,
-            "IMAGES_DIR": app_module.IMAGES_DIR,
+            "ARCHIVE_VOLUME": config.ARCHIVE_VOLUME,
+            "SECRET_KEY": config.SECRET_KEY,
+            "ARCHIVE_AGENT_SOCKET": config.ARCHIVE_AGENT_SOCKET,
+            "ARCHIVE_MOUNT_DIR": config.ARCHIVE_MOUNT_DIR,
+            "IMAGES_DIR": config.IMAGES_DIR,
         }
         self._orig_image_store_images_dir = image_store_module.IMAGES_DIR
-        app_module.ARCHIVE_VOLUME = "/host/archive.img"
-        app_module.SECRET_KEY = "s3cret"
-        app_module.ARCHIVE_AGENT_SOCKET = self.sock_path
-        app_module.ARCHIVE_MOUNT_DIR = Path(self.mount_dir)
-        app_module.IMAGES_DIR = Path(self.images_dir)
+        config.ARCHIVE_VOLUME = "/host/archive.img"
+        config.SECRET_KEY = "s3cret"
+        config.ARCHIVE_AGENT_SOCKET = self.sock_path
+        config.ARCHIVE_MOUNT_DIR = Path(self.mount_dir)
+        config.IMAGES_DIR = Path(self.images_dir)
         image_store_module.IMAGES_DIR = Path(self.images_dir)
 
     def tearDown(self):
         for k, v in self._orig.items():
-            setattr(app_module, k, v)
+            setattr(config, k, v)
         image_store_module.IMAGES_DIR = self._orig_image_store_images_dir
         archive_browse.note_closed()
         self.agent.stop()
@@ -460,7 +460,7 @@ class TestArchiveExplore(unittest.TestCase):
 
     def test_not_configured(self):
         self._auth()
-        app_module.ARCHIVE_VOLUME = ""
+        config.ARCHIVE_VOLUME = ""
         resp = self.client.get("/api/archive-browse")
         self.assertEqual(resp.status_code, 503)
 

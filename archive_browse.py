@@ -8,13 +8,13 @@ would be both glacial and a good way to wear out the header.
 
 So the explorer takes a *lease* instead: the first request mounts the volume and
 every subsequent one renews the lease. When the lease expires (nobody has browsed
-for ``timeout`` seconds) the registered ``on_expire`` callback fires and app.py
+for ``timeout`` seconds) the registered ``on_expire`` callback fires and the app
 unmounts the volume again, returning it to the closed-at-rest state that /fscheck
 and the idle lockdown expect.
 
 Design notes:
 
-- **A lease, not a held archive_lock.** _lock_down() acquires archive_lock
+- **A lease, not a held archive_lock.** lock_down() acquires archive_lock
   *non-blocking* and gives up if it's busy, so a browse session that held the lock
   for the minutes a user spends looking at pictures would defer the idle lockdown
   indefinitely — the exact thing that lock exists to permit. The lock is taken only
@@ -75,7 +75,7 @@ def configure(timeout_seconds, on_expire):
 def touch():
     """Record a browse request, renewing the lease and marking the volume open.
 
-    Called by app.py after a successful mount, and again on every archive-browse
+    Called by routes/archive.py after a successful mount, and again on every archive-browse
     request that follows, so the lease tracks actual use rather than the age of the
     session."""
     global _last_use, _open
@@ -99,8 +99,8 @@ def ensure_started():
 def note_closed():
     """Record that the volume is already closed, disarming the lease.
 
-    Called by app.py from every site that unmounts the archive — the Close button,
-    api_archive's finally, the fsck job, host-mount, and _lock_down() — so the
+    Called by the app from every site that unmounts the archive — the Close button,
+    api_archive's finally, the fsck job, host-mount, and lock_down() — so the
     watchdog doesn't fire afterwards and unmount a volume that isn't mounted. That
     would be harmless in itself, but it would log a misleading auto-close and, worse,
     could pop a *host* bind that `m` had established in the meantime."""

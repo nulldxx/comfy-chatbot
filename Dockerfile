@@ -53,6 +53,8 @@ COPY seed_store.py .
 COPY prompt_store.py .
 COPY server_status.py .
 COPY workflow.py .
+COPY routes/ routes/
+COPY services/ services/
 COPY docker-entrypoint.sh .
 COPY templates/ templates/
 COPY static/ static/

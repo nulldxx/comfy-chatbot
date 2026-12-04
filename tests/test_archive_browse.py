@@ -13,7 +13,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import archive_browse
-import app as app_module
+import config
+from services import volumes
 
 
 class TestArchiveBrowseLease(unittest.TestCase):
@@ -26,8 +27,8 @@ class TestArchiveBrowseLease(unittest.TestCase):
     def tearDown(self):
         # Put the app's real wiring back so later tests in the same process aren't
         # left with a disabled (or fake-callback) lease.
-        archive_browse.configure(app_module.ARCHIVE_BROWSE_TIMEOUT_SECONDS,
-                                 app_module._archive_browse_expired)
+        archive_browse.configure(config.ARCHIVE_BROWSE_TIMEOUT_SECONDS,
+                                 volumes.archive_browse_expired)
 
     def _configure(self, timeout=100, on_expire=None):
         def default_on_expire():
@@ -134,25 +135,25 @@ class TestArchiveBrowseWiring(unittest.TestCase):
 
     def test_app_wires_the_lease(self):
         # configure() ran at import; the callback is the app's, not a leftover.
-        self.assertIs(archive_browse._on_expire, app_module._archive_browse_expired)
+        self.assertIs(archive_browse._on_expire, volumes.archive_browse_expired)
 
     def test_expiry_is_a_noop_without_a_volume(self):
-        orig = app_module.ARCHIVE_VOLUME
-        app_module.ARCHIVE_VOLUME = ""
+        orig = config.ARCHIVE_VOLUME
+        config.ARCHIVE_VOLUME = ""
         try:
-            self.assertTrue(app_module._archive_browse_expired())
+            self.assertTrue(volumes.archive_browse_expired())
         finally:
-            app_module.ARCHIVE_VOLUME = orig
+            config.ARCHIVE_VOLUME = orig
 
     def test_expiry_defers_while_archive_lock_is_held(self):
-        orig = app_module.ARCHIVE_VOLUME
-        app_module.ARCHIVE_VOLUME = "/host/archive.img"
-        app_module.archive_lock.acquire()
+        orig = config.ARCHIVE_VOLUME
+        config.ARCHIVE_VOLUME = "/host/archive.img"
+        volumes.archive_lock.acquire()
         try:
-            self.assertFalse(app_module._archive_browse_expired())
+            self.assertFalse(volumes.archive_browse_expired())
         finally:
-            app_module.archive_lock.release()
-            app_module.ARCHIVE_VOLUME = orig
+            volumes.archive_lock.release()
+            config.ARCHIVE_VOLUME = orig
 
 
 if __name__ == "__main__":
