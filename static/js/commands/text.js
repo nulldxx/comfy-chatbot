@@ -1,11 +1,12 @@
 // Aliases, macros and the prompt database.
 
 import { addMessage, scrollBottom } from '../dom.js';
-import { escapeHtml, parseJsonResponse } from '../utils.js';
+import { escapeHtml } from '../utils.js';
 import { renderPromptsEditor } from '../prompts.js';
 import { state } from '../state.js';
 import { renderMacroEditor } from './macro_editor.js';
 import { persistDefaultMacro } from './default_macro.js';
+import { api } from '../api.js';
 
 export const textCommands = [
   {
@@ -54,14 +55,10 @@ export const textCommands = [
         return;
       }
       const bubble = addMessage('bot', '<div class="status-text">Saving alias…</div>').parentElement.querySelector('.bubble');
-      fetch('/api/aliases', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: aliasFrom, to: aliasTo }),
+      api('/api/aliases', {
+        json: { from: aliasFrom, to: aliasTo },
       })
-      .then(parseJsonResponse)
       .then(data => {
-        if (data.error) throw new Error(data.error);
         state.ALIASES[aliasFrom] = aliasTo;
         const verb = data.updated ? 'Updated' : 'Created';
         bubble.innerHTML = `${verb} alias: <code>${escapeHtml(aliasFrom)}</code> → <code>${escapeHtml(aliasTo)}</code>`;
@@ -109,10 +106,8 @@ export const textCommands = [
           e.stopPropagation();
           delBtn.disabled = true;
           delBtn.style.opacity = '0.4';
-          fetch('/api/aliases/' + encodeURIComponent(k), { method: 'DELETE' })
-          .then(parseJsonResponse)
-          .then(data => {
-            if (data.error) throw new Error(data.error);
+          api('/api/aliases/' + encodeURIComponent(k), { method: 'DELETE' })
+          .then(() => {
             delete state.ALIASES[k];
             row.remove();
             if (!selList.querySelector('.sel-row')) {
@@ -242,14 +237,10 @@ export const textCommands = [
             okBtn.disabled = true;
             cancelClone.disabled = true;
             const steps = state.MACROS[name] || [];
-            fetch('/api/macros', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: newName, steps }),
+            api('/api/macros', {
+              json: { name: newName, steps },
             })
-            .then(parseJsonResponse)
-            .then(data => {
-              if (data.error) throw new Error(data.error);
+            .then(() => {
               state.MACROS[newName] = steps.slice();
               inputRow.remove();
               // Insert a new row for the clone directly after this one
@@ -293,10 +284,8 @@ export const textCommands = [
           e.stopPropagation();
           delBtn.disabled = true;
           delBtn.style.opacity = '0.4';
-          fetch('/api/macros/' + encodeURIComponent(name), { method: 'DELETE' })
-          .then(parseJsonResponse)
-          .then(data => {
-            if (data.error) throw new Error(data.error);
+          api('/api/macros/' + encodeURIComponent(name), { method: 'DELETE' })
+          .then(() => {
             delete state.MACROS[name];
             // The server clears a default pointing at the deleted macro; mirror
             // that in memory so the 🤖 button doesn't reference a ghost.

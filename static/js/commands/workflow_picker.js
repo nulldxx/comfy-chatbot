@@ -4,14 +4,14 @@ import {
   splitWorkflowVariant, joinWorkflowVariant, escapeHtml, workflowLabelHtml,
 } from '../utils.js';
 import { addMessage, scrollBottom } from '../dom.js';
+import { api } from '../api.js';
 
 // Fetch the alternate models a workflow offers. `kind` names its directory family
 // (see config.WORKFLOW_KINDS); a workflow with no alternates — and any failure —
 // yields [], so the caller just selects the workflow as it always did.
 export function fetchWorkflowVariants(kind, wf) {
   if (!kind) return Promise.resolve([]);
-  return fetch(`/api/workflow-variants/${encodeURIComponent(kind)}/${wf.split('/').map(encodeURIComponent).join('/')}`)
-    .then(r => r.json())
+  return api(`/api/workflow-variants/${encodeURIComponent(kind)}/${wf.split('/').map(encodeURIComponent).join('/')}`)
     .then(d => (Array.isArray(d.variants) ? d.variants : []))
     .catch(() => []);
 }
@@ -47,7 +47,7 @@ export function renderWorkflowPicker({ url, kind, title, loadingText, failLabel,
     onSelect(wire);
     bubble.innerHTML = `${setMsg} <strong style="color:var(--neon)">${workflowLabelHtml(wire)}</strong>`;
   };
-  fetch(url).then(r => r.json()).then(workflows => {
+  api(url).then(workflows => {
     if (!workflows.length && emptyMsg) {
       bubble.innerHTML = emptyMsg;
       return;

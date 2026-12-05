@@ -6,14 +6,14 @@ import { state } from '../state.js';
 import { createSlideshow } from '../slideshow.js';
 import { renderReviewGrid, renderCompositeGrid } from '../grids.js';
 import { setPrivacyMode, isPrivacyMode } from '../privacy.js';
+import { api } from '../api.js';
 
 function showGallerySlideshow({ raw, cmd }) {
   addMessage('user', escapeHtml(raw), raw);
   const todayOnly = cmd === '/slideshow-today';
   const reverse   = cmd === '/slideshow-reverse';
   const bubble = addMessage('bot', '<div class="status-text">Loading images…</div>');
-  fetch(todayOnly ? '/api/images?filter=today' : '/api/images')
-    .then(r => r.json())
+  api(todayOnly ? '/api/images?filter=today' : '/api/images')
     .then(images => {
       if (!images.length) {
         bubble.innerHTML = todayOnly
@@ -31,8 +31,7 @@ function showGalleryReview({ raw, cmd, gridRunners }) {
   addMessage('user', escapeHtml(raw), raw);
   const todayOnly = cmd === '/review-today';
   const bubble = addMessage('bot', '<div class="status-text">Loading images…</div>');
-  fetch(todayOnly ? '/api/images?filter=today' : '/api/images')
-    .then(r => r.json())
+  api(todayOnly ? '/api/images?filter=today' : '/api/images')
     .then(images => {
       if (!images.length) {
         bubble.innerHTML = todayOnly
@@ -95,8 +94,7 @@ export const galleryCommands = [
         return;
       }
       const bubble = addMessage('bot', '<div class="status-text">Loading images…</div>');
-      fetch('/api/images')
-        .then(r => r.json())
+      api('/api/images')
         .then(images => {
           if (!images.length) {
             bubble.innerHTML = 'No images yet — generate some first!';
@@ -183,8 +181,7 @@ export const galleryCommands = [
         return;
       }
       const bubble = addMessage('bot', '<div class="status-text">Loading images…</div>');
-      fetch('/api/images')
-        .then(r => r.json())
+      api('/api/images')
         .then(images => {
           if (!images.length) {
             bubble.innerHTML = 'No images yet — generate some first!';

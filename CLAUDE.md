@@ -293,6 +293,22 @@ sends the browser to `/login`. It is the same `lockdown.lock_down()` the idle wa
   test that triggers one must save and restore `services.auth_state._auth_epoch` (see
   `tests/test_logoff.py` and `tests/test_idle_lock.py`).
 
+### Talking to the server (`static/js/api.js`)
+
+Every request and job stream goes through `api.js`; ESLint forbids `fetch` and
+`EventSource` anywhere else. See `ADR/api-client.md`.
+
+- `api(url, {json, fallback, …})` resolves to the body and throws `ApiError`
+  (`status`, `data`) on a non-2xx, a non-JSON body or a body with `error`, so callers
+  don't check for it. `json` implies POST.
+- An expired session is handled there (redirect to `/login`). `isStorageLocked(err)`
+  tests for the 503 of `@requires_output_storage`.
+- `streamJob(jobId, {progress, tick, done, error, cancelled, lost, …})` watches a job.
+  It closes itself on a terminal event; `lost` is a dropped connection. A caller that
+  reattaches to a run must skip per-shot events until `caught_up`.
+- Cancel with `cancelJob(jobId)`.
+- Tests stub `globalThis.fetch` with `{ok, status, text()}`.
+
 ### Slash commands (`commands.js`, `static/js/commands/`)
 
 Each command is **one registry entry**: `{ name, usage, summary, args, help, notes?,

@@ -1,8 +1,9 @@
 // The /macro-create inline step editor.
 
-import { escapeHtml, parseJsonResponse } from '../utils.js';
+import { escapeHtml } from '../utils.js';
 import { scrollBottom, addMessage } from '../dom.js';
 import { state } from '../state.js';
+import { api } from '../api.js';
 
 export function renderMacroEditor(bubble, name, initialSteps, onCancel) {
   const steps = [...initialSteps];
@@ -142,14 +143,8 @@ export function renderMacroEditor(bubble, name, initialSteps, onCancel) {
     }
     saveBtn.disabled = true;
     cancelBtn.disabled = true;
-    fetch('/api/macros', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, steps }),
-    })
-    .then(parseJsonResponse)
+    api('/api/macros', { json: { name, steps } })
     .then(data => {
-      if (data.error) throw new Error(data.error);
       state.MACROS[name] = steps.slice();
       const verb = data.updated ? 'Updated' : 'Created';
       bubble.innerHTML = `${verb} macro <code>#${escapeHtml(name)}</code> — ${steps.length} step(s). Type <code>#${escapeHtml(name)}</code> to run it.`;

@@ -39,7 +39,7 @@ beforeEach(() => {
   globalThis.fetch = url => {
     requested.push(url);
     const body = url.startsWith('/api/workflow-variants/') ? { variants: ['int8', 'fp16'] } : ['alpha'];
-    return Promise.resolve({ json: () => Promise.resolve(body) });
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) });
   };
 });
 afterAll(() => { globalThis.fetch = originalFetch; });

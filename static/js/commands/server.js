@@ -5,6 +5,7 @@ import { escapeHtml } from '../utils.js';
 import { state } from '../state.js';
 import { renderServerStatusGrid } from './server_status_grid.js';
 import { renderJobsGrid } from './jobs_grid.js';
+import { api } from '../api.js';
 
 // Render the /change-password inline form: current / new / confirm password
 // fields plus a submit button, posting to /api/change-password. Matches the
@@ -65,14 +66,11 @@ function renderChangePasswordForm() {
     submit.disabled = true;
     status.style.color = 'var(--g-400)';
     status.textContent = 'Updating…';
-    fetch('/api/change-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ current, new: nw, confirm }),
+    api('/api/change-password', {
+      json: { current, new: nw, confirm },
     })
-      .then(r => r.json().then(d => ({ ok: r.ok, d })))
-      .then(({ ok, d }) => {
-        if (ok && d.ok) {
+      .then(d => {
+        if (d.ok) {
           wrap.remove();
           const ok2 = document.createElement('div');
           ok2.style.cssText = 'color:var(--ok);font-size:0.85rem;margin-top:6px';
@@ -145,7 +143,7 @@ export const serverCommands = [
     run({ raw, deps }) {
       addMessage('user', escapeHtml(raw), raw);
       const bubble = addMessage('bot', '<div class="status-text">Loading servers…</div>').parentElement.querySelector('.bubble');
-      fetch('/api/servers').then(r => r.json()).then(servers => {
+      api('/api/servers').then(servers => {
         const curAddr = state.currentServer ? state.currentServer.address : DEFAULT_SERVER;
         let html = '<strong>Select a server:</strong><div class="sel-list">';
         servers.forEach(s => {
@@ -221,14 +219,10 @@ export const serverCommands = [
         addMessage('bot', `<span style="color:var(--danger)">⚠ Invalid format. Expected <code>host:port:os</code></span>`);
         return;
       }
-      fetch('/api/add-server', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, host, port, os }),
+      api('/api/add-server', {
+        json: { name, host, port, os },
       })
-      .then(r => r.json())
       .then(data => {
-        if (data.error) throw new Error(data.error);
         addMessage('bot', `Server <strong style="color:var(--neon)">${escapeHtml(data.name)}</strong> added (<code>${escapeHtml(data.host)}:${data.port}</code>, OS: <code>${escapeHtml(data.os)}</code>).<br>Use <code>/server</code> to select it.`);
       })
       .catch(err => addMessage('bot', `<span style="color:var(--danger)">⚠ ${escapeHtml(err.message)}</span>`));
@@ -255,10 +249,8 @@ export const serverCommands = [
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
       const bubble = addMessage('bot', '<div class="status-text">Fetching last-sent workflow…</div>').parentElement.querySelector('.bubble');
-      fetch('/api/last-sent-workflow')
-        .then(r => r.json())
+      api('/api/last-sent-workflow')
         .then(data => {
-          if (data.error) throw new Error(data.error);
           const ts = data.submitted_at ? new Date(data.submitted_at * 1000).toLocaleString() : 'unknown';
           const nodeCount = Object.keys(data.workflow || {}).length;
           const pretty = JSON.stringify(data.workflow, null, 2);
@@ -294,14 +286,10 @@ export const serverCommands = [
       addMessage('user', escapeHtml(raw), raw);
       const bubble = addMessage('bot', '<div class="status-text">Freeing GPU memory…</div><div class="dots"><span></span><span></span><span></span></div>').parentElement.querySelector('.bubble');
       const server = state.currentServer ? state.currentServer.address : null;
-      fetch('/api/purge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(server ? { server } : {}),
+      api('/api/purge', {
+        json: server ? { server } : {},
       })
-      .then(r => r.json())
-      .then(data => {
-        if (data.error) throw new Error(data.error);
+      .then(() => {
         bubble.innerHTML = 'GPU memory freed.';
         scrollBottom();
       })
@@ -321,14 +309,9 @@ export const serverCommands = [
     run({ raw }) {
       addMessage('user', escapeHtml(raw), raw);
       const bubble = addMessage('bot', '<div class="status-text">Locking the appliance\u2026</div>').parentElement.querySelector('.bubble');
-      fetch('/api/logoff', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-          if (!ok || !data.ok) throw new Error(data.error || 'Could not lock the appliance.');
+      api('/api/logoff', { json: {}, fallback: 'Could not lock the appliance.' })
+        .then(data => {
+          if (!data.ok) throw new Error('Could not lock the appliance.');
           bubble.innerHTML = '<span style="color:var(--ok)">\u2713</span> Volumes closed \u2014 signing out\u2026';
           scrollBottom();
           window.location.href = '/login';

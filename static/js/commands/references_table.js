@@ -6,6 +6,7 @@ import {
 } from '../state.js';
 import { addMessage, scrollBottom } from '../dom.js';
 import { escapeHtml, COMFY_URL_DND_TYPE, isVideoUrl } from '../utils.js';
+import { api } from '../api.js';
 
 // Slots in display order. `key`/`index` locate the value in the matching
 // state.references array; `kind` gates which media type each row accepts (drop +
@@ -421,10 +422,8 @@ function uploadReferenceFile(slot, file, onDone, onError) {
     fd.append('kind', slot.kind);
     endpoint = '/api/upload-reference';    // video/audio → persistent reference store
   }
-  fetch(endpoint, { method: 'POST', body: fd })
-    .then(r => r.json())
+  api(endpoint, { method: 'POST', body: fd })
     .then(data => {
-      if (data.error) throw new Error(data.error);
       onDone(data.url);
     })
     .catch(err => onError(err.message || 'Upload failed'));

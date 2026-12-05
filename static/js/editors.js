@@ -1,6 +1,7 @@
 import { escapeHtml, computeDiffBox } from './utils.js';
 import { state } from './state.js';
 import { addMessage } from './dom.js';
+import { api } from './api.js';
 
 // ---------------------------------------------------------------------------
 // Shared brush-editor helpers (mask editor, composite editor, multi-face editor)
@@ -93,11 +94,7 @@ export function canvasHasPaint(canvas) {
 
 // POST a base64 PNG mask to /api/upload-mask; resolves to its single-use token.
 export function uploadMask(b64) {
-  return fetch('/api/upload-mask', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ data: b64 }),
-  }).then(r => r.json()).then(d => { if (d.error) throw new Error(d.error); return d.token; });
+  return api('/api/upload-mask', { json: { data: b64 } }).then(d => d.token);
 }
 
 // Opens a full-screen mask editor over `imageUrl`. The user paints a translucent
@@ -370,13 +367,7 @@ export function openMaskEditor(imageUrl, imgWrap, { onInpaint, onRemove }) {
       compCtx.drawImage(img, 0, 0, comp.width, comp.height);
       compCtx.drawImage(drawCanvas, 0, 0, comp.width, comp.height);
       const drawB64 = comp.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
-      return fetch('/api/upload-inpaint-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: drawB64 }),
-      })
-        .then(r => r.json())
-        .then(d => { if (d.error) throw new Error(d.error); return d.token; });
+      return api('/api/upload-inpaint-image', { json: { data: drawB64 } }).then(d => d.token);
     }
 
     Promise.all([
@@ -583,14 +574,10 @@ export function openCompositeEditor(oldUrl, newUrl, onComposite) {
 
       const b64 = img1Canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
 
-      fetch('/api/save-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: b64 }),
+      api('/api/save-image', {
+        json: { data: b64 },
       })
-      .then(r => r.json())
       .then(data => {
-        if (data.error) throw new Error(data.error);
         if (aborted) return;
         closeEditor();
         onComposite(data.url);

@@ -24,6 +24,17 @@ export default [
     languageOptions: { globals: { ...globals.browser, ...templateGlobals } },
   },
   {
+    // Requests and job streams go through api.js (ADR/api-client.md).
+    files: ['static/js/**/*.js'],
+    ignores: ['static/js/api.js'],
+    rules: {
+      'no-restricted-globals': ['error',
+        { name: 'fetch', message: 'Use api() / apiFetch() from api.js.' },
+        { name: 'EventSource', message: 'Use streamJob() from api.js.' },
+      ],
+    },
+  },
+  {
     files: ['tests/js/**/*.js'],
     languageOptions: { globals: { ...globals.node, ...globals.jest } },
   },
