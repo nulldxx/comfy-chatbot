@@ -15,16 +15,16 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import character_sheet as cs
-import generation_service as gs
-from generation_pipeline import GenerationRequest
-import image_store as image_store_module
-import persistence
-import seed_store
-import workflow
-import catalogue
-import config
-from app import app
+from comfy_chatbot import character_sheet as cs
+from comfy_chatbot import generation_service as gs
+from comfy_chatbot.generation_pipeline import GenerationRequest
+from comfy_chatbot import image_store as image_store_module
+from comfy_chatbot import persistence
+from comfy_chatbot import seed_store
+from comfy_chatbot import workflow
+from comfy_chatbot import catalogue
+from comfy_chatbot import config
+from comfy_chatbot.app import app
 
 
 class LayoutTests(unittest.TestCase):

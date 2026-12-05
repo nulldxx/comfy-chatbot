@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from comfy_progress import (ProgressListener, SAMPLER_SHARE,
+from comfy_chatbot.comfy_progress import (ProgressListener, SAMPLER_SHARE,
                             node_titles_for, node_weights_for)
 
 

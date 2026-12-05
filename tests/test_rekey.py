@@ -11,11 +11,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import config
-from services import volumes
-import auth_store
-from app import app
-from crypto_key import derive_passphrase
+from comfy_chatbot import config
+from comfy_chatbot.services import volumes
+from comfy_chatbot import auth_store
+from comfy_chatbot.app import app
+from comfy_chatbot.crypto_key import derive_passphrase
 
 
 class RekeyTestBase(unittest.TestCase):

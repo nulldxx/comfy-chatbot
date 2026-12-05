@@ -12,14 +12,14 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import idle_lock
-from services import auth_state
-import config
-import generation_service
-from services import lockdown
-from services import volumes
-import auth_store
-from app import app
+from comfy_chatbot import idle_lock
+from comfy_chatbot.services import auth_state
+from comfy_chatbot import config
+from comfy_chatbot import generation_service
+from comfy_chatbot.services import lockdown
+from comfy_chatbot.services import volumes
+from comfy_chatbot import auth_store
+from comfy_chatbot.app import app
 
 
 class TestIdleLockTimer(unittest.TestCase):

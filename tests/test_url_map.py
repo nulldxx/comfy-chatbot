@@ -13,7 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from app import app  # noqa: E402
+from comfy_chatbot.app import app  # noqa: E402
 
 ROUTES = [
     ("/", "GET"),
@@ -133,7 +133,7 @@ class TestImportStartsNoThreads(unittest.TestCase):
     """gunicorn preloads the app, and threads don't survive the fork."""
 
     def test_importing_the_app_starts_no_threads(self):
-        code = "import threading, app; print(threading.active_count())"
+        code = "import threading, comfy_chatbot.app; print(threading.active_count())"
         proc = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)

@@ -12,9 +12,9 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import archive_browse
-import config
-from services import volumes
+from comfy_chatbot import archive_browse
+from comfy_chatbot import config
+from comfy_chatbot.services import volumes
 
 
 class TestArchiveBrowseLease(unittest.TestCase):

@@ -13,11 +13,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import config
-import generation_service
-import image_store
-from app import app
-from services import auth_state
+from comfy_chatbot import config
+from comfy_chatbot import generation_service
+from comfy_chatbot import image_store
+from comfy_chatbot.app import app
+from comfy_chatbot.services import auth_state
 from tests.workflow_kinds import patch_workflow_dir
 
 SRC = {"image": "/images/src.png"}

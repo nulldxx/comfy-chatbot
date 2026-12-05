@@ -10,10 +10,10 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import config
-import archive_browse
-import image_store as image_store_module
-from app import app
+from comfy_chatbot import config
+from comfy_chatbot import archive_browse
+from comfy_chatbot import image_store as image_store_module
+from comfy_chatbot.app import app
 
 
 class FakeAgent:

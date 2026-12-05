@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import grok
-from grok import GrokError, _parse_video_prompts, generate_video_prompt_sequence
+from comfy_chatbot import grok
+from comfy_chatbot.grok import GrokError, _parse_video_prompts, generate_video_prompt_sequence
 
 
 def _shot(prompt, description="", soundscape="", music="N/A"):

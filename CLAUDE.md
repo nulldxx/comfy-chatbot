@@ -96,15 +96,22 @@ npm run test:js
 pip install -r requirements.txt
 
 # Run Flask development server (not recommended for production)
-python app.py
+python -m comfy_chatbot.app
 
 # Production server (Gunicorn - used in Docker)
-gunicorn --config gunicorn.conf.py app:app
+gunicorn --config gunicorn.conf.py comfy_chatbot.app:app
 ```
 
 ## Architecture Overview
 
 ### Core Application Structure
+All application Python lives in the `comfy_chatbot/` package, which the `Dockerfile`
+copies whole, so a new module or subpackage needs no `Dockerfile` change. The only root
+module is `gunicorn.conf.py`; `templates/`, `static/` and `tests/` also stay at the root.
+**Python paths in this file (`app.py`, `workflow.py`, `routes/…`, `services/…`) are
+relative to `comfy_chatbot/`.** Import absolutely (`from comfy_chatbot import config`),
+and use the full name in `patch("comfy_chatbot.…")`. See `ADR/python-package.md`.
+
 - **app.py**: Creates the Flask app, registers the blueprints and wires the idle-lock and
   archive-browse watchdogs. Nothing else lives there.
 - **routes/**: one blueprint per area (`auth`, `pages`, `servers`, `media`, `gallery`,
@@ -118,8 +125,7 @@ gunicorn --config gunicorn.conf.py app:app
 
 #### Adding or testing a route (`ADR/app-blueprints.md`)
 - Put it in the matching `routes/<area>.py` and add it to `ROUTES` in
-  `tests/test_url_map.py`. A new blueprint goes in `routes/__init__.py`; a new package
-  needs its own `COPY` line in the `Dockerfile`.
+  `tests/test_url_map.py`. A new blueprint goes in `routes/__init__.py`.
 - Read config as `config.X`, and call patched collaborators through their module
   (`volumes.agent_request`, `generation_service.start_generation_job`,
   `image_store.require_output_storage`), so tests patch one place.
@@ -130,7 +136,8 @@ gunicorn --config gunicorn.conf.py app:app
   `parse_video_params`, `parse_video_request`. The order a route calls them in decides
   which fault is reported; `tests/test_request_errors.py` pins it. See
   `ADR/request-parsing.md`.
-- `services/` must not import Flask. It logs to `logging.getLogger("app")`.
+- `services/` must not import Flask. It logs to
+  `logging.getLogger("comfy_chatbot.app")`, which is `app.logger`.
 - No threads at import (gunicorn `preload_app`).
 
 ### Key Components
@@ -196,7 +203,7 @@ archive and output volumes now depends on the login password, so a leaked compos
 - **Agent actions** (`packaging/agent/archive-agent`): `add-key`, `remove-key` (refuses
   to drop the last working key), `header-backup` — keyslot-only, safe while mounted.
 - **Lazy output mount**: once a password is set the output volume no longer auto-mounts
-  at startup (`agent_client` skips it); it mounts on first login
+  at startup (`agent_client.py` skips it); it mounts on first login
   (`services.volumes.lazy_output_check_and_mount`, fsck-then-mount with the derived passphrase).
   `login_required` forces a fresh login when a password is set but the process holds none
   (stale cookie after restart). Consequence: **no images/sessions until login** after a
@@ -408,7 +415,7 @@ each painted face's mask goes to `/api/upload-mask`, and the tokens are posted t
 `ADR/multi-face-detail.md`.
 
 - **Server-side, using Pillow** (the first server-side image library;
-  `requirements.txt`, and the Dockerfile `COPY face_multi.py`). For each face,
+  `requirements.txt`). For each face,
   `run_face_detail_multi` (`generation_service.py`):
   1. takes a square around the mask: `max(w,h) + 2×margin`, capped at the image's
      shorter side and shifted, not shrunk, at an edge;
@@ -801,9 +808,12 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 
 ### File Organization
 ```
-/app.py                 # Creates the app, registers blueprints
-/routes/                # Flask blueprints, decorators, request parsers
-/services/              # Flask-free: volumes, lockdown, re-keying
+/comfy_chatbot/         # The application package
+  app.py                # Creates the app, registers blueprints
+  routes/               # Flask blueprints, decorators, request parsers
+  services/             # Flask-free: volumes, lockdown, re-keying
+/gunicorn.conf.py       # Production server configuration
+/static/                # CSS, JavaScript, images, fonts
 /templates/             # Jinja2 HTML templates  
 /tests/                 # Unit tests and import verification
 /scripts/               # Build, setup, and release automation
@@ -1342,7 +1352,7 @@ socket because the container is unprivileged:
   agent's `fsck` action (`cryptsetup open` without mount → `e2fsck` → `cryptsetup
   close`), serialised under `archive_lock` so a check and an archive op never race.
 - **Output** volume — checked at **container startup** by `docker-entrypoint.sh`
-  calling `python -m agent_client check-output` (best-effort; never blocks startup),
+  calling `python -m comfy_chatbot.agent_client check-output` (best-effort; never blocks startup),
   just before `mount-output`. The output mount lives in the **host** mount namespace
   (agent runs `MountFlags=shared`) so it survives container restarts; `check-output`
   therefore **unmounts first** (safe — the app isn't serving yet and `mount-output`

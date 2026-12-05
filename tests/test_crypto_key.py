@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from crypto_key import VolumeLockedError, derive_passphrase, effective_passphrase
+from comfy_chatbot.crypto_key import VolumeLockedError, derive_passphrase, effective_passphrase
 
 
 class TestDerivePassphrase(unittest.TestCase):

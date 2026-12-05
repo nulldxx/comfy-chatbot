@@ -7,10 +7,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import catalogue
-import config
-import generation_service
-from generation_pipeline import GenerationRequest
+from comfy_chatbot import catalogue
+from comfy_chatbot import config
+from comfy_chatbot import generation_service
+from comfy_chatbot.generation_pipeline import GenerationRequest
 from tests.workflow_kinds import patch_workflow_dir
 
 
@@ -93,7 +93,7 @@ class TestText2VideoWiring(unittest.TestCase):
         self.assertEqual(config.WORKFLOW_KINDS["text2video"].directory, config.COMFY_WORKFLOW_DIR / "text2video")
 
     def test_listing_reads_that_dir(self):
-        import catalogue
+        from comfy_chatbot import catalogue
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
             (base / "minimax-h3-t2v.json").write_text("{}")

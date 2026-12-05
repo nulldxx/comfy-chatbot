@@ -5,9 +5,9 @@ import os
 # Add the app directory to Python path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import app
-from services import auth_state
-import config
+from comfy_chatbot.app import app
+from comfy_chatbot.services import auth_state
+from comfy_chatbot import config
 
 
 class TestComfyChatbot(unittest.TestCase):
@@ -179,7 +179,7 @@ class TestSettingsBackup(unittest.TestCase):
     def test_returns_zip_with_settings(self):
         import io
         import zipfile
-        import persistence
+        from comfy_chatbot import persistence
 
         # Seed a macro and a session; restore/remove them afterwards so the
         # test leaves the output folder as it found it.
@@ -234,7 +234,7 @@ class TestSettingsRestore(unittest.TestCase):
 
     def test_detect_macros_is_dry_run(self):
         import json
-        import persistence
+        from comfy_chatbot import persistence
         before = persistence.load_macros()
         raw = json.dumps({'a': ['x'], 'b': ['y', 'z']}).encode()
         response = self._post('macros.json', raw, apply=False)
@@ -265,7 +265,7 @@ class TestSettingsRestore(unittest.TestCase):
 
     def test_apply_macros(self):
         import json
-        import persistence
+        from comfy_chatbot import persistence
         macros_path = persistence.macros_file()
         original = macros_path.read_text() if macros_path.is_file() else None
         try:
@@ -288,7 +288,7 @@ class TestSettingsRestore(unittest.TestCase):
         import tempfile
         import zipfile
         from pathlib import Path
-        import persistence
+        from comfy_chatbot import persistence
 
         macros_path = persistence.macros_file()
         aliases_path = persistence.aliases_file()

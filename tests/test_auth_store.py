@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import auth_store
+from comfy_chatbot import auth_store
 
 
 class TestAuthStore(unittest.TestCase):

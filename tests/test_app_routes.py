@@ -18,20 +18,20 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from routes import archive
-import catalogue
-import config
+from comfy_chatbot.routes import archive
+from comfy_chatbot import catalogue
+from comfy_chatbot import config
 import flask
-import generation_service
-from routes import parsers
-from services.errors import ApiError
-import profanity
-import server_status
-from routes import settings
-import image_store as image_store_module
-import persistence as persistence_module
-import seed_store as seed_store_module
-from app import app
+from comfy_chatbot import generation_service
+from comfy_chatbot.routes import parsers
+from comfy_chatbot.services.errors import ApiError
+from comfy_chatbot import profanity
+from comfy_chatbot import server_status
+from comfy_chatbot.routes import settings
+from comfy_chatbot import image_store as image_store_module
+from comfy_chatbot import persistence as persistence_module
+from comfy_chatbot import seed_store as seed_store_module
+from comfy_chatbot.app import app
 from tests.workflow_kinds import patch_workflow_dir
 
 
@@ -146,14 +146,14 @@ class TestCatalogueEndpoints(_AppFixture):
 
 class TestLastSeed(_AppFixture):
     def test_null_before_any_generation(self):
-        import generation_service as gs
+        from comfy_chatbot import generation_service as gs
         gs._last_seed = None
         resp = self.client.get("/api/last-seed")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json(), {"seed": None})
 
     def test_returns_seed_as_string(self):
-        import generation_service as gs
+        from comfy_chatbot import generation_service as gs
         # A full 64-bit seed would lose precision as a JSON number in the browser,
         # so it must come back as a string.
         big = 2**64 - 1
@@ -359,7 +359,7 @@ class TestAddServer(_AppFixture):
         self._wf_patcher = patch.object(config, "COMFY_WORKFLOW_DIR", self.wf_dir)
         self._wf_patcher.start()
         # api_add_server reads the existing list through catalogue.
-        import catalogue as catalogue_module
+        from comfy_chatbot import catalogue as catalogue_module
         self._cat_patcher = patch.object(catalogue_module, "COMFY_WORKFLOW_DIR", self.wf_dir)
         self._cat_patcher.start()
 
@@ -440,7 +440,7 @@ _CATALOGUE = [
 class TestServerAutoPurgeEndpoint(_AppFixture):
     def setUp(self):
         super().setUp()
-        import catalogue as catalogue_module
+        from comfy_chatbot import catalogue as catalogue_module
         self.wf_dir = Path(self.tmp) / "workflows"
         self.wf_dir.mkdir()
         (self.wf_dir / "servers.json").write_text(json.dumps({"servers": _CATALOGUE}))
@@ -965,7 +965,7 @@ class TestCompositeVideos(_AppFixture):
 class TestGenerateValidation(_AppFixture):
     def setUp(self):
         super().setUp()
-        self._gen_patcher = patch("generation_service.start_generation_job", return_value="fake-job-id"
+        self._gen_patcher = patch("comfy_chatbot.generation_service.start_generation_job", return_value="fake-job-id"
         )
         self._gen_patcher.start()
         # Disable output-volume guard
@@ -1012,7 +1012,7 @@ class TestParseDenoise(_AppFixture):
     def setUp(self):
         super().setUp()
         self._img = self._make_image("src.png")
-        self._gen_patcher = patch("generation_service.start_generation_job", return_value="j")
+        self._gen_patcher = patch("comfy_chatbot.generation_service.start_generation_job", return_value="j")
         self._gen_patcher.start()
         self._vol_patcher = patch.object(config, "OUTPUT_VOLUME", "")
         self._vol_patcher.start()
@@ -1056,7 +1056,7 @@ class TestImage2VideoSettings(_AppFixture):
     def setUp(self):
         super().setUp()
         self._img = self._make_image("src.png")
-        self._gen_patcher = patch("generation_service.start_generation_job", return_value="j")
+        self._gen_patcher = patch("comfy_chatbot.generation_service.start_generation_job", return_value="j")
         self._gen = self._gen_patcher.start()
         self._vol_patcher = patch.object(config, "OUTPUT_VOLUME", "")
         self._vol_patcher.start()
@@ -1181,7 +1181,7 @@ class TestText2Video(_AppFixture):
 
     def setUp(self):
         super().setUp()
-        self._gen_patcher = patch("generation_service.start_generation_job", return_value="j")
+        self._gen_patcher = patch("comfy_chatbot.generation_service.start_generation_job", return_value="j")
         self._gen = self._gen_patcher.start()
         self._vol_patcher = patch.object(config, "OUTPUT_VOLUME", "")
         self._vol_patcher.start()

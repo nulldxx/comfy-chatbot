@@ -15,13 +15,13 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import face_multi
-import generation_service as gs
-from generation_pipeline import GenerationRequest
-import image_store as image_store_module
-import catalogue
-import config
-from app import app
+from comfy_chatbot import face_multi
+from comfy_chatbot import generation_service as gs
+from comfy_chatbot.generation_pipeline import GenerationRequest
+from comfy_chatbot import image_store as image_store_module
+from comfy_chatbot import catalogue
+from comfy_chatbot import config
+from comfy_chatbot.app import app
 
 
 def _mask(size, box):

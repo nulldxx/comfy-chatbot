@@ -12,7 +12,7 @@ import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 sys.path.insert(0, REPO)
-import workflow as w  # noqa: E402
+from comfy_chatbot import workflow as w  # noqa: E402
 
 
 def links(wf):
