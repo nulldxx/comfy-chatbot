@@ -217,5 +217,5 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Node (the already-tracked files are unaffected)
+# Node (installed with `npm ci`)
 node_modules/

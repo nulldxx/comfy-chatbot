@@ -31,4 +31,4 @@ CI ran the tests, and its only static check was `py_compile` on two files.
 ## Not done
 
 - No Python type checking (Pyright reported a handful of `Optional` errors).
-- `node_modules/` is still tracked in git. It is now ignored for new files only.
+- `node_modules/` was still tracked here; see `untrack-node-modules.md`.
