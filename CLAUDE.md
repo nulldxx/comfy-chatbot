@@ -316,6 +316,20 @@ Every request and job stream goes through `api.js`; ESLint forbids `fetch` and
 - Cancel with `cancelJob(jobId)`.
 - Tests stub `globalThis.fetch` with `{ok, status, text()}`.
 
+### Chat media and server-run rendering (`media.js`, `sequence_stream.js`)
+
+See `ADR/chat-media-and-run-stream.md`.
+
+- **A new overlay button is one entry in `OVERLAY_ACTIONS`** (`media.js`), plus its CSS
+  position by class name. Array order is DOM order. Use `needsIdle` for a button that
+  starts a job, `sync` for one whose look follows state, and `whileDisabled` /
+  `restoreOnFailure` for the disable-run-restore patterns.
+- The jobs themselves stay in `chat.js` and reach `media.js` through `initChatMedia`.
+- Pre-run dialogs (`showI2IDialog`, `showRegenDialog`) are one builder in `dialogs.js`.
+- `sequence_stream.js` draws server-driven runs, one function per job event. A new event
+  goes in `RUN_EVENTS` (always handled) or `SHOT_EVENTS` (skipped while replaying).
+- `grids.js` and `slideshow.js` still render media on their own.
+
 ### Slash commands (`commands.js`, `static/js/commands/`)
 
 Each command is **one registry entry**: `{ name, usage, summary, args, help, notes?,
@@ -642,7 +656,8 @@ survives the tab closing. See `ADR/server-side-batch-runs.md`.
   single-image buttons store them. A face-detail step keeps its source. Image reference
   slot 1 is dropped for an i2v step whose source it is. `/getseed` pins the first
   t2i/t2v/i2v step only.
-- **Client**: `runBatchJob` (`chat.js`) renders through `attachSequenceRunStream`. A
+- **Client**: `runBatchJob` (`chat.js`) renders through `attachSequenceRunStream`
+  (`sequence_stream.js`). A
   shot's `stage` picks its user-line prefix (`runStagePrefix`) and its `label` trails
   its status lines. `isLiveRunKind` lets reload/`/session-load` rejoin `batch-run` jobs.
   The promise resolves at the end of the batch, so macros awaiting a command still wait.
@@ -872,7 +887,7 @@ Workflows stored in `~/dot-files/comfyui/` (and mounted at `/app/workflows`) are
 
 - The LTX 2.3 image2video template optionally accepts a second image, `<INPUT_LAST_FRAME>`, so the model interpolates from the source (first) frame to a designated end frame, instead of only conditioning on the first frame.
 - The end frame is conditioned by an **`LTXVAddGuide`** node (node `320:330`) pinned to the final frame (`frame_idx = -1`). LTX's `LTXVImgToVideoInplace` (used for the first frame) has **no** frame index, so it cannot place a last frame — `LTXVAddGuide` is required. The graph also contains the paired `LTXVCropGuides` (`320:284`) that strips the guide frames back out after sampling.
-- The guide is toggled by a float placeholder, `<LAST_FRAME_STRENGTH>` (a bare JSON number fed to a `PrimitiveFloat` node, `320:325`): `1.0` = on, `0.0` = off. The UI designates the end frame with the 🎞️ button on an image (`makeLastFrameButton` / global `lastFrameUrl` in `chat.js`); `/api/image2video` accepts a `last_frame` image URL.
+- The guide is toggled by a float placeholder, `<LAST_FRAME_STRENGTH>` (a bare JSON number fed to a `PrimitiveFloat` node, `320:325`): `1.0` = on, `0.0` = off. The UI designates the end frame with the 🎞️ button on an image (`state.lastFrameUrl`, set in `media.js`); `/api/image2video` accepts a `last_frame` image URL.
 - When **no** end frame is supplied, `run_generation` strips the entire guide chain from the workflow graph after JSON parsing (`strip_last_frame_guide()` in `workflow.py`), removing nodes `270`, `320:325`, `320:331`, `320:332`, and `320:330`, and rewiring their downstream consumers directly to `LTXVConditioning` (`320:304`) and `LTXVImgToVideoInplace` (`320:296`). This is necessary because `LTXVAddGuide` at `strength=0.0` is **not** a true no-op — it still embeds the guide image into the latent at the last frame position, which causes a snap-back transition at the end of the video. Dummy placeholder values are still substituted before JSON parsing so the template parses cleanly, and the nodes are removed immediately after. When an end frame **is** supplied, strength is `1.0` and the second image drives the end frame.
 - Wiring: `Load Last Frame` (`270`) → `Resize Last Frame` (`320:331`) → `LTXVPreprocess` (`320:332`) → `LTXVAddGuide` (`320:330`). The guide takes its conditioning from `LTXVConditioning` (`320:304`) and its latent from the first-frame `LTXVImgToVideoInplace` (`320:296`); its outputs feed the pass-1 concat (`320:318`), pass-1 guider (`320:314`) and `LTXVCropGuides` (`320:284`).
 
@@ -940,7 +955,7 @@ pairing it by array index was only ever a convention nothing enforced.
   reference is reused across generations.
 - **Drag & drop** (`commands/references_table.js`, `chat.js`): rows accept desktop
   files (branch on MIME) and in-app drags of chat media (a custom `application/x-comfy-url`
-  dataTransfer type set by `appendChatImage`, distinct from the global file-drop overlay's
+  dataTransfer type set by `appendChatImage` in `media.js`, distinct from the global file-drop overlay's
   `Files` type).
 - **Tags & filling** (`generation_pipeline.py` `_upload_references`): each `<REFERENCE_*>`
   token is filled only if present in the template, uploaded via `ComfyServer.upload_media`
