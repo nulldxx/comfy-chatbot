@@ -19,7 +19,7 @@ import {
   parsePromptDocument, parseFragment, serialisePromptXml, serialiseNode, joinPromptText,
   normaliseTagName, insertAt, removeAt, moveNode, moveError, duplicateAt, setTextAt,
   renameAt, prepareForTarget, countNodes, getAt, dropPlacement, setDisabledAt,
-  isEffectivelyDisabled,
+  isEffectivelyDisabled, copyNodeTo,
 } from './prompt_tree.js';
 import { api, ApiError, isStorageLocked } from './api.js';
 
@@ -601,6 +601,10 @@ function clearDropMarks() {
     .forEach(r => r.classList.remove('ptree-drop-before', 'ptree-drop-after', 'ptree-drop-inside'));
 }
 
+// Ctrl-drag copies instead of moving. Alt too: that is Option on macOS, where
+// Ctrl-click opens the context menu.
+const isCopyDrag = e => e.ctrlKey || e.altKey;
+
 // The drop the pointer is over, or null if it would be illegal. Before/after
 // that can't work (a <shot> beside a prompt at the top level) falls back to
 // dropping inside the row.
@@ -691,7 +695,7 @@ function wireEditor(ed) {
     const t = dropTarget(row, e.clientY);
     if (!t) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
+    e.dataTransfer.dropEffect = isCopyDrag(e) ? 'copy' : 'move';
     row.classList.add(`ptree-drop-${t.zone}`);
   });
   tree.addEventListener('dragleave', e => {
@@ -706,7 +710,8 @@ function wireEditor(ed) {
     const target = t.parent.length ? getAt(roots, t.parent) : null;
     if (target) expanded.add(target.uid);
     attempt(() => {
-      const { roots: out, path } = moveNode(roots, t.from, t.parent, t.index);
+      const op = isCopyDrag(e) ? copyNodeTo : moveNode;
+      const { roots: out, path } = op(roots, t.from, t.parent, t.index);
       commit(out, { select: path });
     });
   });
@@ -762,7 +767,7 @@ export function renderPromptsEditor() {
       <strong>Prompts</strong>
       <button class="ptree-btn" data-act="new">+ New prompt</button>
       <button class="ptree-btn" data-act="paste">Paste XML</button>
-      <span class="ptree-hint">Right-click for options · double-click to edit text · drag to move</span>
+      <span class="ptree-hint">Right-click for options · double-click to edit text · drag to move, Ctrl-drag to copy</span>
     </div>
     <div class="ptree" tabindex="0"><div class="ptree-empty">Loading…</div></div>
     <div class="ptree-status"></div>`;

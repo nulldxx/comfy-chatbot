@@ -511,7 +511,9 @@ they like. See `ADR/prompt-tree-editor.md`.
   duplicates a prompt.
 - **Drag & drop** uses HTML5 DnD: the top or bottom quarter of a row drops before or
   after it, the middle drops inside. The drag also carries `text/plain`, so a node
-  dropped on the chat box inserts its text.
+  dropped on the chat box inserts its text. **Ctrl-drag** (or Alt/Option) copies
+  instead (`copyNodeTo`), under the same placement rules; a copied prompt gets
+  "(copy)". See `ADR/prompt-tree-ctrl-drag-copy.md`.
 - **The right-click menu shell is shared**: `openContextMenu` in `mediamenu.js` now
   serves both the media menu and the tree.
 - **Not session state**: it is global, like macros. It is included in

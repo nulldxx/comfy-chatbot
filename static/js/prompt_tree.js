@@ -368,6 +368,19 @@ export function moveNode(roots, from, toParent, index) {
   return { roots: out, path: pathOf(out, node) };
 }
 
+// Like moveNode, but leaves the source in place and inserts a copy of it. A
+// copied prompt is renamed "… (copy)". Placement follows the same rules as a
+// move. Returns { roots, path } for the copy.
+export function copyNodeTo(roots, from, toParent, index) {
+  const err = moveError(roots, from, toParent);
+  if (err) throw new Error(err);
+  const copy = freshCopy(getAt(roots, from));
+  if (copy.tag === 'prompt') copy.name = `${copy.name} (copy)`;
+  const list = listAt(roots, toParent);
+  const at = Math.max(0, Math.min(index ?? list.length, list.length));
+  return { roots: insertAt(roots, toParent, at, [copy]), path: [...toParent, at] };
+}
+
 // Path of a node object by identity, or null.
 export function pathOf(roots, node) {
   const walk = (list, prefix) => {

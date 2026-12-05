@@ -2,7 +2,7 @@ import {
   parseXml, parsePromptDocument, parseFragment, serialisePromptXml, serialiseNode,
   joinPromptText, normaliseTagName, insertAt, removeAt, moveNode, moveError,
   duplicateAt, setTextAt, renameAt, prepareForTarget, placementError, countNodes, getAt, dropPlacement, cloneNode,
-  setDisabledAt, isEffectivelyDisabled,
+  setDisabledAt, isEffectivelyDisabled, copyNodeTo,
 } from '../../static/js/prompt_tree.js';
 
 const EXAMPLE = `<?xml version="1.0"?>
@@ -208,6 +208,40 @@ describe('prepareForTarget', () => {
 
   test('parseFragment needs at least one element', () => {
     expect(() => parseFragment('  <!-- nothing -->  ')).toThrow(/Nothing to paste/);
+  });
+});
+
+describe('copyNodeTo', () => {
+  test('copies a node into another prompt, leaving the source', () => {
+    const roots = doc();
+    roots[0].children[2].uid = 5;
+    const out = copyNodeTo(roots, [0, 2], [1], 0);
+    expect(out.path).toEqual([1, 0]);
+    expect(getAt(out.roots, [1, 0]).children).toHaveLength(2);
+    expect(getAt(out.roots, [1, 0]).uid).toBeUndefined();
+    expect(getAt(out.roots, [0, 2]).uid).toBe(5);
+    expect(roots[1].children).toHaveLength(2);
+  });
+
+  test('index needs no adjustment within one list', () => {
+    const out = copyNodeTo(doc(), [0, 0], [0], 2);
+    expect(out.roots[0].children.map(c => c.tag))
+      .toEqual(['location', 'camera-angle', 'location', 'shots']);
+  });
+
+  test('a copied prompt is renamed, and disabled flags are kept', () => {
+    const roots = setDisabledAt(doc(), [0, 0], true);
+    const out = copyNodeTo(roots, [0], [], 2);
+    expect(out.roots[2].name).toBe('A house in wales (copy)');
+    expect(out.roots[2].children[0].disabled).toBe(true);
+  });
+
+  test('follows the move placement rules', () => {
+    const roots = doc();
+    expect(() => copyNodeTo(roots, [0, 2], [0, 2], 0)).toThrow(/inside itself/);
+    expect(() => copyNodeTo(roots, [0, 0], [], 0)).toThrow(/top level/);
+    expect(() => copyNodeTo(roots, [1], [0], 0)).toThrow(/top level/);
+    expect(() => copyNodeTo(roots, [0, 1], [0, 0], 0)).toThrow(/has text/);
   });
 });
 
