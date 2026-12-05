@@ -1817,9 +1817,18 @@ body.privacy-mode :is(.img-wrap, .review-thumb, .composite-cell, .charsheet-thum
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: pre-wrap;
 }
 .ptree-text-empty { color: var(--g-600); font-style: italic; }
+.ptree-link { color: var(--info); font-size: 0.8rem; }
+.ptree-enum {
+  flex: 0 1 420px; min-width: 0; background: var(--g-900); color: var(--g-100);
+  border: 1px solid var(--g-700); border-radius: 4px; padding: 1px 4px; font: inherit;
+}
+.ptree-enum:focus { border-color: var(--neon); }
+.ptree-enum-warn { color: var(--warn); font-size: 0.78rem; }
+.ptree-right-dragging, .ptree-right-dragging * { cursor: grabbing !important; }
 .ptree-row.ptree-disabled .ptree-name,
 .ptree-row.ptree-disabled .ptree-tag,
-.ptree-row.ptree-disabled .ptree-text { opacity: 0.45; text-decoration: line-through; }
+.ptree-row.ptree-disabled .ptree-text,
+.ptree-row.ptree-disabled .ptree-enum { opacity: 0.45; text-decoration: line-through; }
 .ptree-edit, .ptree-rename {
   flex: 1; min-width: 0; background: var(--g-900); color: var(--g-100);
   border: 1px solid var(--neon); border-radius: 4px; padding: 2px 6px;

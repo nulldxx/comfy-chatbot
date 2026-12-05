@@ -19,7 +19,8 @@ import {
   parsePromptDocument, parseFragment, serialisePromptXml, serialiseNode, joinPromptText,
   normaliseTagName, insertAt, removeAt, moveNode, moveError, duplicateAt, setTextAt,
   renameAt, prepareForTarget, countNodes, getAt, dropPlacement, setDisabledAt,
-  isEffectivelyDisabled, copyNodeTo,
+  isEffectivelyDisabled, copyNodeTo, isEnum, enumInfo, enumError, referenceEnum, setEnumPick,
+  resolveNode, countReferences,
 } from './prompt_tree.js';
 import { api, ApiError, isStorageLocked } from './api.js';
 
@@ -27,6 +28,8 @@ const NODE_DND_TYPE = 'application/x-comfy-prompt-node';
 const SAVE_DEBOUNCE_MS = 400;
 const RETRY_MS = 1500;
 const MAX_LOAD_RETRIES = 400;
+const RIGHT_DRAG_PX = 5;
+const OPTION_LABEL_MAX = 80;
 
 let roots = null;          // the shared tree, or null until loaded
 let revision = null;       // server revision `roots` was last in step with
@@ -37,6 +40,9 @@ const expanded = new Set();  // uids
 let selectedUid = null;
 let clipboardXml = '';     // last Copy/Cut, for the paste dialog
 let dragUid = null;
+let rightPress = null;     // a held right button: { ed, uid, x, y, dragging, cancelled }
+let swallowMenuUntil = 0;  // ignore the contextmenu that trails a right mouseup
+let saveNotice = '';       // appended to the next "Saved" status
 
 let saveTimer = null;
 let saving = false;
@@ -144,7 +150,14 @@ async function save() {
         json: { xml: serialisePromptXml(roots), base_revision: revision },
       });
       revision = data.revision;
-      setStatus(saveAgain ? 'Saving…' : 'Saved ✓', 'ok');
+      if (saveAgain) {
+        setStatus('Saving…', 'ok');
+      } else if (saveNotice) {
+        setStatus(`Saved ✓ — ${saveNotice}`);
+        saveNotice = '';
+      } else {
+        setStatus('Saved ✓', 'ok');
+      }
     } catch (e) {
       // Saved elsewhere first: the server's copy, sent with the 409, wins.
       if (e.status !== 409) throw e;
@@ -293,7 +306,9 @@ function renderRow(node, depth, off) {
   }
   row.appendChild(label);
 
-  if (node.children.length) {
+  if (isEnum(node)) {
+    renderEnumValue(row, node);
+  } else if (node.children.length) {
     if (!expanded.has(node.uid)) {
       const count = document.createElement('span');
       count.className = 'ptree-count';
@@ -307,6 +322,93 @@ function renderRow(node, depth, off) {
     row.appendChild(text);
   }
   return row;
+}
+
+// joinPromptText for display: never throws.
+function safeText(node) {
+  try { return joinPromptText(node, roots); } catch (_) { return ''; }
+}
+
+function optionLabel(child, mixedTags) {
+  let text = isEnum(child) ? '⛓ another enum' : '';
+  text = safeText({ ...child, disabled: false }) || text;
+  if (mixedTags && text) text = `${child.tag}: ${text}`;
+  text = text || child.tag;
+  if (text.length > OPTION_LABEL_MAX) text = text.slice(0, OPTION_LABEL_MAX - 1) + '…';
+  return child.disabled ? `${text} (disabled)` : text;
+}
+
+function describeNode(node) {
+  return node.tag === 'prompt' ? `"${node.name}"` : `<${node.tag}>`;
+}
+
+// The ⛓ marker, combo box and any warning of an enum reference row.
+function renderEnumValue(row, node) {
+  const { source, picked, problem } = enumInfo(roots, node);
+  const add = (cls, text) => {
+    const span = document.createElement('span');
+    span.className = cls;
+    span.textContent = text;
+    row.appendChild(span);
+  };
+  add('ptree-link', '⛓');
+  if (!source) {
+    add('ptree-enum-warn', '⚠ the node this chose from is missing');
+    return;
+  }
+  const top = getAt(roots, source.path.slice(0, 1));
+  const from = source.path.length > 1 ? `${describeNode(source.node)} in "${top.name}"`
+                                      : describeNode(source.node);
+  if (!node.disabled) row.title = `Chooses from ${from}`;
+
+  const select = document.createElement('select');
+  select.className = 'ptree-enum';
+  const options = source.node.children;
+  const mixed = new Set(options.map(c => c.tag)).size > 1;
+  if (!picked) select.add(new Option('choose a value…', '', true, true));
+  options.forEach((child, k) => {
+    const option = new Option(optionLabel(child, mixed), String(k), false, child === picked);
+    option.disabled = !!child.disabled && child !== picked;
+    select.add(option);
+  });
+  // The row must not select, drag or take keys while the combo box is in use.
+  select.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    row.draggable = false;
+  });
+  ['click', 'dblclick', 'keydown'].forEach(t => select.addEventListener(t, e => e.stopPropagation()));
+  select.addEventListener('blur', () => { row.draggable = true; });
+  select.addEventListener('change', () => pickEnum(Number(row.dataset.uid), select.value, row));
+  row.appendChild(select);
+
+  if (!options.length) add('ptree-enum-warn', `⚠ ${from} has no child nodes`);
+  else if (problem === 'pick') add('ptree-enum-warn', '⚠ the chosen node is missing');
+  else if (problem === 'cycle') add('ptree-enum-warn', '⚠ this choice contains itself');
+}
+
+function pickEnum(uid, value, row) {
+  const path = pathOfUid(uid);
+  if (!path || broken || value === '') return;
+  const ed = [...liveEditors()].find(e => e.treeEl.contains(row));
+  selectedUid = uid;
+  if (ed) activeEd = ed;
+  attempt(() => {
+    commit(setEnumPick(roots, path, Number(value)));
+    // The redraw replaced the combo box; keep the keyboard on it.
+    if (ed) rowFor(ed, uid)?.querySelector('.ptree-enum')?.focus({ preventScroll: true });
+  });
+}
+
+function goToSource(ed, uid) {
+  const path = pathOfUid(uid);
+  const source = path && enumInfo(roots, getAt(roots, path)).source;
+  if (!source) return;
+  expandPath(source.path.slice(0, -1));
+  selectedUid = source.node.uid;
+  renderAll();
+  rowFor(ed, selectedUid)?.scrollIntoView({ block: 'nearest' });
+  ed.treeEl.focus({ preventScroll: true });
 }
 
 function rowNode(row) {
@@ -326,6 +428,7 @@ function startTextEdit(ed, uid) {
   const path = pathOfUid(uid);
   if (!row || !path || broken) return;
   const node = getAt(roots, path);
+  if (isEnum(node)) return;
   if (node.children.length) {
     setStatus(`<${node.tag}> has child nodes — text is only allowed on leaf nodes.`, 'error');
     return;
@@ -460,13 +563,21 @@ function duplicate(uid) {
   });
 }
 
-// `forCopy` leaves disabled descendants out; null if the node is itself
-// (effectively) disabled, since there is nothing to copy. Cut stays lossless.
+// `forCopy` gives the node as it reads (disabled nodes out, enums replaced by their
+// pick); null if there is nothing to copy. Cut stays lossless.
 function nodeXml(uid, { forCopy = false } = {}) {
   const path = pathOfUid(uid);
   if (!path) return null;
-  if (forCopy && isEffectivelyDisabled(roots, path)) return null;
-  return serialiseNode(getAt(roots, path), '', { omitDisabled: forCopy });
+  const node = getAt(roots, path);
+  if (!forCopy) return serialiseNode(node);
+  if (isEffectivelyDisabled(roots, path)) return null;
+  try {
+    const resolved = resolveNode(roots, node);
+    return resolved && serialiseNode(resolved);
+  } catch (e) {
+    setStatus(e.message, 'error');
+    return null;
+  }
 }
 
 function toggleDisabled(uid) {
@@ -475,11 +586,17 @@ function toggleDisabled(uid) {
   attempt(() => commit(setDisabledAt(roots, path, !getAt(roots, path).disabled)));
 }
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 function remove(uid) {
   const path = pathOfUid(uid);
   if (!path) return;
   if (selectedUid === uid) selectedUid = null;
-  attempt(() => commit(removeAt(roots, path)));
+  const refs = countReferences(roots, getAt(roots, path));
+  attempt(() => {
+    commit(removeAt(roots, path));
+    if (refs) saveNotice = `${plural(refs, 'enum')} pointed at what was removed (marked ⚠).`;
+  });
 }
 
 // Paste `xml` relative to the node `uid` (null = the top level).
@@ -496,8 +613,8 @@ function pasteXml(xml, uid) {
       index = path[0] + 1;
     } else if (path) {
       const target = getAt(roots, path);
-      if (target.text) {
-        // Onto a text leaf: land after it as a sibling rather than be refused.
+      if (target.text || isEnum(target)) {
+        // Onto a text leaf or enum: land after it as a sibling rather than be refused.
         parent = path.slice(0, -1);
         index = path[path.length - 1] + 1;
       } else {
@@ -545,9 +662,16 @@ function openNodeMenu(ed, uid, x, y) {
   const ro = !!broken;
   const off = isEffectivelyDisabled(roots, path);
   openContextMenu({ title, x, y, build: ({ row, run, dismiss }) => {
-    row('Add…', () => { dismiss(); addChild(uid); }, { enabled: !ro && !node.text });
+    row('Add…', () => { dismiss(); addChild(uid); }, { enabled: !ro && !node.text && !isEnum(node) });
+    if (isEnum(node)) {
+      row('Go to source', () => { dismiss(); goToSource(ed, uid); },
+          { enabled: !!enumInfo(roots, node).source });
+    }
     row('Duplicate', () => { dismiss(); duplicate(uid); }, { enabled: !ro });
-    row('Copy', btn => copyNode(uid, btn, run), { enabled: !off });
+    const text = off ? '' : safeText(node);
+    let empty = off;
+    try { empty = off || !resolveNode(roots, node); } catch (_) { /* Copy reports it */ }
+    row('Copy', btn => copyNode(uid, btn, run), { enabled: !empty });
     row('Cut', btn => {
       const xml = nodeXml(uid);
       clipboardXml = xml;
@@ -556,7 +680,6 @@ function openNodeMenu(ed, uid, x, y) {
         .catch(() => { btn.textContent = 'Failed'; btn.classList.add('media-menu-fail'); });
     }, { enabled: !ro });
     row('Paste', () => { dismiss(); pasteFromMenu(uid); }, { enabled: !ro });
-    const text = off ? '' : joinPromptText(node);
     row('Copy text', btn => run(btn, copyText(text), 'Copied ✓'), { enabled: !!text });
     if (node.tag !== 'prompt') {
       row(node.disabled ? 'Enable' : 'Disable', () => { dismiss(); toggleDisabled(uid); },
@@ -564,9 +687,16 @@ function openNodeMenu(ed, uid, x, y) {
     }
     row('Rename…', () => { dismiss(); startRename(ed, uid); }, { enabled: !ro });
     const n = countNodes(node);
-    let armed = n === 1;
+    const refs = countReferences(roots, node);
+    let armed = n === 1 && !refs;
     const del = row('Delete', () => {
-      if (!armed) { armed = true; del.textContent = `Confirm delete (${n} nodes)`; del.classList.add('media-menu-fail'); return; }
+      if (!armed) {
+        armed = true;
+        const used = refs ? `, used by ${plural(refs, 'enum')}` : '';
+        del.textContent = `Confirm delete (${plural(n, 'node')}${used})`;
+        del.classList.add('media-menu-fail');
+        return;
+      }
       dismiss(); remove(uid);
     }, { enabled: !ro });
   } });
@@ -605,27 +735,130 @@ function clearDropMarks() {
 // Ctrl-click opens the context menu.
 const isCopyDrag = e => e.ctrlKey || e.altKey;
 
-// The drop the pointer is over, or null if it would be illegal. Before/after
-// that can't work (a <shot> beside a prompt at the top level) falls back to
-// dropping inside the row.
-function dropTarget(row, clientY) {
-  if (dragUid == null) return null;
-  const from = pathOfUid(dragUid);
+// The drop of node `uid` the pointer is over, or null if `allowed(from, parent)`
+// refuses it. Before/after that can't work (a <shot> beside a prompt at the top
+// level) falls back to dropping inside the row.
+function dropTarget(row, clientY, uid, allowed) {
+  if (uid == null) return null;
+  const from = pathOfUid(uid);
   const over = rowNode(row);
   if (!from || !over) return null;
   const rect = row.getBoundingClientRect();
   const f = (clientY - rect.top) / rect.height;
   const zones = f < 0.25 ? ['before', 'inside'] : f > 0.75 ? ['after', 'inside'] : ['inside'];
-  if (over.node.text && zones.length === 1) zones.unshift('after');
+  if ((over.node.text || isEnum(over.node)) && zones.length === 1) zones.unshift('after');
   for (const zone of zones) {
     const { parent, index } = dropPlacement(roots, over.path, zone);
-    if (!moveError(roots, from, parent)) return { zone, parent, index, from };
+    if (allowed(from, parent)) return { zone, parent, index, from };
   }
   return null;
 }
 
+const canMove = (from, parent) => !moveError(roots, from, parent);
+const canDropRight = (from, parent) => canMove(from, parent) || !enumError(roots, from, parent);
+
+// Move, copy or reference node `from` into `parent` at `index`.
+function applyDrop(op, from, parent, index) {
+  if (parent.length) expanded.add(getAt(roots, parent).uid);
+  attempt(() => {
+    const { roots: out, path } = op(roots, from, parent, index);
+    commit(out, { select: path });
+  });
+}
+
+// --- right-button drag -----------------------------------------------------
+//
+// HTML5 drag and drop ignores the right button, so it is tracked by hand. The
+// browser's contextmenu event comes on mousedown (Linux, macOS) or after mouseup
+// (Windows), so both are swallowed and a press that never moved opens the node
+// menu from mouseup instead.
+
+function startRightPress(ed, e) {
+  if (e.button !== 2 || e.shiftKey || ed.editing || broken || !roots) return;
+  const row = e.target.closest('.ptree-row');
+  if (!row) return;
+  e.preventDefault();
+  const uid = Number(row.dataset.uid);
+  select(ed, uid);
+  rightPress = { ed, uid, x: e.clientX, y: e.clientY, dragging: false, cancelled: false };
+}
+
+function rightDropAt(x, y, uid) {
+  const row = document.elementFromPoint(x, y)?.closest('.ptree-row');
+  if (!row || ![...liveEditors()].some(ed => ed.treeEl.contains(row))) return null;
+  const t = dropTarget(row, y, uid, canDropRight);
+  return t && { ...t, row };
+}
+
+function endRightPress() {
+  rightPress = null;
+  clearDropMarks();
+  document.body.classList.remove('ptree-right-dragging');
+}
+
+function openDropMenu(uid, t, x, y) {
+  // Held as uids: the tree may change while the menu is up.
+  const parentUid = t.parent.length ? getAt(roots, t.parent).uid : null;
+  const source = getAt(roots, t.from);
+  openContextMenu({ title: describeNode(source), x, y, build: ({ row, dismiss }) => {
+    const drop = op => () => {
+      dismiss();
+      const from = pathOfUid(uid);
+      const parent = parentUid == null ? [] : pathOfUid(parentUid);
+      if (from && parent) applyDrop(op, from, parent, t.index);
+    };
+    row('Reference as enum', drop(referenceEnum), { enabled: !enumError(roots, t.from, t.parent) });
+    row('Move here', drop(moveNode), { enabled: canMove(t.from, t.parent) });
+    row('Copy here', drop(copyNodeTo), { enabled: canMove(t.from, t.parent) });
+    row('Cancel', dismiss);
+  } });
+}
+
+function installRightDragListeners() {
+  document.addEventListener('mousemove', e => {
+    const p = rightPress;
+    if (!p || p.cancelled) return;
+    if (!(e.buttons & 2)) { endRightPress(); return; }   // released out of sight
+    if (!p.dragging && Math.hypot(e.clientX - p.x, e.clientY - p.y) < RIGHT_DRAG_PX) return;
+    p.dragging = true;
+    document.body.classList.add('ptree-right-dragging');
+    clearDropMarks();
+    const t = rightDropAt(e.clientX, e.clientY, p.uid);
+    if (t) t.row.classList.add(`ptree-drop-${t.zone}`);
+  });
+  document.addEventListener('mouseup', e => {
+    const p = rightPress;
+    if (!p || e.button !== 2) return;
+    endRightPress();
+    swallowMenuUntil = Date.now() + 300;
+    if (p.cancelled) return;
+    if (!p.dragging) { openNodeMenu(p.ed, p.uid, e.clientX, e.clientY); return; }
+    const t = rightDropAt(e.clientX, e.clientY, p.uid);
+    if (t) openDropMenu(p.uid, t, e.clientX, e.clientY);
+  });
+  document.addEventListener('contextmenu', e => {
+    if (!rightPress && Date.now() >= swallowMenuUntil) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !rightPress) return;
+    e.preventDefault();
+    rightPress.cancelled = true;
+    clearDropMarks();
+    document.body.classList.remove('ptree-right-dragging');
+  }, true);
+  window.addEventListener('blur', () => { if (rightPress) endRightPress(); });
+}
+
 function wireEditor(ed) {
   const tree = ed.treeEl;
+
+  tree.addEventListener('mousedown', e => {
+    const row = e.target.closest('.ptree-row');
+    if (row && e.button === 0 && !ed.editing) row.draggable = true;
+    startRightPress(ed, e);
+  });
 
   tree.addEventListener('click', e => {
     const row = e.target.closest('.ptree-row');
@@ -646,6 +879,7 @@ function wireEditor(ed) {
     if (!row || e.target.dataset.toggle) return;
     const info = rowNode(row);
     if (!info) return;
+    if (isEnum(info.node)) return;
     if (info.node.children.length) {
       if (expanded.has(info.uid)) expanded.delete(info.uid); else expanded.add(info.uid);
       renderAll();
@@ -685,14 +919,14 @@ function wireEditor(ed) {
     e.dataTransfer.setData(NODE_DND_TYPE, String(info.uid));
     // Dropped on the chat input (or any text box) this is the node's prompt text.
     e.dataTransfer.setData('text/plain',
-      isEffectivelyDisabled(roots, info.path) ? '' : joinPromptText(info.node));
+      isEffectivelyDisabled(roots, info.path) ? '' : safeText(info.node));
     e.dataTransfer.effectAllowed = 'copyMove';
   });
   tree.addEventListener('dragover', e => {
     const row = e.target.closest('.ptree-row');
     clearDropMarks();
     if (!row) return;
-    const t = dropTarget(row, e.clientY);
+    const t = dropTarget(row, e.clientY, dragUid, canMove);
     if (!t) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = isCopyDrag(e) ? 'copy' : 'move';
@@ -703,17 +937,11 @@ function wireEditor(ed) {
   });
   tree.addEventListener('drop', e => {
     const row = e.target.closest('.ptree-row');
-    const t = row && dropTarget(row, e.clientY);
+    const t = row && dropTarget(row, e.clientY, dragUid, canMove);
     clearDropMarks();
     if (!t) return;
     e.preventDefault();
-    const target = t.parent.length ? getAt(roots, t.parent) : null;
-    if (target) expanded.add(target.uid);
-    attempt(() => {
-      const op = isCopyDrag(e) ? copyNodeTo : moveNode;
-      const { roots: out, path } = op(roots, t.from, t.parent, t.index);
-      commit(out, { select: path });
-    });
+    applyDrop(isCopyDrag(e) ? copyNodeTo : moveNode, t.from, t.parent, t.index);
   });
   tree.addEventListener('dragend', () => { dragUid = null; clearDropMarks(); });
 }
@@ -731,11 +959,16 @@ let docListeners = false;
 function installDocListeners() {
   if (docListeners) return;
   docListeners = true;
+  installRightDragListeners();
   const onCopy = cut => e => {
     const ed = focusedEditor();
     if (!ed || ed.editing || selectedUid == null) return;
     const xml = nodeXml(selectedUid, { forCopy: !cut });
-    if (xml == null) { e.preventDefault(); setStatus('That node is disabled — nothing to copy.'); return; }
+    if (xml == null) {
+      e.preventDefault();
+      setStatus('Nothing to copy — the node is disabled, or its enum link is broken.');
+      return;
+    }
     e.preventDefault();
     e.clipboardData.setData('text/plain', xml);
     clipboardXml = xml;
@@ -767,7 +1000,7 @@ export function renderPromptsEditor() {
       <strong>Prompts</strong>
       <button class="ptree-btn" data-act="new">+ New prompt</button>
       <button class="ptree-btn" data-act="paste">Paste XML</button>
-      <span class="ptree-hint">Right-click for options · double-click to edit text · drag to move, Ctrl-drag to copy</span>
+      <span class="ptree-hint">Right-click for options · double-click to edit text · drag to move, Ctrl-drag to copy, right-drag for enum</span>
     </div>
     <div class="ptree" tabindex="0"><div class="ptree-empty">Loading…</div></div>
     <div class="ptree-status"></div>`;

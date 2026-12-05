@@ -15,8 +15,11 @@ Rules, enforced by ``validate`` and mirrored client-side in
 * the root is ``<prompts>``; its children are all ``<prompt name="…">`` with a
   non-empty name, and ``prompt`` appears nowhere else;
 * text only on leaves — an element with children carries no text;
-* no attributes except ``name`` on ``<prompt>`` and ``disabled="true"`` on nodes
-  below it (kept in the database, left out of the editor's Copy / Copy text);
+* no attributes except ``name`` on ``<prompt>``, ``disabled="true"`` on nodes
+  below it (kept in the database, left out of the editor's Copy / Copy text),
+  ``id`` on any node, and ``enum`` / ``pick`` below the top level;
+* ``id``, ``enum`` and ``pick`` match ``ID_RE``; ids are unique; ``pick`` needs
+  ``enum``; an ``enum`` node has no text or children. A dangling link is legal;
 * no DOCTYPE / entity declarations (so no entity-expansion attacks), and at most
   ``PROMPTS_MAX_BYTES``.
 
@@ -37,6 +40,7 @@ from persistence import atomic_write_text
 
 EMPTY_XML = "<prompts />\n"
 TAG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+ID_RE = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _FORBIDDEN_RE = re.compile(r"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
 
 _lock = threading.Lock()
@@ -79,17 +83,25 @@ def _check_element(el, depth, path):
         name = (el.get("name") or "").strip()
         if not name:
             raise ValueError("Every <prompt> needs a non-empty name attribute")
-        extra = set(el.attrib) - {"name"}
+        extra = set(el.attrib) - {"name", "id"}
         where = f"/prompt[{name}]"
     else:
         if el.tag == "prompt":
             raise ValueError(f"<prompt> is only allowed at the top level ({where})")
-        extra = set(el.attrib) - {"disabled"}
+        extra = set(el.attrib) - {"disabled", "id", "enum", "pick"}
         if "disabled" in el.attrib and el.get("disabled") != "true":
             raise ValueError(f'disabled must be "true" on <{el.tag}> ({where})')
     if extra:
         raise ValueError(f"Unexpected attribute(s) {sorted(extra)} on <{el.tag}> ({where})")
+    for attr in ("id", "enum", "pick"):
+        if attr in el.attrib and not ID_RE.fullmatch(el.get(attr)):
+            raise ValueError(f"Bad {attr} on <{el.tag}> ({where})")
     children = list(el)
+    if "pick" in el.attrib and "enum" not in el.attrib:
+        raise ValueError(f"pick without enum on <{el.tag}> ({where})")
+    if "enum" in el.attrib and (children or (el.text or "").strip()):
+        raise ValueError(f"<{el.tag}> is an enum reference, so it can't have text "
+                         f"or child nodes ({where})")
     if children:
         if (el.text or "").strip() or any((c.tail or "").strip() for c in children):
             raise ValueError(f"<{el.tag}> has both text and child nodes ({where}); "
@@ -120,6 +132,14 @@ def validate(xml_text):
         if (el.tail or "").strip():
             raise ValueError("<prompts> may only contain <prompt> nodes")
         _check_element(el, 1, "")
+    seen = set()
+    for el in root.iter():
+        ident = el.get("id")
+        if ident is None:
+            continue
+        if ident in seen:
+            raise ValueError(f"Duplicate id {ident!r}")
+        seen.add(ident)
     return xml_text
 
 

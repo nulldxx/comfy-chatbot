@@ -494,7 +494,8 @@ they like. See `ADR/prompt-tree-editor.md`.
   - top level is only `<prompt name>`, and `prompt` appears nowhere else;
   - tags are XML names;
   - **text only on leaves**;
-  - no other attributes, except `disabled="true"` below the top level;
+  - no other attributes, except `id` anywhere, and `disabled="true"`, `enum` and
+    `pick` below the top level (see enum references below);
   - no DOCTYPE or ENTITY declarations, and at most 2 MiB.
 - **`prompt_tree.js` is pure** (a hand-written XML parser, because Jest has no
   DOMParser). It holds the serialiser, `joinPromptText` (Copy text: leaf texts as
@@ -519,6 +520,14 @@ they like. See `ADR/prompt-tree-editor.md`.
 - **Not session state**: it is global, like macros. It is included in
   `/api/settings-backup` as `prompts.xml`, and a backup-ZIP restore restores it.
 - Externally written XML must escape `<` in text, as in `&lt;lora:x:1&gt;`.
+- **Enum references** (`ADR/prompt-tree-enum-references.md`): right-button drag a node
+  with children and pick **Reference as enum** to get a combo box choosing one of them.
+  Stored as `<tag enum="SOURCEID" pick="CHILDID" />`, a live link. Copy, Copy text and
+  drag-to-chat go through `resolveNode`, which puts the picked child in its place; Cut,
+  Duplicate and Copy all XML keep the link. `insertAt` renames clashing ids, so anything
+  that adds nodes must go through it. A dangling link is valid and shows ⚠. The right
+  drag is tracked by hand and swallows `contextmenu`, which fires on mousedown on
+  Linux/macOS and after mouseup on Windows.
 - **Disable / Enable** (right-click, any node but a top-level `<prompt>`) sets
   `disabled="true"`. The node is kept and saved, but **Copy** and **Copy text** (and
   drag-to-chat text) leave it out; Cut, Duplicate and Copy all XML stay lossless. See

@@ -73,7 +73,13 @@ class TestValidate(unittest.TestCase):
             "<prompts><prompt name='a'><prompt name='b'/></prompt></prompts>": "top level",
             "<prompts><prompt name='a'><x>t<y/></x></prompt></prompts>": "both text",
             "<prompts><prompt name='a'><x><y/>tail</x></prompt></prompts>": "both text",
-            "<prompts><prompt name='a' id='1'/></prompts>": "attribute",
+            "<prompts><prompt name='a' enum='1'/></prompts>": "attribute",
+            "<prompts><prompt name='a'><x id='a b'/></prompt></prompts>": "Bad id",
+            "<prompts><prompt name='a'><x enum=''/></prompt></prompts>": "Bad enum",
+            "<prompts><prompt name='a'><x pick='1'/></prompt></prompts>": "pick without",
+            "<prompts><prompt name='a'><x enum='1'>t</x></prompt></prompts>": "enum reference",
+            "<prompts><prompt name='a'><x enum='1'><y/></x></prompt></prompts>": "enum reference",
+            "<prompts><prompt name='a' id='1'><x id='1'/></prompt></prompts>": "Duplicate id",
             "<prompts><prompt name='a'><x k='v'/></prompt></prompts>": "attribute",
             "<prompts><prompt name='a' disabled='true'/></prompts>": "attribute",
             "<prompts><prompt name='a'><x disabled='yes'/></prompt></prompts>": "disabled must be",
@@ -85,6 +91,11 @@ class TestValidate(unittest.TestCase):
 
     def test_disabled_attribute_allowed_below_top_level(self):
         xml = "<prompts><prompt name='a'><x disabled='true'><y disabled='true'>t</y></x></prompt></prompts>"
+        self.assertEqual(prompt_store.validate(xml), xml)
+
+    def test_enum_links_allowed(self):
+        xml = ("<prompts><prompt name='a' id='p'><lib id='l'><x id='x'>t</x></lib>"
+               "<lib enum='l' pick='x'/><gone enum='nope' disabled='true'/></prompt></prompts>")
         self.assertEqual(prompt_store.validate(xml), xml)
 
     def test_size_cap(self):

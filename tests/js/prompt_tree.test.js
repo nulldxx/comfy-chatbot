@@ -2,7 +2,8 @@ import {
   parseXml, parsePromptDocument, parseFragment, serialisePromptXml, serialiseNode,
   joinPromptText, normaliseTagName, insertAt, removeAt, moveNode, moveError,
   duplicateAt, setTextAt, renameAt, prepareForTarget, placementError, countNodes, getAt, dropPlacement, cloneNode,
-  setDisabledAt, isEffectivelyDisabled, copyNodeTo,
+  setDisabledAt, isEffectivelyDisabled, copyNodeTo, findById, enumInfo, enumError,
+  referenceEnum, setEnumPick, resolveNode, countReferences,
 } from '../../static/js/prompt_tree.js';
 
 const EXAMPLE = `<?xml version="1.0"?>
@@ -78,7 +79,7 @@ describe('parsing', () => {
   });
 
   test('drops extra attributes', () => {
-    const [p] = parsePromptDocument('<prompts><prompt name="a" id="1"><x k="v">t</x></prompt></prompts>');
+    const [p] = parsePromptDocument('<prompts><prompt name="a" z="1" enum="2"><x k="v">t</x></prompt></prompts>');
     expect(serialiseNode(p)).toBe('<prompt name="a">\n  <x>t</x>\n</prompt>');
   });
 });
@@ -317,5 +318,116 @@ describe('disabled nodes', () => {
     expect(duplicateAt(roots, [0, 1]).roots[0].children[2].disabled).toBe(true);
     const [p] = parseFragment('<prompt name="x" disabled="true"><a/></prompt>');
     expect(p.disabled).toBeUndefined();
+  });
+});
+
+describe('enum references', () => {
+  const LIB = `<prompts>
+    <prompt name="library">
+      <shots>
+        <shot disabled="true">Old</shot>
+        <shot>A cottage</shot>
+        <shot>A chimney</shot>
+      </shots>
+    </prompt>
+    <prompt name="scene"><location>Wales</location></prompt>
+  </prompts>`;
+  const lib = () => parsePromptDocument(LIB);
+  // An enum on <shots> appended to the "scene" prompt.
+  const linked = () => referenceEnum(lib(), [0, 0], [1], 1);
+
+  test('creating one picks the first enabled child and links by id', () => {
+    const { roots, path } = linked();
+    expect(path).toEqual([1, 1]);
+    const node = getAt(roots, path);
+    expect(node.tag).toBe('shots');
+    expect(node.enum).toBe(getAt(roots, [0, 0]).id);
+    expect(node.pick).toBe(getAt(roots, [0, 0, 1]).id);
+    expect(joinPromptText(roots[1], roots)).toBe('Wales. A cottage.');
+  });
+
+  test('round-trips, and survives renames and moves of the library', () => {
+    let { roots } = linked();
+    roots = parsePromptDocument(serialisePromptXml(roots));
+    roots = renameAt(roots, [0, 0], 'views');
+    roots = moveNode(roots, [0, 0, 2], [0, 0], 0).roots;
+    expect(joinPromptText(roots[1], roots)).toBe('Wales. A cottage.');
+  });
+
+  test('resolving puts the picked node in place and strips ids', () => {
+    const { roots, path } = linked();
+    const out = setEnumPick(roots, path, 2);
+    expect(serialiseNode(resolveNode(out, out[1]))).toBe(
+      '<prompt name="scene">\n  <location>Wales</location>\n  <shot>A chimney</shot>\n</prompt>');
+    expect(serialiseNode(resolveNode(out, getAt(out, path)))).toBe('<shot>A chimney</shot>');
+  });
+
+  test('a dangling link is legal and resolves to nothing', () => {
+    const { roots, path } = linked();
+    expect(countReferences(roots, getAt(roots, [0, 0]))).toBe(1);
+    expect(countReferences(roots, getAt(roots, [0, 0, 1]))).toBe(1);
+    const noPick = removeAt(roots, [0, 0, 1]);
+    expect(enumInfo(noPick, getAt(noPick, path)).problem).toBe('pick');
+    const noSource = removeAt(roots, [0, 0]);
+    expect(enumInfo(noSource, getAt(noSource, path)).problem).toBe('source');
+    expect(resolveNode(noSource, getAt(noSource, path))).toBeNull();
+    expect(() => parsePromptDocument(serialisePromptXml(noSource))).not.toThrow();
+  });
+
+  test('refuses illegal placements', () => {
+    const roots = lib();
+    expect(enumError(roots, [0, 0], [0, 0])).toMatch(/inside the node/);
+    expect(enumError(roots, [0], [0, 0])).toMatch(/inside the node/);
+    expect(enumError(roots, [0, 0], [])).toMatch(/top level/);
+    expect(enumError(roots, [1, 0], [0])).toMatch(/no child nodes/);
+    const { roots: out, path } = linked();
+    expect(placementError(out, [{ tag: 'x', text: '', children: [] }], path)).toMatch(/enum/);
+    expect(() => setTextAt(out, path, 'hi')).toThrow(/enum/);
+    // "scene" now uses the library, so the library can't use "scene".
+    expect(enumError(out, [1], [0, 0])).toMatch(/inside the node/);
+  });
+
+  test('a loop made by moving stops instead of recursing', () => {
+    const { roots, path } = linked();
+    const { roots: out, path: moved } = moveNode(roots, path, [0, 0], 0);
+    const looped = setEnumPick(out, moved, 0);
+    expect(enumInfo(looped, getAt(looped, moved)).problem).toBe('cycle');
+    expect(resolveNode(looped, getAt(looped, moved))).toBeNull();
+  });
+
+  test('a prompt can be the library', () => {
+    const { roots, path } = referenceEnum(lib(), [0], [1], 0);
+    expect(getAt(roots, path).tag).toBe('library');
+  });
+
+  test('copies get new ids and their internal links follow', () => {
+    const { roots } = linked();
+    const inner = referenceEnum(roots, [0, 0], [0], 1).roots;
+    const { roots: out, path } = duplicateAt(inner, [0]);
+    const copy = getAt(out, path);
+    expect(copy.children[0].id).not.toBe(out[0].children[0].id);
+    expect(copy.children[1].enum).toBe(copy.children[0].id);
+    expect(copy.children[1].pick).toBe(copy.children[0].children[1].id);
+    // A copied enum alone still points at the original library.
+    const again = copyNodeTo(out, [2, 1], [2], 0);
+    expect(getAt(again.roots, again.path).enum).toBe(out[0].children[0].id);
+    expect(() => parsePromptDocument(serialisePromptXml(again.roots))).not.toThrow();
+  });
+
+  test('cut then paste keeps ids', () => {
+    const { roots, path } = linked();
+    const xml = serialiseNode(getAt(roots, [0, 0]));
+    const cut = removeAt(roots, [0, 0]);
+    const back = insertAt(cut, [0], 0, prepareForTarget(cut, parseFragment(xml), [0]));
+    expect(findById(back, getAt(back, path).enum).path).toEqual([0, 0]);
+    expect(joinPromptText(back[1], back)).toBe('Wales. A cottage.');
+  });
+
+  test('rejects bad documents', () => {
+    const wrap = x => `<prompts><prompt name="a">${x}</prompt></prompts>`;
+    expect(() => parsePromptDocument(wrap('<x id="1"/><y id="1"/>'))).toThrow(/Duplicate id/);
+    expect(() => parsePromptDocument(wrap('<x enum="1">t</x>'))).toThrow(/enum reference/);
+    expect(() => parsePromptDocument(wrap('<x pick="1"/>'))).toThrow(/pick without/);
+    expect(() => parsePromptDocument(wrap('<x id="a b"/>'))).toThrow(/Bad id/);
   });
 });
