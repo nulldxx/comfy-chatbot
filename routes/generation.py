@@ -30,7 +30,7 @@ def api_generate():
 
     server_address = data.get("server") or config.COMFY_SERVER
     server_os      = data.get("server_os") or config.COMFY_SERVER_OS
-    workflow_name  = data.get("workflow") or config.COMFY_WORKFLOW
+    workflow_name  = data.get("workflow") or config.WORKFLOW_KINDS["generation"].default
 
     width  = data.get("width")
     height = data.get("height")
@@ -63,7 +63,7 @@ def api_generate():
 
     job_id = generation_service.start_generation_job(GenerationRequest(
         prompt, loras, server_address, server_os, workflow_name,
-        workflow_dir=config.COMFY_GENERATION_DIR,
+        workflow_dir=config.WORKFLOW_KINDS["generation"].directory,
         width=width, height=height, steps=steps, preserve_mtime_from=preserve_mtime_from,
         seed=seed, track_seed=True,
     ))
@@ -124,9 +124,9 @@ def api_face_detail():
     if err:
         return err
 
-    available = catalogue.list_facedetailer_workflows()
+    available = catalogue.list_workflows("facedetailer")
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_FACEDETAILER_WORKFLOW, available, "face-detailer"
+        data.get("workflow") or config.WORKFLOW_KINDS["facedetailer"].default, available, "face-detailer"
     )
     if err:
         return err
@@ -143,7 +143,7 @@ def api_face_detail():
 
     generation = GenerationRequest(
         prompt, loras, server_address, server_os, workflow_name,
-        workflow_dir=config.COMFY_FACEDETAILER_DIR, input_image=image_path,
+        workflow_dir=config.WORKFLOW_KINDS["facedetailer"].directory, input_image=image_path,
         preserve_mtime_from=safe, denoise=denoise,
     )
     if count and count > 1:
@@ -200,8 +200,8 @@ def api_face_detail_multi():
         return err
 
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_FACEDETAILER_WORKFLOW,
-        catalogue.list_facedetailer_workflows(), "face-detailer",
+        data.get("workflow") or config.WORKFLOW_KINDS["facedetailer"].default,
+        catalogue.list_workflows("facedetailer"), "face-detailer",
     )
     if err:
         return err
@@ -228,7 +228,7 @@ def api_face_detail_multi():
     shared = GenerationRequest(
         "", [], data.get("server") or config.COMFY_SERVER,
         data.get("server_os") or config.COMFY_SERVER_OS, workflow_name,
-        workflow_dir=config.COMFY_FACEDETAILER_DIR, denoise=denoise,
+        workflow_dir=config.WORKFLOW_KINDS["facedetailer"].directory, denoise=denoise,
     )
     job_id = generation_service.start_face_detail_multi_job(shared, resolved, image_path, margin)
     return jsonify({"job_id": job_id})
@@ -286,8 +286,8 @@ def api_character_sheet():
         return err
 
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_IMAGE2IMAGE_WORKFLOW,
-        catalogue.list_image2image_workflows(), "image2image",
+        data.get("workflow") or config.WORKFLOW_KINDS["image2image"].default,
+        catalogue.list_workflows("image2image"), "image2image",
     )
     if err:
         return err
@@ -295,7 +295,7 @@ def api_character_sheet():
     shared = GenerationRequest(
         "", [], data.get("server") or config.COMFY_SERVER,
         data.get("server_os") or config.COMFY_SERVER_OS, workflow_name,
-        workflow_dir=config.COMFY_IMAGE2IMAGE_DIR, denoise=1.0,
+        workflow_dir=config.WORKFLOW_KINDS["image2image"].directory, denoise=1.0,
     )
     job_id = generation_service.start_character_sheet_job(shared, image_path, parsed, compose)
     return jsonify({"job_id": job_id})
@@ -319,9 +319,9 @@ def api_upscale():
     if err:
         return err
 
-    available = catalogue.list_upscaler_workflows()
+    available = catalogue.list_workflows("upscaler")
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_UPSCALER_WORKFLOW, available, "upscaler"
+        data.get("workflow") or config.WORKFLOW_KINDS["upscaler"].default, available, "upscaler"
     )
     if err:
         return err
@@ -338,7 +338,7 @@ def api_upscale():
 
     job_id = generation_service.start_generation_job(GenerationRequest(
         "", [], server_address, server_os, workflow_name,
-        workflow_dir=config.COMFY_UPSCALER_DIR, input_image=image_path,
+        workflow_dir=config.WORKFLOW_KINDS["upscaler"].directory, input_image=image_path,
         preserve_mtime_from=safe, denoise=denoise,
     ))
     return jsonify({"job_id": job_id})
@@ -366,9 +366,9 @@ def api_image2image():
     if err:
         return err
 
-    available = catalogue.list_image2image_workflows()
+    available = catalogue.list_workflows("image2image")
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_IMAGE2IMAGE_WORKFLOW, available, "image2image"
+        data.get("workflow") or config.WORKFLOW_KINDS["image2image"].default, available, "image2image"
     )
     if err:
         return err
@@ -385,7 +385,7 @@ def api_image2image():
 
     job_id = generation_service.start_generation_job(GenerationRequest(
         prompt, loras, server_address, server_os, workflow_name,
-        workflow_dir=config.COMFY_IMAGE2IMAGE_DIR, input_image=image_path,
+        workflow_dir=config.WORKFLOW_KINDS["image2image"].directory, input_image=image_path,
         preserve_mtime_from=safe, denoise=denoise,
     ))
     return jsonify({"job_id": job_id})
@@ -428,9 +428,9 @@ def api_image2video():
     if err:
         return err
 
-    available = catalogue.list_image2video_workflows()
+    available = catalogue.list_workflows("image2video")
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_IMAGE2VIDEO_WORKFLOW, available, "image2video"
+        data.get("workflow") or config.WORKFLOW_KINDS["image2video"].default, available, "image2video"
     )
     if err:
         return err
@@ -468,7 +468,7 @@ def api_image2video():
     # gets its own (newest) mtime rather than inheriting the source's position.
     job_id = generation_service.start_generation_job(GenerationRequest(
         prompt, [], server_address, server_os, workflow_name,
-        workflow_dir=config.COMFY_IMAGE2VIDEO_DIR, input_image=image_path,
+        workflow_dir=config.WORKFLOW_KINDS["image2video"].directory, input_image=image_path,
         input_last_frame=last_frame_path,
         steps=steps, seed=seed, track_seed=True,
         video=VideoSpec.from_settings(vs),
@@ -502,9 +502,9 @@ def api_text2video():
     if err:
         return err
 
-    available = catalogue.list_text2video_workflows()
+    available = catalogue.list_workflows("text2video")
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_TEXT2VIDEO_WORKFLOW, available, "text2video"
+        data.get("workflow") or config.WORKFLOW_KINDS["text2video"].default, available, "text2video"
     )
     if err:
         return err
@@ -536,7 +536,7 @@ def api_text2video():
 
     job_id = generation_service.start_generation_job(GenerationRequest(
         prompt, [], server_address, server_os, workflow_name,
-        workflow_dir=config.COMFY_TEXT2VIDEO_DIR,
+        workflow_dir=config.WORKFLOW_KINDS["text2video"].directory,
         steps=steps, seed=seed, track_seed=True,
         video=VideoSpec.from_settings(vs),
         disabled_optimizations=disabled_opts,
@@ -587,9 +587,9 @@ def api_inpaint():
         if err:
             return err
 
-    available = catalogue.list_inpainting_workflows()
+    available = catalogue.list_workflows("inpainting")
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_INPAINTING_WORKFLOW, available, "inpainting"
+        data.get("workflow") or config.WORKFLOW_KINDS["inpainting"].default, available, "inpainting"
     )
     if err:
         return err
@@ -606,7 +606,7 @@ def api_inpaint():
 
     job_id = generation_service.start_generation_job(GenerationRequest(
         prompt, loras, server_address, server_os, workflow_name,
-        workflow_dir=config.COMFY_INPAINTING_DIR,
+        workflow_dir=config.WORKFLOW_KINDS["inpainting"].directory,
         input_image=draw_path or image_path, input_mask=mask_path,
         preserve_mtime_from=safe,
         denoise=denoise,
@@ -639,9 +639,9 @@ def api_remove():
     if err:
         return err
 
-    available = catalogue.list_removal_workflows()
+    available = catalogue.list_workflows("removal")
     workflow_name, err = catalogue.resolve_workflow(
-        data.get("workflow") or config.COMFY_REMOVAL_WORKFLOW, available, "removal"
+        data.get("workflow") or config.WORKFLOW_KINDS["removal"].default, available, "removal"
     )
     if err:
         return err
@@ -655,7 +655,7 @@ def api_remove():
 
     job_id = generation_service.start_generation_job(GenerationRequest(
         "", [], server_address, server_os, workflow_name,
-        workflow_dir=config.COMFY_REMOVAL_DIR,
+        workflow_dir=config.WORKFLOW_KINDS["removal"].directory,
         input_image=image_path, input_mask=mask_path,
         preserve_mtime_from=safe,
     ))

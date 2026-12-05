@@ -605,6 +605,24 @@ survives the tab closing. See `ADR/server-side-batch-runs.md`.
   plain steps are now the only callers of `runGeneration`'s client auto face-detail
   pass. `/upscale <N>` is still a client-side chain.
 
+### Workflow kinds (`config.WORKFLOW_KINDS`, `workflow_types.js`)
+
+The eight workflow families (generation, face-detail, upscale, …) are described by one
+table on each side. See `ADR/workflow-kind-table.md`.
+
+- **A new kind is one entry in each**: `config.WORKFLOW_KINDS` (key, error label,
+  default; the folder and listing URL follow from the key) and `WORKFLOW_TYPES` in
+  `static/js/workflow_types.js` (state field, session key, command, wording). The listing
+  route, `/<x>-workflow` and `-reset` commands, `/workflows` row, `/settings` row and
+  session setting are generated. A pinned URL in `tests/test_url_map.py` and a sample in
+  `tests/js/settings.test.js` still need adding.
+- Server code lists with `catalogue.list_workflows(kind)` and reads
+  `config.WORKFLOW_KINDS[kind].directory` / `.default`. Tests redirect a kind with
+  `patch_workflow_dir(kind, path)` (`tests/workflow_kinds.py`).
+- Client code asks `activeWorkflow(kind)` (`state.js`): the chat's pick, else the
+  server default (`DEFAULT_WORKFLOWS` from the template).
+- Never rename a `sessionKey`: saved chats depend on it.
+
 ### Server status (`/server-status`, `server_status.py`)
 
 The app knew which ComfyUI servers existed (`servers.json` → `/api/servers` → the
@@ -1213,7 +1231,7 @@ more level (type → workflow → model) to pick one:
   holds `<PROMPT>`) and parses it. A UI-format export carries no `class_type`, so it
   reports **no** alternates even though generation would collapse them. Every failure —
   missing file, unparseable template, mismatched lists — answers `[]`, so the picker just
-  shows no extra level. `kind` indexes `config.WORKFLOW_KIND_DIRS`; unknown → 404.
+  shows no extra level. `kind` indexes `config.WORKFLOW_KINDS`; unknown → 404.
 - **Fetched lazily, per workflow clicked**, not folded into the eight listing endpoints,
   which would mean parsing every template on every picker open. Cached per row in the
   `/workflows` table. Both picker surfaces have the level: the table and the shared
@@ -1236,9 +1254,8 @@ by the text2video workflow instead of an image by the t2i one. Typing `/t2v` aga
 it off. The header shows the active t2v workflow plus a `🎬 t2v` badge so the mode is
 never invisible.
 
-- **Its own workflow family**, mirroring the other seven: `COMFY_TEXT2VIDEO_DIR`
-  (`text2video/` under `COMFY_WORKFLOW_DIR`) + `COMFY_TEXT2VIDEO_WORKFLOW`
-  (`config.py`), `list_text2video_workflows()` (`catalogue.py`),
+- **Its own workflow kind** (`text2video`, see "Workflow kinds"):
+  `text2video/` under `COMFY_WORKFLOW_DIR`, default `COMFY_TEXT2VIDEO_WORKFLOW`,
   `/api/text2video-workflows`, and the `/t2v-workflow` / `/t2v-workflow-reset` picker.
   It deliberately does **not** reuse the `/i2v-workflow` selection — an i2v graph and a
   t2v graph are different graphs, and keeping them in separate dirs means no node
@@ -1253,7 +1270,7 @@ never invisible.
   back on here, so `_upload_references` raises a clear "needs a `<REFERENCE_IMAGE_1>`"
   error instead of substituting an empty `LoadImage` name.
 - **`/api/text2video`** (`routes/generation.py`) is `/api/image2video` minus the image plumbing: no
-  `image`, no `last_frame`, prompt required, `workflow_dir=COMFY_TEXT2VIDEO_DIR`. LoRA
+  `image`, no `last_frame`, prompt required, the `text2video` kind's folder. LoRA
   tags are parsed and discarded, as for i2v. `start_generation_job` classifies the job as
   `kind: "video"` off the video kwargs, so `/jobs` labels it correctly with no extra work.
 - **Scope**: the mode intercepts the plain-prompt path in `sendMessage` and plain `#macro`

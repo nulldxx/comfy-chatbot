@@ -5,7 +5,7 @@ import {
   progressPercent, progressCaption, runStagePrefix, videoStoryNext, shouldAutoStoryNext,
   normalizeCharacterSheet,
 } from './utils.js';
-import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings } from './state.js';
+import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings, activeWorkflow } from './state.js';
 import {
   messagesEl, inputEl, sendBtn, slashAcEl,
   scrollBottom, addMessage, createMediaElement,
@@ -122,8 +122,8 @@ function updateHeaderStatus() {
   // In /t2v mode prompts go to the text2video workflow, so show that one — the
   // t2i workflow name would be actively misleading about what a prompt will do.
   const wf  = state.t2vMode
-    ? (state.currentText2VideoWorkflow || DEFAULT_TEXT2VIDEO_WORKFLOW || 'text2video')
-    : (state.currentWorkflow || DEFAULT_WORKFLOW);
+    ? (activeWorkflow('text2video') || 'text2video')
+    : activeWorkflow('generation');
   const mode = state.t2vMode ? '  ·  🎬 t2v' : '';
   const privacy = isPrivacyMode() ? '  ·  🙈 privacy' : '';
   document.getElementById('header-status').textContent = `${srv}  ·  ${wf}${mode}${privacy}`;
@@ -904,7 +904,7 @@ function runFaceDetail(prompt, image, imgWrap, denoiseOverride) {
   state.iterationsFromSequence = false;
   sendBtn.disabled = true;
   return runGeneration(prompt, '', null, {
-    face: { image, workflow: state.currentFaceWorkflow || DEFAULT_FACE_WORKFLOW, denoiseOverride },
+    face: { image, workflow: activeWorkflow('facedetailer'), denoiseOverride },
     sliderReplace: imgWrap || null,
   })
     .finally(() => { sendBtn.disabled = false; });
@@ -919,7 +919,7 @@ function runFaceDetailMulti(faces, image, imgWrap, denoise, margin) {
   const summary = faces.map((f, i) => `${i + 1}: ${f.prompt}`).join(' · ');
   addMessage('user', `Multi-face detail: ${escapeHtml(summary)}`, null, { scroll: !imgWrap });
   return runGeneration(summary, '', null, {
-    faceMulti: { image, workflow: state.currentFaceWorkflow || DEFAULT_FACE_WORKFLOW, denoise, margin, faces },
+    faceMulti: { image, workflow: activeWorkflow('facedetailer'), denoise, margin, faces },
     sliderReplace: imgWrap || null,
   })
     .finally(() => { sendBtn.disabled = false; });
@@ -950,7 +950,7 @@ function charsheetFaceDetail(url, { dialogHost, anchor, promptFrom, onStart } = 
       if (onStart) onStart();
       return new Promise(resolve => {
         runGeneration(dlgPrompt, '', null, {
-          face: { image: url, workflow: state.currentFaceWorkflow || DEFAULT_FACE_WORKFLOW, denoiseOverride: denoise },
+          face: { image: url, workflow: activeWorkflow('facedetailer'), denoiseOverride: denoise },
           compareInPlace: { anchor, onResult: (oldUrl, newUrl) => resolve({ oldUrl, newUrl }) },
         })
           .then(ok => { if (!ok) resolve(null); })
@@ -966,7 +966,7 @@ function runFaceDetailSuper(prompt, image, imgWrap, denoiseOverride) {
   state.iterationsFromSequence = false;
   sendBtn.disabled = true;
   return runGeneration(prompt, '', null, {
-    face: { image, workflow: state.currentFaceWorkflow || DEFAULT_FACE_WORKFLOW, denoiseOverride, count: state.faceSuperN },
+    face: { image, workflow: activeWorkflow('facedetailer'), denoiseOverride, count: state.faceSuperN },
     superTileReplace: imgWrap || null,
   })
     .finally(() => { sendBtn.disabled = false; });
@@ -976,7 +976,7 @@ function runFaceDetailSuper(prompt, image, imgWrap, denoiseOverride) {
 // image in place (replaceWrap) instead of showing a comparison slider.
 function runAutoFaceDetail(prompt, image, imgWrap) {
   return runGeneration(prompt, '', null, {
-    face: { image, workflow: state.currentFaceWorkflow || DEFAULT_FACE_WORKFLOW },
+    face: { image, workflow: activeWorkflow('facedetailer') },
     replaceWrap: imgWrap,
     preserveMtimeFrom: image,
   });
@@ -986,7 +986,7 @@ function runUpscale(image, imgWrap, denoiseOverride, prompt) {
   state.iterationsFromSequence = false;
   sendBtn.disabled = true;
   return runGeneration(prompt || '', '', null, {
-    upscale: { image, workflow: state.currentUpscaleWorkflow || DEFAULT_UPSCALE_WORKFLOW, denoiseOverride },
+    upscale: { image, workflow: activeWorkflow('upscaler'), denoiseOverride },
     sliderReplace: imgWrap || null,
   })
     .finally(() => { sendBtn.disabled = false; });
@@ -996,7 +996,7 @@ function runImage2Image(prompt, image, imgWrap, denoiseOverride) {
   state.iterationsFromSequence = false;
   sendBtn.disabled = true;
   return runGeneration(prompt, '', null, {
-    image2image: { image, workflow: state.currentImage2ImageWorkflow || DEFAULT_IMAGE2IMAGE_WORKFLOW, denoiseOverride },
+    image2image: { image, workflow: activeWorkflow('image2image'), denoiseOverride },
     sliderReplace: imgWrap || null,
   })
     .finally(() => { sendBtn.disabled = false; });
@@ -1045,7 +1045,7 @@ function runImage2Video(prompt, image) {
     image2video: {
       image, lastFrame,
       references: referencesForRun(image),
-      workflow: state.currentImage2VideoWorkflow || DEFAULT_IMAGE2VIDEO_WORKFLOW,
+      workflow: activeWorkflow('image2video'),
     },
     onResult: urls => { videoUrl = (urls || []).find(isVideoUrl) || null; },
   })
@@ -1099,7 +1099,7 @@ function runText2Video(prompt, label) {
   return runGeneration(prompt, label || '', null, {
     text2video: {
       references: referencesForRun(null),
-      workflow: state.currentText2VideoWorkflow || DEFAULT_TEXT2VIDEO_WORKFLOW,
+      workflow: activeWorkflow('text2video'),
     },
   });
 }
@@ -1108,7 +1108,7 @@ function runInpaint(image, mask, imgWrap, prompt, denoise, maskB64, drawToken) {
   state.iterationsFromSequence = false;
   sendBtn.disabled = true;
   return runGeneration(prompt || '', '', null, {
-    inpaint: { image, mask, workflow: state.currentInpaintingWorkflow || DEFAULT_INPAINTING_WORKFLOW, denoise, maskB64, prompt, drawToken },
+    inpaint: { image, mask, workflow: activeWorkflow('inpainting'), denoise, maskB64, prompt, drawToken },
     sliderReplace: imgWrap || null,
   })
     .finally(() => { sendBtn.disabled = false; });
@@ -1118,7 +1118,7 @@ function runRemove(image, mask, imgWrap, _prompt, _denoise, maskB64) {
   state.iterationsFromSequence = false;
   sendBtn.disabled = true;
   return runGeneration('', '', null, {
-    removal: { image, mask, workflow: state.currentRemovalWorkflow || DEFAULT_REMOVAL_WORKFLOW, maskB64 },
+    removal: { image, mask, workflow: activeWorkflow('removal'), maskB64 },
     sliderReplace: imgWrap || null,
   })
     .finally(() => { sendBtn.disabled = false; });
@@ -1142,12 +1142,12 @@ function runVideoDoOver(url, wrap, prompt, stepsOverride) {
   const opts = src.kind === 't2v'
     ? { text2video: {
           references: referencesForRun(null),
-          workflow: state.currentText2VideoWorkflow || DEFAULT_TEXT2VIDEO_WORKFLOW,
+          workflow: activeWorkflow('text2video'),
         } }
     : { image2video: {
           image: src.image, lastFrame: src.lastFrame || null,
           references: referencesForRun(src.image),
-          workflow: state.currentImage2VideoWorkflow || DEFAULT_IMAGE2VIDEO_WORKFLOW,
+          workflow: activeWorkflow('image2video'),
         } };
   return runGeneration(prompt, '', null, { ...opts, replaceWrap: wrap, stepsOverride })
     .finally(() => { sendBtn.disabled = false; });
@@ -2195,7 +2195,7 @@ function runSequenceRunJob(master, count, opts = {}) {
         ...autoFaceDetailPayload(),
         ...(video && state.autoVideoSequence ? {
           autoVideo: {
-            workflow: state.currentImage2VideoWorkflow || DEFAULT_IMAGE2VIDEO_WORKFLOW,
+            workflow: activeWorkflow('image2video'),
             duration: state.currentVideoSettings.duration,
             frames: state.currentVideoSettings.frames,
             fps: state.currentVideoSettings.fps,
@@ -2237,7 +2237,7 @@ function autoFaceDetailPayload() {
   if (!state.autoFaceDetail) return {};
   return {
     autoFaceDetail: {
-      workflow: state.currentFaceWorkflow || DEFAULT_FACE_WORKFLOW,
+      workflow: activeWorkflow('facedetailer'),
       prompt: state.lastFaceDetailPrompt || null,
       replacements: state.faceDetailReplacements,
       denoise: state.currentDenoise.face,
@@ -2293,8 +2293,8 @@ function runBatchJob(steps) {
             extraPrompt: state.extraPrompt,
           },
           video: {
-            i2vWorkflow: state.currentImage2VideoWorkflow || DEFAULT_IMAGE2VIDEO_WORKFLOW,
-            t2vWorkflow: state.currentText2VideoWorkflow || DEFAULT_TEXT2VIDEO_WORKFLOW,
+            i2vWorkflow: activeWorkflow('image2video'),
+            t2vWorkflow: activeWorkflow('text2video'),
             duration: vs.duration, frames: vs.frames, fps: vs.fps,
             video_width: vs.width, video_height: vs.height,
             video_opts: videoOptsPayload(vs),
@@ -2304,7 +2304,7 @@ function runBatchJob(steps) {
             references: referencesForRun(null),
           },
           face: {
-            workflow: state.currentFaceWorkflow || DEFAULT_FACE_WORKFLOW,
+            workflow: activeWorkflow('facedetailer'),
             denoise: state.currentDenoise.face,
           },
         },

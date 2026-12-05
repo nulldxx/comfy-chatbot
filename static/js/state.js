@@ -1,6 +1,7 @@
 import {
   DEFAULT_VIDEO_SETTINGS, FACE_MULTI_DEFAULT_MARGIN, normalizeFaceMultiPrompts, clampFaceMultiMargin,
 } from './utils.js';
+import { WORKFLOW_TYPES, workflowType } from './workflow_types.js';
 
 export const DEFAULT_DENOISE = { face: 0.35, image2image: 0.30, inpaint: 0.45, upscale: 0.15 };
 
@@ -184,14 +185,7 @@ const emptyList = () => [];
 export const SETTINGS = [
   // Server & workflow selections (null = use backend default)
   setting('currentServer',              'server',              nothing, { snapshot: false }),
-  setting('currentWorkflow',            'workflow',            nothing),
-  setting('currentFaceWorkflow',        'faceWorkflow',        nothing),
-  setting('currentUpscaleWorkflow',     'upscaleWorkflow',     nothing),
-  setting('currentImage2ImageWorkflow', 'image2imageWorkflow', nothing),
-  setting('currentImage2VideoWorkflow', 'image2videoWorkflow', nothing),
-  setting('currentText2VideoWorkflow',  'text2videoWorkflow',  nothing),
-  setting('currentInpaintingWorkflow',  'inpaintingWorkflow',  nothing),
-  setting('currentRemovalWorkflow',     'removalWorkflow',     nothing),
+  ...WORKFLOW_TYPES.map(t => setting(t.field, t.sessionKey, nothing)),
 
   // Text-to-video mode (/t2v): while on, a plain chat prompt is generated as a
   // video by the text2video workflow instead of an image by the t2i one.
@@ -365,3 +359,9 @@ export const state = {
   // restored when the last one exits.
   fauxFullscreenEls:           new Set(),
 };
+
+// The template a kind of generation will use: this chat's pick, else the server's
+// default (null when there is none, which means "the first one listed").
+export function activeWorkflow(kind) {
+  return state[workflowType(kind).field] || DEFAULT_WORKFLOWS[kind];
+}

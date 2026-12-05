@@ -4,7 +4,6 @@ import threading
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -12,6 +11,7 @@ import catalogue
 import config
 import generation_service
 from generation_pipeline import GenerationRequest
+from tests.workflow_kinds import patch_workflow_dir
 
 
 class TestListWorkflowNames(unittest.TestCase):
@@ -90,7 +90,7 @@ class TestRunGenerationTraversalGuard(unittest.TestCase):
 
 class TestText2VideoWiring(unittest.TestCase):
     def test_dir_sits_under_workflow_dir(self):
-        self.assertEqual(config.COMFY_TEXT2VIDEO_DIR, config.COMFY_WORKFLOW_DIR / "text2video")
+        self.assertEqual(config.WORKFLOW_KINDS["text2video"].directory, config.COMFY_WORKFLOW_DIR / "text2video")
 
     def test_listing_reads_that_dir(self):
         import catalogue
@@ -99,16 +99,16 @@ class TestText2VideoWiring(unittest.TestCase):
             (base / "minimax-h3-t2v.json").write_text("{}")
             (base / "ltx").mkdir()
             (base / "ltx" / "ref-t2v.json").write_text("{}")
-            with patch.object(catalogue, "COMFY_TEXT2VIDEO_DIR", base):
-                self.assertEqual(catalogue.list_text2video_workflows(),
+            with patch_workflow_dir("text2video", base):
+                self.assertEqual(catalogue.list_workflows("text2video"),
                                  ["ltx/ref-t2v", "minimax-h3-t2v"])
 
 
 class TestImage2ImageWiring(unittest.TestCase):
     def test_listing_resolves_under_workflow_dir(self):
-        # list_image2image_workflows() reads the image2image/ subdir using the
+        # list_workflows("image2image") reads the image2image/ subdir using the
         # same recursive name listing as the other families.
-        self.assertEqual(config.COMFY_IMAGE2IMAGE_DIR, config.COMFY_WORKFLOW_DIR / "image2image")
+        self.assertEqual(config.WORKFLOW_KINDS["image2image"].directory, config.COMFY_WORKFLOW_DIR / "image2image")
 
     def test_listing_finds_nested_names(self):
         with tempfile.TemporaryDirectory() as d:

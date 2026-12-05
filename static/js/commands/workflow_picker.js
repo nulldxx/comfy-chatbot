@@ -6,7 +6,7 @@ import {
 import { addMessage, scrollBottom } from '../dom.js';
 
 // Fetch the alternate models a workflow offers. `kind` names its directory family
-// (see WORKFLOW_KIND_DIRS server-side); a workflow with no alternates — and any failure —
+// (see config.WORKFLOW_KINDS); a workflow with no alternates — and any failure —
 // yields [], so the caller just selects the workflow as it always did.
 export function fetchWorkflowVariants(kind, wf) {
   if (!kind) return Promise.resolve([]);

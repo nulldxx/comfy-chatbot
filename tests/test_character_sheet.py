@@ -306,7 +306,7 @@ class CharacterSheetRouteTests(unittest.TestCase):
         for p in [
             patch.object(config, "IMAGES_DIR", self.images),
             patch.object(image_store_module, "IMAGES_DIR", self.images),
-            patch.object(catalogue, "list_image2image_workflows", return_value=["klein"]),
+            patch.object(catalogue, "list_workflows", return_value=["klein"]),
             patch.object(image_store_module, "output_storage_error", return_value=None),
         ]:
             p.start()
@@ -336,7 +336,7 @@ class CharacterSheetRouteTests(unittest.TestCase):
         self.assertIsNone(panels[0]["cached"])
         self.assertEqual(panels[1]["cached"].name, "front.png")
         self.assertEqual(shared.denoise, 1.0)
-        self.assertEqual(shared.workflow_dir, config.COMFY_IMAGE2IMAGE_DIR)
+        self.assertEqual(shared.workflow_dir, config.WORKFLOW_KINDS["image2image"].directory)
 
     def test_missing_cached_file_is_regenerated(self):
         resp = self._post(panels=[{"key": "front", "prompt": "f", "cached": "/images/gone.png"}])

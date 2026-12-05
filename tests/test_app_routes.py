@@ -31,6 +31,7 @@ import image_store as image_store_module
 import persistence as persistence_module
 import seed_store as seed_store_module
 from app import app
+from tests.workflow_kinds import patch_workflow_dir
 
 
 def _auth(client):
@@ -125,7 +126,7 @@ class TestCatalogueEndpoints(_AppFixture):
                 "1": {"class_type": "UNETLoader",
                       "inputs": {"unet_name": "a_int8.safetensors, a_fp16.safetensors"}},
             }))
-            with patch.dict(config.WORKFLOW_KIND_DIRS, {"image2video": base}):
+            with patch_workflow_dir("image2video", base):
                 resp = self.client.get("/api/workflow-variants/image2video/wf")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["variants"], ["a_int8", "a_fp16"])
@@ -136,7 +137,7 @@ class TestCatalogueEndpoints(_AppFixture):
 
     def test_api_workflow_variants_unknown_workflow_returns_empty(self):
         with tempfile.TemporaryDirectory() as d:
-            with patch.dict(config.WORKFLOW_KIND_DIRS, {"image2video": Path(d)}):
+            with patch_workflow_dir("image2video", d):
                 resp = self.client.get("/api/workflow-variants/image2video/missing")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["variants"], [])
@@ -1022,10 +1023,8 @@ class TestParseDenoise(_AppFixture):
         self._vol_patcher.start()
         self._vol_patcher2 = patch.object(image_store_module, "OUTPUT_VOLUME", "")
         self._vol_patcher2.start()
-        import catalogue
-        # Make list_upscaler_workflows return one entry without touching the filesystem
-        self._wf_patcher = patch.object(catalogue, "COMFY_UPSCALER_DIR",
-                                        Path(self.tmp) / "upscaler")
+        # Make the upscaler listing return one entry without touching the filesystem
+        self._wf_patcher = patch_workflow_dir("upscaler", Path(self.tmp) / "upscaler")
         Path(self.tmp, "upscaler").mkdir()
         (Path(self.tmp, "upscaler") / "upscaler.json").write_text("{}")
         self._wf_patcher.start()
@@ -1068,9 +1067,7 @@ class TestImage2VideoSettings(_AppFixture):
         self._vol_patcher.start()
         self._vol_patcher2 = patch.object(image_store_module, "OUTPUT_VOLUME", "")
         self._vol_patcher2.start()
-        import catalogue
-        self._wf_patcher = patch.object(catalogue, "COMFY_IMAGE2VIDEO_DIR",
-                                        Path(self.tmp) / "image2video")
+        self._wf_patcher = patch_workflow_dir("image2video", Path(self.tmp) / "image2video")
         Path(self.tmp, "image2video").mkdir()
         (Path(self.tmp, "image2video") / "vid.json").write_text("{}")
         self._wf_patcher.start()
@@ -1195,9 +1192,7 @@ class TestText2Video(_AppFixture):
         self._vol_patcher.start()
         self._vol_patcher2 = patch.object(image_store_module, "OUTPUT_VOLUME", "")
         self._vol_patcher2.start()
-        import catalogue
-        self._wf_patcher = patch.object(catalogue, "COMFY_TEXT2VIDEO_DIR",
-                                        Path(self.tmp) / "text2video")
+        self._wf_patcher = patch_workflow_dir("text2video", Path(self.tmp) / "text2video")
         Path(self.tmp, "text2video").mkdir()
         (Path(self.tmp, "text2video") / "t2v.json").write_text("{}")
         self._wf_patcher.start()
@@ -1219,7 +1214,7 @@ class TestText2Video(_AppFixture):
         self.assertEqual(resp.status_code, 200)
         (request,), _ = self._gen.call_args
         self.assertEqual(request.prompt, "a cat in neon rain")
-        self.assertEqual(request.workflow_dir, config.COMFY_TEXT2VIDEO_DIR)
+        self.assertEqual(request.workflow_dir, config.WORKFLOW_KINDS["text2video"].directory)
         self.assertEqual(request.video.duration, 5.0)
         self.assertEqual(request.video.frames, 125)
         self.assertEqual(request.video.fps, 25)
@@ -1467,13 +1462,11 @@ class TestSequenceRunRoute(_AppFixture):
     # --- follow-up passes (/face-detail-auto, /video-sequence-auto) ---
 
     def _workflow_dirs(self):
-        import catalogue
-        for attr, name in (("COMFY_FACEDETAILER_DIR", "facedetailer"),
-                           ("COMFY_IMAGE2VIDEO_DIR", "image2video")):
+        for name in ("facedetailer", "image2video"):
             d = Path(self.tmp) / name
             d.mkdir()
             (d / f"{name}-wf.json").write_text("{}")
-            patcher = patch.object(catalogue, attr, d)
+            patcher = patch_workflow_dir(name, d)
             patcher.start()
             self.addCleanup(patcher.stop)
 

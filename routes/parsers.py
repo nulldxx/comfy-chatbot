@@ -1,5 +1,7 @@
 """Request parsers for the generation, sequence and batch routes."""
 
+from functools import partial
+
 from flask import jsonify
 
 import catalogue
@@ -249,7 +251,7 @@ def parse_gen_settings(data):
     return {
         "server": settings.get("server") or config.COMFY_SERVER,
         "server_os": settings.get("server_os") or config.COMFY_SERVER_OS,
-        "workflow": settings.get("workflow") or config.COMFY_WORKFLOW,
+        "workflow": settings.get("workflow") or config.WORKFLOW_KINDS["generation"].default,
         **image,
     }, None
 
@@ -309,8 +311,8 @@ def parse_auto_face(data):
     if not isinstance(face, dict):
         return {}, None
     workflow_name, err = catalogue.resolve_workflow(
-        face.get("workflow") or config.COMFY_FACEDETAILER_WORKFLOW,
-        catalogue.list_facedetailer_workflows(), "face-detailer",
+        face.get("workflow") or config.WORKFLOW_KINDS["facedetailer"].default,
+        catalogue.list_workflows("facedetailer"), "face-detailer",
     )
     if err:
         return None, err
@@ -319,7 +321,7 @@ def parse_auto_face(data):
         return None, err
     return {"face": {
         "workflow": workflow_name,
-        "workflow_dir": config.COMFY_FACEDETAILER_DIR,
+        "workflow_dir": config.WORKFLOW_KINDS["facedetailer"].directory,
         "denoise": denoise,
         "prompt": (face.get("prompt") or "").strip() or None,
         "replacements": parse_replacement_pairs(face.get("replacements")),
@@ -344,8 +346,8 @@ def parse_sequence_auto(data, video):
     vid = data.get("autoVideo")
     if video and isinstance(vid, dict):
         workflow_name, err = catalogue.resolve_workflow(
-            vid.get("workflow") or config.COMFY_IMAGE2VIDEO_WORKFLOW,
-            catalogue.list_image2video_workflows(), "image2video",
+            vid.get("workflow") or config.WORKFLOW_KINDS["image2video"].default,
+            catalogue.list_workflows("image2video"), "image2video",
         )
         if err:
             return None, err
@@ -364,7 +366,7 @@ def parse_sequence_auto(data, video):
             return None, err
         auto["video"] = {
             "workflow": workflow_name,
-            "workflow_dir": config.COMFY_IMAGE2VIDEO_DIR,
+            "workflow_dir": config.WORKFLOW_KINDS["image2video"].directory,
             **vs,
             "steps": steps,
             "disabled_optimizations": disabled_opts,
@@ -459,13 +461,13 @@ def parse_batch_run(data):
     # Each kind's allowlist and default, listed once per request rather than per step.
     workflow_kinds = {
         # t2i isn't allowlisted, matching /api/generate and /api/sequence-run.
-        "t2i": (None, t2i_in.get("workflow") or config.COMFY_WORKFLOW, config.COMFY_GENERATION_DIR, "t2i"),
-        "t2v": (catalogue.list_text2video_workflows, video_in.get("t2vWorkflow") or config.COMFY_TEXT2VIDEO_WORKFLOW,
-                config.COMFY_TEXT2VIDEO_DIR, "text2video"),
-        "i2v": (catalogue.list_image2video_workflows, video_in.get("i2vWorkflow") or config.COMFY_IMAGE2VIDEO_WORKFLOW,
-                config.COMFY_IMAGE2VIDEO_DIR, "image2video"),
-        "face-detail": (catalogue.list_facedetailer_workflows, face_in.get("workflow") or config.COMFY_FACEDETAILER_WORKFLOW,
-                        config.COMFY_FACEDETAILER_DIR, "face-detailer"),
+        "t2i": (None, t2i_in.get("workflow") or config.WORKFLOW_KINDS["generation"].default, config.WORKFLOW_KINDS["generation"].directory, "t2i"),
+        "t2v": (partial(catalogue.list_workflows, "text2video"), video_in.get("t2vWorkflow") or config.WORKFLOW_KINDS["text2video"].default,
+                config.WORKFLOW_KINDS["text2video"].directory, "text2video"),
+        "i2v": (partial(catalogue.list_workflows, "image2video"), video_in.get("i2vWorkflow") or config.WORKFLOW_KINDS["image2video"].default,
+                config.WORKFLOW_KINDS["image2video"].directory, "image2video"),
+        "face-detail": (partial(catalogue.list_workflows, "facedetailer"), face_in.get("workflow") or config.WORKFLOW_KINDS["facedetailer"].default,
+                        config.WORKFLOW_KINDS["facedetailer"].directory, "face-detailer"),
     }
     available = {kind: lister() for kind, (lister, *_rest) in workflow_kinds.items()
                  if kind in kinds and lister is not None}

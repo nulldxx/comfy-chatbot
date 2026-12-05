@@ -19,7 +19,7 @@ the kind you are converting before you start.
   (LoRA, reference and last-frame stripping, optimisation bypass), because all of that
   runs before `convert_ui_to_api_format`. Ask for an API-format re-export.
 - Work out the **kind** from what the graph does. That decides the folder under the
-  workflow root (`config.WORKFLOW_KIND_DIRS`):
+  workflow root (`config.WORKFLOW_KINDS`):
 
   | kind | folder | must have |
   |---|---|---|

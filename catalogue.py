@@ -1,12 +1,8 @@
 import re
 import json
 
-from config import (
-    COMFY_WORKFLOW_DIR, COMFY_LORAS_FILE, COMFY_SERVER, COMFY_SERVER_OS,
-    COMFY_FACEDETAILER_DIR,
-    COMFY_UPSCALER_DIR, COMFY_IMAGE2IMAGE_DIR, COMFY_INPAINTING_DIR,
-    COMFY_IMAGE2VIDEO_DIR, COMFY_TEXT2VIDEO_DIR, COMFY_REMOVAL_DIR,
-)
+import config
+from config import COMFY_WORKFLOW_DIR, COMFY_LORAS_FILE, COMFY_SERVER, COMFY_SERVER_OS
 from workflow import (
     LORA_TAG_RE, WORKFLOW_VARIANT_SEP,
     fill_placeholders_for_validation, model_variant_labels, split_workflow_variant,
@@ -176,32 +172,9 @@ def list_workflow_names(base_dir):
     )
 
 
-def list_facedetailer_workflows():
-    return list_workflow_names(COMFY_FACEDETAILER_DIR)
-
-
-def list_upscaler_workflows():
-    return list_workflow_names(COMFY_UPSCALER_DIR)
-
-
-def list_image2image_workflows():
-    return list_workflow_names(COMFY_IMAGE2IMAGE_DIR)
-
-
-def list_inpainting_workflows():
-    return list_workflow_names(COMFY_INPAINTING_DIR)
-
-
-def list_image2video_workflows():
-    return list_workflow_names(COMFY_IMAGE2VIDEO_DIR)
-
-
-def list_text2video_workflows():
-    return list_workflow_names(COMFY_TEXT2VIDEO_DIR)
-
-
-def list_removal_workflows():
-    return list_workflow_names(COMFY_REMOVAL_DIR)
+def list_workflows(kind):
+    """The workflow names of one kind (a key of config.WORKFLOW_KINDS)."""
+    return list_workflow_names(config.WORKFLOW_KINDS[kind].directory)
 
 
 def resolve_workflow_path(base_dir, workflow_name):

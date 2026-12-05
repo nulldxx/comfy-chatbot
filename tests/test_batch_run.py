@@ -18,11 +18,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
 import flask
-import catalogue
 import generation_service as gs
 from generation_pipeline import ReferenceSet
 import image_store as image_store_module
 from app import app
+from tests.workflow_kinds import patch_workflow_dir
 
 
 def _drain(channel):
@@ -48,13 +48,11 @@ class TestBatchRunRoute(unittest.TestCase):
             p = patch.object(mod, "IMAGES_DIR", self.images_dir)
             p.start()
             self.addCleanup(p.stop)
-        for attr, name in (("COMFY_FACEDETAILER_DIR", "facedetailer"),
-                           ("COMFY_IMAGE2VIDEO_DIR", "image2video"),
-                           ("COMFY_TEXT2VIDEO_DIR", "text2video")):
+        for name in ("facedetailer", "image2video", "text2video"):
             d = Path(self.tmp) / name
             d.mkdir()
             (d / f"{name}-wf.json").write_text("{}")
-            p = patch.object(catalogue, attr, d)
+            p = patch_workflow_dir(name, d)
             p.start()
             self.addCleanup(p.stop)
         job = patch.object(gs, "start_batch_run_job", return_value="batch-job-id")
@@ -89,7 +87,7 @@ class TestBatchRunRoute(unittest.TestCase):
         self.assertEqual(recording_name, "my-run")
         self.assertEqual([s["workflow"] for s in steps], ["wf", "other"])
         self.assertEqual(steps[0]["label"], " (1/2)")
-        self.assertEqual(steps[0]["workflow_dir"], config.COMFY_GENERATION_DIR)
+        self.assertEqual(steps[0]["workflow_dir"], config.WORKFLOW_KINDS["generation"].directory)
         self.assertEqual(settings["t2i"]["width"], 512)
         self.assertEqual(settings["t2i"]["extraPrompt"], "monet")
         self.assertNotIn("video", settings)
@@ -150,7 +148,7 @@ class TestBatchRunRoute(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         step = self.parsed()[0][0]
         self.assertEqual(step["workflow"], "text2video-wf")
-        self.assertEqual(step["workflow_dir"], config.COMFY_TEXT2VIDEO_DIR)
+        self.assertEqual(step["workflow_dir"], config.WORKFLOW_KINDS["text2video"].directory)
 
     def test_missing_source_image_rejected(self):
         resp = self.post([{"kind": "i2v", "prompt": "x", "image": "/images/gone.png"}],
