@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-import config
+from comfy_chatbot import config
 
 
 def patch_workflow_dir(kind, directory):

@@ -28,33 +28,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /root/.local /usr/local
 
 # Copy application code
-COPY app.py .
-COPY agent_client.py .
-COPY archive_browse.py .
-COPY auth_store.py .
-COPY catalogue.py .
-COPY comfy_progress.py .
-COPY ComfyServer.py .
-COPY config.py .
-COPY crypto_key.py .
-COPY face_multi.py .
-COPY character_sheet.py .
-COPY generation_pipeline.py .
-COPY generation_service.py .
-COPY grok.py .
+COPY comfy_chatbot/ comfy_chatbot/
 COPY gunicorn.conf.py .
-COPY idle_lock.py .
-COPY image_store.py .
-COPY media_metadata.py .
-COPY persistence.py .
-COPY profanity.py .
-COPY prompt_builders.py .
-COPY seed_store.py .
-COPY prompt_store.py .
-COPY server_status.py .
-COPY workflow.py .
-COPY routes/ routes/
-COPY services/ services/
 COPY docker-entrypoint.sh .
 COPY templates/ templates/
 COPY static/ static/
@@ -86,4 +61,4 @@ ENV BUILD_VERSION=$BUILD_VERSION
 ENTRYPOINT ["./docker-entrypoint.sh"]
 
 # Run the application with Gunicorn
-CMD ["gunicorn", "--config", "gunicorn.conf.py", "app:app"]
+CMD ["gunicorn", "--config", "gunicorn.conf.py", "comfy_chatbot.app:app"]

@@ -12,8 +12,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import generation_pipeline as gp
-import generation_service as gs
+from comfy_chatbot import generation_pipeline as gp
+from comfy_chatbot import generation_service as gs
 
 
 def _request(**fields):

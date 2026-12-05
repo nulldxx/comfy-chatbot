@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from generation_service import apply_sequence_replacements, dedupe_angle_tags  # noqa: E402
+from comfy_chatbot.generation_service import apply_sequence_replacements, dedupe_angle_tags  # noqa: E402
 
 
 class DedupeAngleTagsTest(unittest.TestCase):

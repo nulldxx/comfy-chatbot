@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import catalogue
-import config
+from comfy_chatbot import catalogue
+from comfy_chatbot import config
 from tests.workflow_kinds import patch_workflow_dir
-from services.errors import ApiError  # noqa: E402
+from comfy_chatbot.services.errors import ApiError  # noqa: E402
 
 
 class TestLoadServerCatalogue(unittest.TestCase):

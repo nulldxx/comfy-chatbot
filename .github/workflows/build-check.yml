@@ -28,8 +28,7 @@ jobs:
     
     - name: Check Python syntax
       run: |
-        python -m py_compile app.py
-        python -m py_compile ComfyServer.py
+        python -m compileall -q comfy_chatbot gunicorn.conf.py
 
     - name: Run Python tests
       run: |

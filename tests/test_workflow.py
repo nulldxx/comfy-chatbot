@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from workflow import (
+from comfy_chatbot.workflow import (
     apply_placeholders,
     apply_resolution,
     apply_seed,
@@ -329,7 +329,7 @@ class TestBypassOptimisationNodes(unittest.TestCase):
              "spectrum")
 
     def test_chain_covers_every_declared_optimisation(self):
-        from config import VIDEO_OPTIMIZATIONS
+        from comfy_chatbot.config import VIDEO_OPTIMIZATIONS
         self.assertEqual(set(self.CHAIN), set(VIDEO_OPTIMIZATIONS))
 
     def _full_chain(self):

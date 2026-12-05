@@ -5,7 +5,7 @@ description: Convert a ComfyUI workflow exported from the ComfyUI editor (API-fo
 
 # Adapt a ComfyUI workflow into an app template
 
-The app fills **placeholder tokens** in a JSON template (`workflow.py`,
+The app fills **placeholder tokens** in a JSON template (`comfy_chatbot/workflow.py`,
 `generation_service._run_generation_core`) and does node surgery on it before
 submitting it to ComfyUI. A raw export from the ComfyUI editor has hardcoded values
 instead, so it has to be converted first. The token tables and per-kind rules are in
@@ -81,7 +81,7 @@ cd ~/Code/comfy-chatbot
 python3 .claude/skills/adapt-workflow/scripts/validate_template.py <template.json> [--image]
 ```
 
-The script runs the template through `workflow.py`. It parses with validation dummies,
+The script runs the template through `comfy_chatbot/workflow.py`. It parses with validation dummies,
 fills `<PROMPT>` with a quoted string (to check the escaping) and one LoRA slot, strips
 the unused LoRA nodes, then reports any leftover placeholders, dangling links, LoRA
 rewiring, the latent size after `apply_resolution`, and the seeds it found. Pass

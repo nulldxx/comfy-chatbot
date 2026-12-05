@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import image_store
-from services.errors import ApiError  # noqa: E402
+from comfy_chatbot import image_store
+from comfy_chatbot.services.errors import ApiError  # noqa: E402
 
 
 class _PatchedImageStore:
@@ -274,14 +274,14 @@ class TestResolveReference(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_gallery_image_url(self):
-        from config import IMAGE_EXTS
+        from comfy_chatbot.config import IMAGE_EXTS
         with _PatchedImageStore(self.tmp) as (images_dir, _, __):
             (images_dir / "cat.png").write_bytes(b"\x89PNG")
             path = image_store.resolve_reference("/images/cat.png", IMAGE_EXTS)
             self.assertEqual(path.name, "cat.png")
 
     def test_reference_audio_url(self):
-        from config import AUDIO_EXTS
+        from comfy_chatbot.config import AUDIO_EXTS
         with _PatchedImageStore(self.tmp):
             references_dir = image_store.REFERENCES_DIR
             (references_dir / "clip.mp3").write_bytes(b"ID3")
@@ -289,7 +289,7 @@ class TestResolveReference(unittest.TestCase):
             self.assertEqual(path.name, "clip.mp3")
 
     def test_wrong_extension_rejected(self):
-        from config import AUDIO_EXTS
+        from comfy_chatbot.config import AUDIO_EXTS
         with _PatchedImageStore(self.tmp) as (images_dir, _, __):
             (images_dir / "cat.png").write_bytes(b"\x89PNG")
             with self.assertRaises(ApiError) as caught:
@@ -297,7 +297,7 @@ class TestResolveReference(unittest.TestCase):
             self.assertEqual(caught.exception.status, 400)
 
     def test_unknown_url_prefix_rejected(self):
-        from config import IMAGE_EXTS
+        from comfy_chatbot.config import IMAGE_EXTS
         with _PatchedImageStore(self.tmp):
             with self.assertRaises(ApiError) as caught:
                 image_store.resolve_reference("http://evil/x.png", IMAGE_EXTS)
@@ -307,14 +307,14 @@ class TestResolveReference(unittest.TestCase):
         # secure_filename mutates a name with an embedded separator/space, so the
         # safe != filename guard rejects it (basename extraction already neutralises
         # ../ traversal, which would 404 as a missing file rather than reach a parent).
-        from config import IMAGE_EXTS
+        from comfy_chatbot.config import IMAGE_EXTS
         with _PatchedImageStore(self.tmp):
             with self.assertRaises(ApiError) as caught:
                 image_store.resolve_reference("/images/a b.png", IMAGE_EXTS)
             self.assertEqual(caught.exception.status, 400)
 
     def test_missing_file_returns_404(self):
-        from config import VIDEO_EXTS
+        from comfy_chatbot.config import VIDEO_EXTS
         with _PatchedImageStore(self.tmp):
             with self.assertRaises(ApiError) as caught:
                 image_store.resolve_reference("/references-file/nope.mp4", VIDEO_EXTS)

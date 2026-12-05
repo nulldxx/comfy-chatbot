@@ -12,9 +12,9 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import generation_service as gs
-from generation_pipeline import GenerationRequest, VideoSpec
-from app import app
+from comfy_chatbot import generation_service as gs
+from comfy_chatbot.generation_pipeline import GenerationRequest, VideoSpec
+from comfy_chatbot.app import app
 
 
 def _auth(client):

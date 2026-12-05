@@ -18,10 +18,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import config
-import image_store as image_store_module
-import persistence as persistence_module
-from app import app
+from comfy_chatbot import config
+from comfy_chatbot import image_store as image_store_module
+from comfy_chatbot import persistence as persistence_module
+from comfy_chatbot.app import app
 
 
 class TestStorageReadyGuard(unittest.TestCase):

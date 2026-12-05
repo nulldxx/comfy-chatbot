@@ -11,12 +11,12 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import config
-import image_store as image_store_module
-from app import app
-from image_store import output_storage_ready, require_output_storage
-from services.errors import ApiError
-import agent_client
+from comfy_chatbot import config
+from comfy_chatbot import image_store as image_store_module
+from comfy_chatbot.app import app
+from comfy_chatbot.image_store import output_storage_ready, require_output_storage
+from comfy_chatbot.services.errors import ApiError
+from comfy_chatbot import agent_client
 
 
 class FakeAgent:

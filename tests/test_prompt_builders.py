@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from prompt_builders import (
+from comfy_chatbot.prompt_builders import (
     I2VA_INSTRUCTION, apply_replacements, build_video_prompt, derive_face_detail_prompt,
     normalize_video_meta,
 )

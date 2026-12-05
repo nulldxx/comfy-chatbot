@@ -16,10 +16,10 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import generation_service as gs
-from generation_pipeline import GenerationRequest, ReferenceSet, VideoSpec
-import seed_store
-from prompt_builders import build_video_prompt
+from comfy_chatbot import generation_service as gs
+from comfy_chatbot.generation_pipeline import GenerationRequest, ReferenceSet, VideoSpec
+from comfy_chatbot import seed_store
+from comfy_chatbot.prompt_builders import build_video_prompt
 import shutil
 
 
@@ -102,7 +102,7 @@ class RunGenerationWrapperTests(unittest.TestCase):
         self.assertEqual(gs.jobs[job_id]["assets"], ["/images/a.png", "/images/b.png"])
 
     def test_wrapper_cancelled(self):
-        from ComfyServer import JobCancelled
+        from comfy_chatbot.ComfyServer import JobCancelled
         job_id = self._make_job()
         with patch.object(gs, "_run_generation_core", side_effect=JobCancelled()):
             gs.run_generation(job_id, _request("a cat"))
@@ -789,7 +789,7 @@ class ReferenceImageMappingTests(unittest.TestCase):
     def _run_and_capture(self, tmpdir, ref_image_1):
         """Run the core just far enough to capture the workflow handed to
         submit_workflow, then short-circuit via JobCancelled."""
-        from ComfyServer import JobCancelled
+        from comfy_chatbot.ComfyServer import JobCancelled
         (Path(tmpdir) / "wf.json").write_text(self.TEMPLATE)
 
         captured = {}
@@ -840,7 +840,7 @@ class ReferenceImageMappingTests(unittest.TestCase):
         """A text2video run has no first frame to fall back on. Rather than
         substituting an empty LoadImage name (which fails opaquely inside
         ComfyUI), the job must fail up front naming the missing reference."""
-        from ComfyServer import JobCancelled
+        from comfy_chatbot.ComfyServer import JobCancelled
 
         template = json.dumps({
             "2": {"inputs": {"image": "<REFERENCE_IMAGE_1>"}, "class_type": "LoadImage"},
@@ -870,7 +870,7 @@ class ReferenceImageMappingTests(unittest.TestCase):
         (a second loader pointed at the same clip carries the audio), image 3 and the
         standalone audio absent. Supplied slots upload via upload_media — the shared
         clip only once — and the absent slots' loaders are stripped."""
-        from ComfyServer import JobCancelled
+        from comfy_chatbot.ComfyServer import JobCancelled
 
         template = json.dumps({
             "img1": {"inputs": {"image": "<REFERENCE_IMAGE_1>"}, "class_type": "LoadImage"},
@@ -945,7 +945,7 @@ class ReferenceImageMappingTests(unittest.TestCase):
 
     def _run_opts(self, disabled):
         """Run the core over OPT_TEMPLATE with ``disabled`` bypassed; return the graph."""
-        from ComfyServer import JobCancelled
+        from comfy_chatbot.ComfyServer import JobCancelled
 
         captured = {}
         server = MagicMock()
@@ -999,7 +999,7 @@ class ReferenceImageMappingTests(unittest.TestCase):
 
     def _run_variant(self, workflow_name):
         """Run the core over VARIANT_TEMPLATE under ``workflow_name``; return the graph."""
-        from ComfyServer import JobCancelled
+        from comfy_chatbot.ComfyServer import JobCancelled
 
         captured = {}
         server = MagicMock()
@@ -1051,7 +1051,7 @@ class ReferenceImageMappingTests(unittest.TestCase):
     def _run_single_node(self, *, video, audio, output_types=("IMAGE", "MASK", "AUDIO"),
                          object_info_error=None):
         """Run the core over SINGLE_NODE_TEMPLATE and return (workflow, server)."""
-        from ComfyServer import JobCancelled
+        from comfy_chatbot.ComfyServer import JobCancelled
 
         captured = {}
         server = MagicMock()
@@ -1157,7 +1157,7 @@ class ReferenceImageMappingTests(unittest.TestCase):
         """The optional image slots (2–9) have no INPUT_IMAGE fallback: an absent
         slot strips its loader rather than failing, so the graph can run on any
         subset of references. (Slot 1 is the mandatory reference, tested above.)"""
-        from ComfyServer import JobCancelled
+        from comfy_chatbot.ComfyServer import JobCancelled
 
         template = json.dumps({
             "img1": {"inputs": {"image": "<REFERENCE_IMAGE_1>"}, "class_type": "LoadImage"},
