@@ -17,7 +17,6 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
-import flask
 import generation_service as gs
 from generation_pipeline import ReferenceSet
 import image_store as image_store_module
@@ -205,8 +204,7 @@ class TestBatchRunRoute(unittest.TestCase):
         self.assertEqual(self.parsed()[3]["auto"], {})
 
     def test_storage_not_ready_503(self):
-        with patch.object(image_store_module, "output_storage_error",
-                          side_effect=lambda: (flask.jsonify({"error": "locked"}), 503)):
+        with patch.object(image_store_module, "output_storage_ready", return_value=False):
             resp = self.post([{"kind": "t2i", "prompt": "x"}])
         self.assertEqual(resp.status_code, 503)
         self.job.assert_not_called()

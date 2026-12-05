@@ -100,7 +100,7 @@ def lazy_output_check_and_mount() -> None:
     password is available then — the entrypoint skips it), so it becomes mount-on-
     first-login: fsck it while still unmounted, then mount it with the password-derived
     passphrase and wait for the marker. Runs on a background thread so login returns
-    at once; image/session endpoints stay guarded by output_storage_error() until the
+    at once; image/session endpoints stay guarded by require_output_storage() until the
     marker appears. Idempotent — a login while already mounted is a no-op."""
     if not config.OUTPUT_VOLUME or not auth_store.password_is_set():
         return

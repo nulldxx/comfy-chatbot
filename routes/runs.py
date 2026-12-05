@@ -9,12 +9,20 @@ from generation_service import apply_sequence_replacements
 from persistence import slugify
 from routes import parsers
 from routes.decorators import login_required
+from services.errors import ApiError
 
 bp = Blueprint("runs", __name__)
 
 
 VIDEO_STORY_MIN_SECONDS = 0.5
 VIDEO_STORY_MAX_SECONDS = 60.0
+
+
+def _recording_name(data):
+    name = slugify(data.get("recordingName") or "")
+    if not name:
+        raise ApiError("A recording session name is required")
+    return name
 
 
 @bp.route("/api/video-story", methods=["POST"])
@@ -27,19 +35,16 @@ def api_video_story():
     outlast the gunicorn worker timeout); the terminal "done" event carries `items`.
     """
     data = request.get_json(force=True) or {}
-    try:
-        master, count, replacements = parsers.parse_sequence_request(data)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+    master, count, replacements = parsers.parse_sequence_request(data)
 
     raw = data.get("clip_seconds", 5)
     try:
         clip_seconds = float(raw)
     except (ValueError, TypeError):
-        return jsonify({"error": "clip_seconds must be a number"}), 400
+        raise ApiError("clip_seconds must be a number") from None
     if not (VIDEO_STORY_MIN_SECONDS <= clip_seconds <= VIDEO_STORY_MAX_SECONDS):
-        return jsonify({"error": f"clip_seconds must be between {VIDEO_STORY_MIN_SECONDS:g} "
-                                 f"and {VIDEO_STORY_MAX_SECONDS:g}"}), 400
+        raise ApiError(f"clip_seconds must be between {VIDEO_STORY_MIN_SECONDS:g} "
+                       f"and {VIDEO_STORY_MAX_SECONDS:g}")
 
     def job(emit):
         emit(f"Asking Grok for a {count}-clip story…")
@@ -68,29 +73,15 @@ def api_sequence_run():
     arrives as an SSE "image" event.
     """
     data = request.get_json(force=True)
-    try:
-        master, count, replacements = parsers.parse_sequence_request(data)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-
-    recording_name = slugify(data.get("recordingName") or "")
-    if not recording_name:
-        return jsonify({"error": "A recording session name is required"}), 400
-
+    master, count, replacements = parsers.parse_sequence_request(data)
+    recording_name = _recording_name(data)
     video = bool(data.get("video"))
 
-    gen_settings, err = parsers.parse_gen_settings(data)
-    if err:
-        return err
-
-    err = image_store.output_storage_error()
-    if err:
-        return err
+    gen_settings = parsers.parse_gen_settings(data)
+    image_store.require_output_storage()
 
     # After the storage check: the auto-video references resolve to files under it.
-    auto, err = parsers.parse_sequence_auto(data, video)
-    if err:
-        return err
+    auto = parsers.parse_sequence_auto(data, video)
 
     job_id = generation_service.start_sequence_run_job(
         master, count, replacements, video, recording_name, gen_settings, auto=auto
@@ -111,21 +102,14 @@ def api_batch_run():
     """
     data = request.get_json(force=True)
     if not isinstance(data, dict):
-        return jsonify({"error": "Expected a JSON object"}), 400
+        raise ApiError("Expected a JSON object")
 
-    recording_name = slugify(data.get("recordingName") or "")
-    if not recording_name:
-        return jsonify({"error": "A recording session name is required"}), 400
+    recording_name = _recording_name(data)
 
     # Before parsing: the steps' images and references resolve to files under it.
-    err = image_store.output_storage_error()
-    if err:
-        return err
+    image_store.require_output_storage()
 
-    parsed, err = parsers.parse_batch_run(data)
-    if err:
-        return err
-    steps, settings, auto, seed = parsed
+    steps, settings, auto, seed = parsers.parse_batch_run(data)
 
     job_id = generation_service.start_batch_run_job(steps, settings, recording_name, auto=auto, seed=seed)
     return jsonify({"job_id": job_id})

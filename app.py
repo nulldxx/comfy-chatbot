@@ -8,7 +8,9 @@ import archive_browse
 import config
 import idle_lock
 from routes import BLUEPRINTS
+from routes.errors import handle_api_error
 from services import lockdown, volumes
+from services.errors import ApiError
 
 app = Flask(__name__)
 app.secret_key = config.SECRET_KEY
@@ -16,6 +18,7 @@ app.secret_key = config.SECRET_KEY
 app.logger  # noqa: B018
 for blueprint in BLUEPRINTS:
     app.register_blueprint(blueprint)
+app.register_error_handler(ApiError, handle_api_error)
 
 print(f"comfy-chatbot starting — build {config.BUILD_VERSION}", flush=True)
 

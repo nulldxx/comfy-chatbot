@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 import image_store as image_store_module
 from app import app
-from image_store import output_storage_error
+from image_store import output_storage_ready, require_output_storage
+from services.errors import ApiError
 import agent_client
 
 
@@ -108,20 +109,16 @@ class TestOutputGuard(unittest.TestCase):
     def test_helper_ok_when_disabled(self):
         config.OUTPUT_VOLUME = ""
         image_store_module.OUTPUT_VOLUME = ""
-        with app.app_context():
-            self.assertIsNone(output_storage_error())
+        self.assertTrue(output_storage_ready())
 
     def test_helper_ok_when_mounted(self):
         open(self._marker(), "w").close()
-        with app.app_context():
-            self.assertIsNone(output_storage_error())
+        self.assertTrue(output_storage_ready())
 
     def test_helper_errors_when_unmounted(self):
-        with app.app_context():
-            result = output_storage_error()
-        self.assertIsNotNone(result)
-        assert result is not None  # narrow for type-checkers
-        self.assertEqual(result[1], 503)
+        with self.assertRaises(ApiError) as caught:
+            require_output_storage()
+        self.assertEqual(caught.exception.status, 503)
 
     def test_generate_refused_without_marker(self):
         # Enabled + no marker => 503 before any generation thread is spawned.
@@ -133,8 +130,7 @@ class TestOutputGuard(unittest.TestCase):
         # With encryption off the guard never blocks (route proceeds past it).
         config.OUTPUT_VOLUME = ""
         image_store_module.OUTPUT_VOLUME = ""
-        with app.app_context():
-            self.assertIsNone(output_storage_error())
+        self.assertTrue(output_storage_ready())
 
 
 class TestAgentClient(unittest.TestCase):

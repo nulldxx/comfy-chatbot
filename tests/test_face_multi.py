@@ -231,7 +231,7 @@ class FaceDetailMultiRouteTests(unittest.TestCase):
             patch.object(image_store_module, "IMAGES_DIR", self.images),
             patch.object(image_store_module, "MASKS_DIR", self.images / ".masks"),
             patch.object(catalogue, "list_workflows", return_value=["fd"]),
-            patch.object(image_store_module, "output_storage_error", return_value=None),
+            patch.object(image_store_module, "output_storage_ready", return_value=True),
         ]
         for p in self.patchers:
             p.start()

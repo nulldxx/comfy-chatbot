@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import catalogue
 import config
 from tests.workflow_kinds import patch_workflow_dir
+from services.errors import ApiError  # noqa: E402
 
 
 class TestLoadServerCatalogue(unittest.TestCase):
@@ -338,63 +339,37 @@ class TestWorkflowKindTable(unittest.TestCase):
 
 
 class TestResolveWorkflow(unittest.TestCase):
-    def test_valid_name_returned(self):
-        from app import app
-        with app.app_context():
-            name, err = catalogue.resolve_workflow("flux", ["flux", "sd"], "generation")
-        self.assertEqual(name, "flux")
-        self.assertIsNone(err)
+    def resolve(self, name, available):
+        return catalogue.resolve_workflow(name, available, "generation")
 
-    def test_unknown_name_returns_error(self):
-        from app import app
-        with app.app_context():
-            name, err = catalogue.resolve_workflow("bad", ["flux", "sd"], "generation")
-        self.assertIsNone(name)
-        self.assertIsNotNone(err)
-        resp, status = err
-        self.assertEqual(status, 400)
+    def assert_rejected(self, name, available):
+        with self.assertRaises(ApiError) as caught:
+            self.resolve(name, available)
+        self.assertEqual(caught.exception.status, 400)
+
+    def test_valid_name_returned(self):
+        self.assertEqual(self.resolve("flux", ["flux", "sd"]), "flux")
+
+    def test_unknown_name_is_rejected(self):
+        self.assert_rejected("bad", ["flux", "sd"])
 
     def test_none_name_picks_first(self):
-        from app import app
-        with app.app_context():
-            name, err = catalogue.resolve_workflow(None, ["first", "second"], "generation")
-        self.assertEqual(name, "first")
-        self.assertIsNone(err)
+        self.assertEqual(self.resolve(None, ["first", "second"]), "first")
 
-    def test_none_name_empty_list_returns_error(self):
-        from app import app
-        with app.app_context():
-            name, err = catalogue.resolve_workflow(None, [], "generation")
-        self.assertIsNone(name)
-        self.assertIsNotNone(err)
+    def test_none_name_empty_list_is_rejected(self):
+        self.assert_rejected(None, [])
 
     def test_strips_json_extension(self):
-        from app import app
-        with app.app_context():
-            name, err = catalogue.resolve_workflow("flux.json", ["flux"], "generation")
-        self.assertEqual(name, "flux")
-        self.assertIsNone(err)
+        self.assertEqual(self.resolve("flux.json", ["flux"]), "flux")
 
     def test_model_variant_suffix_is_validated_on_the_base_and_kept(self):
-        from app import app
-        with app.app_context():
-            name, err = catalogue.resolve_workflow("flux@fp16", ["flux", "sd"], "generation")
-        self.assertEqual(name, "flux@fp16")
-        self.assertIsNone(err)
+        self.assertEqual(self.resolve("flux@fp16", ["flux", "sd"]), "flux@fp16")
 
-    def test_unknown_base_with_a_suffix_still_returns_error(self):
-        from app import app
-        with app.app_context():
-            name, err = catalogue.resolve_workflow("bad@fp16", ["flux"], "generation")
-        self.assertIsNone(name)
-        self.assertEqual(err[1], 400)
+    def test_unknown_base_with_a_suffix_is_rejected(self):
+        self.assert_rejected("bad@fp16", ["flux"])
 
     def test_a_literal_name_containing_the_separator_wins(self):
-        from app import app
-        with app.app_context():
-            name, err = catalogue.resolve_workflow("odd@name", ["odd@name"], "generation")
-        self.assertEqual(name, "odd@name")
-        self.assertIsNone(err)
+        self.assertEqual(self.resolve("odd@name", ["odd@name"]), "odd@name")
 
 
 class TestResolveWorkflowPath(unittest.TestCase):
