@@ -19,7 +19,7 @@ npm run --silent lint || status=1
 
 echo "== ShellCheck (shell scripts)"
 mapfile -t shell_files < <(
-    git ls-files -- . ':!node_modules' | while read -r f; do
+    git ls-files | while read -r f; do
         [ -f "$f" ] && head -n 1 "$f" | grep -qaE '^#!.*\b(ba|da)?sh\b' && echo "$f"
     done
 )

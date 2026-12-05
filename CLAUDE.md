@@ -63,7 +63,7 @@ python -m unittest discover tests/
 
 **JavaScript Unit Tests**
 ```bash
-# Run JS tests (Jest, tests/js/*.test.js)
+# Run JS tests (Jest, tests/js/*.test.js). node_modules is not committed: `npm ci` first
 npm run test:js
 ```
 
