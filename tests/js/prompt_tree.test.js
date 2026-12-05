@@ -3,7 +3,7 @@ import {
   joinPromptText, normaliseTagName, insertAt, removeAt, moveNode, moveError,
   duplicateAt, setTextAt, renameAt, prepareForTarget, placementError, countNodes, getAt, dropPlacement, cloneNode,
   setDisabledAt, isEffectivelyDisabled, copyNodeTo, findById, enumInfo, enumError,
-  referenceEnum, setEnumPick, resolveNode, countReferences,
+  referenceEnum, setEnumPick, resolveNode, countReferences, offersSequence, sequenceCommandLine,
 } from '../../static/js/prompt_tree.js';
 
 const EXAMPLE = `<?xml version="1.0"?>
@@ -429,5 +429,23 @@ describe('enum references', () => {
     expect(() => parsePromptDocument(wrap('<x enum="1">t</x>'))).toThrow(/enum reference/);
     expect(() => parsePromptDocument(wrap('<x pick="1"/>'))).toThrow(/pick without/);
     expect(() => parsePromptDocument(wrap('<x id="a b"/>'))).toThrow(/Bad id/);
+  });
+});
+
+describe('sequence actions', () => {
+  const roots = () => parsePromptDocument(`<prompts><prompt name="Beach Sequence">
+    <style>Film &lt;lora:grain:0.5&gt;</style><old disabled="true">no</old>
+  </prompt></prompts>`);
+
+  test('offered only on prompts named like a sequence', () => {
+    expect(offersSequence(roots()[0])).toBe(true);
+    expect(offersSequence(roots()[0].children[0])).toBe(false);
+    expect(offersSequence(doc()[0])).toBe(false);
+  });
+
+  test('builds the command line with raw text and no disabled nodes', () => {
+    const r = roots();
+    expect(sequenceCommandLine(r, r[0], '/sequence')).toBe(
+      '/sequence <prompt name="Beach Sequence">\n  <style>Film <lora:grain:0.5></style>\n</prompt>');
   });
 });

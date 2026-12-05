@@ -13,14 +13,15 @@
 // paste into.
 
 import { escapeHtml } from './utils.js';
-import { addMessage, scrollBottom, clearBubble } from './dom.js';
+import { addMessage, scrollBottom, clearBubble, sendBtn } from './dom.js';
+import { state } from './state.js';
 import { copyText, openContextMenu } from './mediamenu.js';
 import {
   parsePromptDocument, parseFragment, serialisePromptXml, serialiseNode, joinPromptText,
   normaliseTagName, insertAt, removeAt, moveNode, moveError, duplicateAt, setTextAt,
   renameAt, prepareForTarget, countNodes, getAt, dropPlacement, setDisabledAt,
   isEffectivelyDisabled, copyNodeTo, isEnum, enumInfo, enumError, referenceEnum, setEnumPick,
-  resolveNode, countReferences,
+  resolveNode, countReferences, offersSequence, sequenceCommandLine,
 } from './prompt_tree.js';
 import { api, ApiError, isStorageLocked } from './api.js';
 
@@ -43,6 +44,7 @@ let dragUid = null;
 let rightPress = null;     // a held right button: { ed, uid, x, y, dragging, cancelled }
 let swallowMenuUntil = 0;  // ignore the contextmenu that trails a right mouseup
 let saveNotice = '';       // appended to the next "Saved" status
+let runCommand = null;     // the slash command dispatcher, from renderPromptsEditor
 
 let saveTimer = null;
 let saving = false;
@@ -652,6 +654,18 @@ function copyNode(uid, btn, run) {
   run(btn, copyText(xml), 'Copied ✓');
 }
 
+// Run `/sequence <xml>` (or /video-sequence) as if it had been typed.
+function runAsCommand(uid, command) {
+  const path = pathOfUid(uid);
+  if (!path || sendBtn.disabled) return;
+  attempt(() => {
+    const line = sequenceCommandLine(roots, getAt(roots, path), command);
+    if (state.history[0] !== line) state.history.unshift(line);
+    state.historyIdx = -1;
+    runCommand(line);
+  });
+}
+
 // --- menus -----------------------------------------------------------------
 
 function openNodeMenu(ed, uid, x, y) {
@@ -662,6 +676,11 @@ function openNodeMenu(ed, uid, x, y) {
   const ro = !!broken;
   const off = isEffectivelyDisabled(roots, path);
   openContextMenu({ title, x, y, build: ({ row, run, dismiss }) => {
+    if (offersSequence(node)) {
+      const enabled = !broken && !sendBtn.disabled;
+      row('Sequence', () => { dismiss(); runAsCommand(uid, '/sequence'); }, { enabled });
+      row('Video Sequence', () => { dismiss(); runAsCommand(uid, '/video-sequence'); }, { enabled });
+    }
     row('Add…', () => { dismiss(); addChild(uid); }, { enabled: !ro && !node.text && !isEnum(node) });
     if (isEnum(node)) {
       row('Go to source', () => { dismiss(); goToSource(ed, uid); },
@@ -989,7 +1008,8 @@ function installDocListeners() {
 
 // --- entry point -----------------------------------------------------------
 
-export function renderPromptsEditor() {
+export function renderPromptsEditor(dispatch) {
+  runCommand = dispatch;
   installDocListeners();
   const bubble = addMessage('bot', '');
   clearBubble(bubble);

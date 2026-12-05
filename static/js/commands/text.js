@@ -15,10 +15,10 @@ export const textCommands = [
     summary: 'open the XML prompt database (tree editor)',
     args: '',
     help: 'open the prompt database — a tree of named prompts whose structure you build yourself (location, camera-angle, shots…), stored as XML on the encrypted volume',
-    notes: 'right-click a node: Add, Duplicate, Copy (XML), Cut, Paste, Copy text, Rename, Delete &nbsp;·&nbsp; right-click empty space to add a prompt &nbsp;·&nbsp; double-click a leaf to edit its text (Enter saves, Shift+Enter new line) &nbsp;·&nbsp; text only on leaf nodes &nbsp;·&nbsp; drag rows to reorder or move them into other nodes, or Ctrl-drag (Option on macOS) to copy them; drop one on the chat box to insert its text &nbsp;·&nbsp; right-button drag a node with children elsewhere and choose <i>Reference as enum</i> for a combo box of those children; Copy gives the chosen one &nbsp;·&nbsp; Ctrl+C / Ctrl+X / Ctrl+V on the focused tree copy, cut and paste XML; external XML must escape <code>&lt;</code> in text as <code>&amp;lt;</code>',
-    run({ raw }) {
+    notes: 'right-click a node: Add, Duplicate, Copy (XML), Cut, Paste, Copy text, Rename, Delete &nbsp;·&nbsp; right-click empty space to add a prompt &nbsp;·&nbsp; double-click a leaf to edit its text (Enter saves, Shift+Enter new line) &nbsp;·&nbsp; text only on leaf nodes &nbsp;·&nbsp; drag rows to reorder or move them into other nodes, or Ctrl-drag (Option on macOS) to copy them; drop one on the chat box to insert its text &nbsp;·&nbsp; right-button drag a node with children elsewhere and choose <i>Reference as enum</i> for a combo box of those children; Copy gives the chosen one &nbsp;·&nbsp; a prompt with <i>sequence</i> in its name also offers <i>Sequence</i> and <i>Video Sequence</i>, which run its XML through <code>/sequence</code> or <code>/video-sequence</code> &nbsp;·&nbsp; Ctrl+C / Ctrl+X / Ctrl+V on the focused tree copy, cut and paste XML; external XML must escape <code>&lt;</code> in text as <code>&amp;lt;</code>',
+    run({ raw, dispatch }) {
       addMessage('user', escapeHtml(raw), raw);
-      renderPromptsEditor();
+      renderPromptsEditor(dispatch);
     },
   },
   {

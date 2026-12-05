@@ -255,8 +255,9 @@ const escText = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g
 const escAttr = s => escText(s).replace(/"/g, '&quot;');
 
 // `omitDisabled` leaves disabled descendants out (Copy); the node itself is
-// always written. Without it the output is lossless (saving, Cut).
-export function serialiseNode(node, indent = '', { omitDisabled = false } = {}) {
+// always written. Without it the output is lossless (saving, Cut). `rawText`
+// leaves text unescaped, for XML that a model reads rather than a parser.
+export function serialiseNode(node, indent = '', { omitDisabled = false, rawText = false } = {}) {
   let open = node.tag === 'prompt' ? `<prompt name="${escAttr(node.name || '')}"` : `<${node.tag}`;
   if (node.disabled && !omitDisabled) open += ' disabled="true"';
   for (const a of LINK_ATTRS) {
@@ -264,11 +265,11 @@ export function serialiseNode(node, indent = '', { omitDisabled = false } = {}) 
   }
   const kids = omitDisabled ? node.children.filter(c => !c.disabled) : node.children;
   if (kids.length) {
-    const inner = kids.map(c => serialiseNode(c, indent + '  ', { omitDisabled })).join('\n');
+    const inner = kids.map(c => serialiseNode(c, indent + '  ', { omitDisabled, rawText })).join('\n');
     return `${indent}${open}>\n${inner}\n${indent}</${node.tag}>`;
   }
   if (!node.text) return `${indent}${open} />`;
-  return `${indent}${open}>${escText(node.text)}</${node.tag}>`;
+  return `${indent}${open}>${rawText ? node.text : escText(node.text)}</${node.tag}>`;
 }
 
 export function serialisePromptXml(roots) {
@@ -415,6 +416,16 @@ export function joinPromptText(node, roots = []) {
 
 export function countNodes(node) {
   return 1 + node.children.reduce((a, c) => a + countNodes(c), 0);
+}
+
+// --- running as a command --------------------------------------------------
+
+export const offersSequence = node => node.tag === 'prompt' && /sequence/i.test(node.name);
+
+// `command` followed by the prompt as XML, as it reads (see resolveNode). Text is
+// left unescaped so that <lora:…> tags arrive as written.
+export function sequenceCommandLine(roots, node, command) {
+  return `${command} ${serialiseNode(resolveNode(roots, node), '', { rawText: true })}`;
 }
 
 // --- names -----------------------------------------------------------------

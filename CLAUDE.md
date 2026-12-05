@@ -520,6 +520,11 @@ they like. See `ADR/prompt-tree-editor.md`.
 - **Not session state**: it is global, like macros. It is included in
   `/api/settings-backup` as `prompts.xml`, and a backup-ZIP restore restores it.
 - Externally written XML must escape `<` in text, as in `&lt;lora:x:1&gt;`.
+- **Sequence / Video Sequence** (right-click a top-level prompt whose name contains
+  "sequence"): runs `/sequence <prompt …>…</prompt>` or `/video-sequence …` through the
+  command dispatcher (`sequenceCommandLine`). The XML is as Copy gives it, except that
+  text is left unescaped so `<lora:…>` tags arrive as written. Greyed out while a run is
+  in progress.
 - **Enum references** (`ADR/prompt-tree-enum-references.md`): right-button drag a node
   with children and pick **Reference as enum** to get a combo box choosing one of them.
   Stored as `<tag enum="SOURCEID" pick="CHILDID" />`, a live link. Copy, Copy text and
