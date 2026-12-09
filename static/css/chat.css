@@ -1839,7 +1839,10 @@ body.privacy-mode :is(.img-wrap, .review-thumb, .composite-cell, .charsheet-thum
 .ptree-row.ptree-drop-before { border-top-color: var(--neon); }
 .ptree-row.ptree-drop-after { border-bottom-color: var(--neon); }
 .ptree-row.ptree-drop-inside { background: color-mix(in srgb, var(--neon) 25%, transparent); }
-.ptree-status { font-size: 0.78rem; color: var(--g-400); min-height: 1em; }
+/* One line is always reserved: a status appearing or clearing must not resize the
+   bubble, or the chat scrolls and the open right-click menu (which closes on any
+   scroll) vanishes. */
+.ptree-status { font-size: 0.78rem; color: var(--g-400); line-height: 1.4; min-height: 1.4em; }
 .ptree-status-ok { color: var(--ok); }
 .ptree-status-error { color: var(--danger); }
 
