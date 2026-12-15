@@ -489,6 +489,21 @@ expressions. See `ADR/character-sheet.md`.
 - A drop zone that handles a desktop file sets `e.comfyDropHandled`, so the page-wide
   drop handler doesn't also import the file into the chat.
 
+### Full-screen editing (`/edit`, `edit_stage.js`)
+
+`/edit` opens the newest session image full screen with the chat's overlay buttons and
+right-click menu; ← older, → newer, videos skipped. See `ADR/edit-fullscreen-command.md`.
+
+- **The stage wraps the real `.img-wrap` where it sits in the chat**, so
+  `runGeneration`'s in-place replacements work unchanged. Don't give `#messages`,
+  `.message` or `.bubble` a `transform`, `filter` or `contain`: it would trap the stage.
+- **One image box** (`--edit-x/y/w/h`, set in JS) is shared by the image, the slider and
+  the editors; controls go in the `--edit-strip` below. A new full-screen editor needs a
+  `body.edit-mode` rule and an entry in `EDITORS`.
+- While open, `addMessage` posts to `.edit-dock` (`setMessageHost` in `dom.js`).
+- The arrows are held by `isHeld`: a comparison, a dialog, or `.job-running`, which
+  `runGeneration` puts on the media it will replace.
+
 ### Privacy mode (`/privacy`, `privacy.js`)
 
 `/privacy` toggles a `privacy-mode` class on `<body>`; CSS in `chat.css` then covers every

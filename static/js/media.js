@@ -179,6 +179,7 @@ function crop({ url, btn }) {
       state.sessionImages.push(data.url);
       if (state.imagePrompts[url]) state.imagePrompts[data.url] = state.imagePrompts[url];
       appendChatImage(addMessage('bot', ''), data.url);
+      document.dispatchEvent(new CustomEvent('image-cropped', { detail: { url: data.url } }));
     })
     .catch(err => {
       if (err && err.cancelled) return;

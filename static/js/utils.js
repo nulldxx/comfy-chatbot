@@ -32,6 +32,36 @@ export function clampMenuPosition(x, y, w, h, vw, vh, margin = 8) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// /edit (edit_stage.js)
+// ---------------------------------------------------------------------------
+
+// The largest box of the image's shape that fits the space, centred, in whole pixels.
+export function fitBox(natW, natH, availW, availH) {
+  const scale = Math.min(availW / (natW || 1), availH / (natH || 1));
+  const w = Math.round((natW || 1) * scale);
+  const h = Math.round((natH || 1) * scale);
+  return { x: Math.round((availW - w) / 2), y: Math.round((availH - h) / 2), w, h };
+}
+
+// The images /edit walks through, oldest first: no videos, each file once.
+export function editImageList(sessionImages) {
+  return [...new Set(sessionImages)].filter(url => !isVideoUrl(url));
+}
+
+// The image one step newer (dir=1) or older (dir=-1), wrapping at the ends.
+export function editStep(images, url, dir) {
+  const at = images.indexOf(url);
+  if (at === -1) return images[images.length - 1] || null;
+  return images[(at + dir + images.length) % images.length];
+}
+
+// What to show once the image at `index` has gone: the next newer one, which has moved
+// into its place, or the new last one.
+export function editAfterRemoval(images, index) {
+  return images[Math.min(index, images.length - 1)] || null;
+}
+
 // Summarise one volume's /api/fscheck result into a small {icon, label, tone}
 // for display. Pure — covers every result shape the server sends:
 //   {configured:false}     -> not configured on this server

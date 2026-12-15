@@ -6,6 +6,7 @@ import { state, resetSettings } from './state.js';
 import { notifyCharacterSheetChanged } from './charsheet.js';
 import { escapeHtml, expandAliases } from './utils.js';
 import { messagesEl, addMessage, sendBtn } from './dom.js';
+import { closeEditStage } from './edit_stage.js';
 import { persistDefaultMacro } from './commands/default_macro.js';
 
 export function makeCommandHandler(deps) {
@@ -14,6 +15,7 @@ export function makeCommandHandler(deps) {
   // deps.newChat()); it used to also back the removed /chat-new slash command.
   // Defined inside makeCommandHandler so it closes over the `deps` param.
   function newChat() {
+    closeEditStage();
     state.history.length = 0;
     state.historyIdx = -1;
     state.savedDraft = '';

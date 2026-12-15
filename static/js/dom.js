@@ -9,6 +9,11 @@ export const slashAcEl  = document.getElementById('slash-ac');
 
 export function scrollBottom() { messagesEl.scrollTop = messagesEl.scrollHeight; }
 
+// Where addMessage puts new messages. /edit points it at its dock, so progress, errors
+// and forms show over the full-screen image; null goes back to the end of the chat.
+let messageHost = null;
+export function setMessageHost(el) { messageHost = el; }
+
 export function addMessage(role, contentHtml, rawText, { scroll = true } = {}) {
   const wrap   = document.createElement('div');
   wrap.className = `message ${role}`;
@@ -37,7 +42,7 @@ export function addMessage(role, contentHtml, rawText, { scroll = true } = {}) {
   bubble.appendChild(close);
   wrap.appendChild(avatar);
   wrap.appendChild(bubble);
-  messagesEl.appendChild(wrap);
+  (messageHost || messagesEl).appendChild(wrap);
   // Callers that relocate the bubble next to an image (in-place jobs) pass
   // scroll:false: #messages is scroll-behavior:smooth, so a scroll to the
   // bottom here would race their own scrollIntoView and could win.

@@ -51,7 +51,7 @@ function showPromptDialog(wrap, { title, prompt, label, min, max, step, value, f
       actions.append(extraBtn);
     }
     actions.append(
-      button('img-i2i-dialog-btn', 'Cancel', cancel),
+      button('img-i2i-dialog-btn img-i2i-dialog-cancel', 'Cancel', cancel),
       button('img-i2i-dialog-btn img-i2i-dialog-btn-ok', 'OK', () => accept(false)),
     );
     promptEl.addEventListener('keydown', e => { if (e.key === 'Escape') cancel(); });

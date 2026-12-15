@@ -1851,3 +1851,143 @@ body.privacy-mode :is(.img-wrap, .review-thumb, .composite-cell, .charsheet-thum
 .text-dialog-wide { max-width: 640px; }
 .text-dialog-wide .text-dialog-input { font-family: ui-monospace, monospace; font-size: 0.8rem; min-height: 200px; }
 .text-dialog-error { color: var(--danger); font-size: 0.8rem; min-height: 1em; }
+
+/* Crop editor (openCropEditor). */
+.crop-editor {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(0,0,0,0.88);
+  display: flex; flex-direction: column;
+  font-family: inherit;
+}
+.crop-editor-header {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 10px 14px 8px; border-bottom: 1px solid var(--g-900); flex-shrink: 0;
+}
+.crop-editor-canvas { flex: 1; min-height: 0; cursor: crosshair; touch-action: none; }
+.crop-editor-footer {
+  display: flex; justify-content: flex-end; gap: 10px;
+  padding: 10px 14px; border-top: 1px solid var(--g-900); flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   /edit (edit_stage.js): full-screen editing.
+   The image occupies one box, --edit-x/y/w/h (set on <body> in JS), in every state:
+   plain, under a mask, in a comparison. Controls live in the strip below it.
+   --------------------------------------------------------------------------- */
+body.edit-mode {
+  --edit-strip: 120px;
+  --edit-top: calc(100vh - var(--edit-strip));
+  --edit-chrome-w: 250px;
+}
+.edit-stage {
+  position: fixed; inset: 0; z-index: 310;
+  background-color: #0b0c0f;
+  background-repeat: no-repeat;
+  background-position: var(--edit-x) var(--edit-y);
+  background-size: var(--edit-w) var(--edit-h);
+}
+.edit-stage > .img-wrap, .edit-stage .ba-slider, .edit-mode #mask-editor-wrap {
+  position: absolute; left: var(--edit-x); top: var(--edit-y);
+  width: var(--edit-w); height: var(--edit-h);
+  max-width: none; margin: 0; border-radius: 0;
+}
+.edit-stage > .img-wrap > img, .edit-stage .ba-slider > img, .edit-mode #mask-editor-wrap img {
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; border-radius: 0; object-fit: contain; cursor: default;
+}
+.edit-stage > .img-wrap > img:hover { opacity: 1 !important; }
+.edit-stage .ba-slider > img { cursor: inherit; }
+body.privacy-mode .edit-stage > .img-wrap::after { display: none; }
+
+/* Bigger buttons for a bigger picture; the neighbours of a centred one move out to suit. */
+.edit-stage > .img-wrap > button { font-size: 1.15rem; padding: 8px 11px; }
+.edit-stage > .img-wrap > .img-lastframe { left: calc(50% + 29px); }
+.edit-stage > .img-wrap > .img-edit-meta { right: calc(50% + 29px); }
+.edit-stage > .img-wrap > .img-crop { bottom: calc(50% + 25px); }
+.edit-stage > .img-wrap > .img-reinpaint { top: calc(50% + 25px); }
+
+/* Strip: ‹ n / m › on the left, then whatever the current step needs. */
+.edit-chrome {
+  position: fixed; z-index: 315; left: 0; top: var(--edit-top);
+  width: var(--edit-chrome-w); height: var(--edit-strip);
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  color: var(--g-300);
+}
+.edit-chrome button {
+  background: rgba(18,19,23,0.75); border: 1px solid var(--g-800);
+  color: var(--g-300); border-radius: 8px;
+  padding: 6px 12px; font-size: 1.1rem; line-height: 1; cursor: pointer;
+}
+.edit-chrome button:hover:not(:disabled) { border-color: var(--neon); color: var(--neon); }
+.edit-chrome button:disabled { opacity: 0.35; cursor: default; }
+.edit-counter { font-family: var(--font-display); font-weight: 600; white-space: nowrap; }
+.edit-chrome .edit-close { order: -1; }
+.edit-chrome .edit-tuck { padding: 6px 9px; }
+.edit-chrome .edit-tuck[hidden] { display: none; }
+
+.edit-stage .ba-actions, .edit-stage .fs-container, .edit-stage .img-i2i-dialog {
+  position: fixed; left: var(--edit-chrome-w); right: 12px; top: var(--edit-top);
+  height: var(--edit-strip); margin: 0;
+  display: flex; align-items: center; gap: 12px;
+}
+.edit-stage .ba-actions { right: auto; }
+.edit-stage .ba-maximize-btn { display: none; }
+
+/* /face-detail-super: the variations are a row of thumbnails, previewed on the stage. */
+.edit-stage .fs-container { flex-direction: row-reverse; justify-content: flex-end; }
+.edit-stage .fs-tiles { display: flex; gap: 8px; overflow-x: auto; min-width: 0; }
+.edit-stage .fs-tile { flex: 0 0 96px; }
+.edit-stage .fs-pick:not(.fs-pick-orig) { display: none; }
+
+/* Pre-run dialog: one row in the strip, the image left uncovered. */
+.edit-stage .img-i2i-dialog { background: none; padding: 0; border-radius: 0; }
+.edit-stage .img-i2i-dialog-card {
+  max-width: none; height: 100%; padding: 8px 0; gap: 2px 12px;
+  background: none; border: 0; box-shadow: none;
+  display: grid; align-items: center;
+  grid-template: auto auto 1fr / minmax(0, 1fr) 220px auto;
+  grid-template-areas: "title title actions" "plabel slabel actions" "prompt slider actions";
+}
+.edit-stage .img-i2i-dialog-title { grid-area: title; }
+.edit-stage .img-i2i-dialog-prompt { grid-area: prompt; min-height: 0; height: 100%; resize: none; }
+.edit-stage .img-i2i-dialog-denoise-row { grid-area: slider; }
+.edit-stage .img-i2i-dialog-actions { grid-area: actions; flex-wrap: wrap; max-width: 330px; }
+
+/* Editors keep their own layer but take the stage's box; the image under them shows
+   through until their own copy has painted. */
+.edit-mode #mask-editor-overlay, .edit-mode .crop-editor {
+  background: linear-gradient(transparent var(--edit-top), #0b0c0f 0);
+}
+.edit-mode #mask-editor-overlay {
+  justify-content: center; gap: 8px; padding-top: var(--edit-top);
+}
+.edit-mode .crop-editor-canvas { flex: 0 0 var(--edit-top); width: 100%; background: #0b0c0f; }
+.edit-mode .crop-editor-header { order: 1; border: 0; }
+.edit-mode .crop-editor-footer { order: 2; border: 0; padding-top: 0; }
+
+/* Dock: chat messages posted while editing, growing up from the strip. */
+.edit-dock {
+  position: fixed; z-index: 320; right: 12px; bottom: 10px;
+  width: min(440px, calc(100vw - 24px)); max-height: 45vh; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.edit-dock .message { max-width: 100%; }
+.edit-dock .message.bot { align-self: stretch; }
+.edit-dock .bubble { flex: 1; min-width: 0; }
+.edit-dock .avatar, .edit-dock .message.user, .edit-dock .img-wrap button,
+.edit-dock .message.bot:not(:has(.cancel-btn, textarea, .img-wrap)):not(:nth-last-child(1 of .message.bot)) { display: none; }
+.edit-dock .img-wrap { max-width: 150px; }
+body.edit-mode:has(.edit-stage .img-i2i-dialog) .edit-dock { visibility: hidden; }
+
+@media (max-width: 760px) {
+  body.edit-mode { --edit-strip: 240px; --edit-chrome-w: 12px; }
+  .edit-stage .ba-actions, .edit-stage .fs-container, .edit-stage .img-i2i-dialog { height: calc(var(--edit-strip) - 46px); }
+  .edit-dock { bottom: 50px; }
+  .edit-chrome { top: auto; bottom: 4px; left: 8px; width: auto; height: auto; }
+  .edit-stage .img-i2i-dialog-card {
+    grid-template: auto minmax(0, 1fr) auto auto / 1fr;
+    grid-template-areas: "title" "prompt" "slider" "actions";
+  }
+  .edit-stage .img-i2i-dialog-label { display: none; }
+  .edit-stage .img-i2i-dialog-actions { max-width: none; }
+}

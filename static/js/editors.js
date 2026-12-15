@@ -647,6 +647,8 @@ export function buildComparisonSlider(oldUrl, newUrl, onAccept, onReject, onComp
   };
   let dragging = false;
   slider.addEventListener('pointerdown', e => {
+    // Capturing a right-click would take its contextmenu event from the image.
+    if (e.button !== 0) return;
     dragging = true;
     slider.setPointerCapture(e.pointerId);
     setPos(posFromEvent(e));
@@ -747,6 +749,7 @@ export function buildComparisonSlider(oldUrl, newUrl, onAccept, onReject, onComp
 
     let mDragging = false;
     modalSlider.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
       mDragging = true;
       modalSlider.setPointerCapture(e.pointerId);
       const rect = modalSlider.getBoundingClientRect();
@@ -900,19 +903,11 @@ export function openCropEditor(imageUrl) {
     // DOM
     // -----------------------------------------------------------------------
     const overlay = document.createElement('div');
-    overlay.style.cssText = `
-      position:fixed;inset:0;z-index:1000;
-      background:rgba(0,0,0,0.88);
-      display:flex;flex-direction:column;
-      font-family:inherit;
-    `;
+    overlay.className = 'crop-editor';
 
     // Header
     const header = document.createElement('div');
-    header.style.cssText = `
-      display:flex;align-items:center;gap:6px;flex-wrap:wrap;
-      padding:10px 14px 8px;border-bottom:1px solid var(--g-900);flex-shrink:0;
-    `;
+    header.className = 'crop-editor-header';
 
     const presetBtns = [];
     PRESETS.forEach(p => {
@@ -952,15 +947,12 @@ export function openCropEditor(imageUrl) {
 
     // Canvas
     const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'flex:1;min-height:0;cursor:crosshair;touch-action:none;';
+    canvas.className = 'crop-editor-canvas';
     const ctx = canvas.getContext('2d');
 
     // Footer
     const footer = document.createElement('div');
-    footer.style.cssText = `
-      display:flex;justify-content:flex-end;gap:10px;
-      padding:10px 14px;border-top:1px solid var(--g-900);flex-shrink:0;
-    `;
+    footer.className = 'crop-editor-footer';
     const cancelBtn = document.createElement('button');
     cancelBtn.textContent = 'Cancel';
     cancelBtn.style.cssText = `
@@ -1377,6 +1369,7 @@ export function buildFaceSuperTiles(originalUrl, resultUrls, { onPick, onKeepOri
     const tile = document.createElement('div');
     tile.className = 'fs-tile';
     tile.title = `Keep variation ${i + 1}`;
+    tile.dataset.url = url;
     const canvas = document.createElement('canvas');
     tile.appendChild(canvas);
     const badge = document.createElement('div');
@@ -1391,6 +1384,7 @@ export function buildFaceSuperTiles(originalUrl, resultUrls, { onPick, onKeepOri
     pick.className = 'fs-pick';
     pick.textContent = String(i + 1);
     pick.title = `Keep variation ${i + 1}`;
+    pick.dataset.url = url;
     pick.addEventListener('click', () => commit(c => onPick(url, c)));
     picks.appendChild(pick);
   });

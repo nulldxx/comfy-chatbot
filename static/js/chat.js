@@ -23,6 +23,7 @@ import {
   addRunHeader, attachSequenceRunStream, detachActiveSequenceRun, isLiveRunKind,
   reattachLiveSequenceRun,
 } from './sequence_stream.js';
+import { closeEditStage, handleEditKey, isEditStageOpen, showInEditStage } from './edit_stage.js';
 import { applyProgressTick } from './progress.js';
 import { makeCommandHandler } from './commands.js';
 import { initSidebar } from './sidebar.js';
@@ -199,6 +200,7 @@ inputEl.addEventListener('input', () => {
 // ---------------------------------------------------------------------------
 
 document.addEventListener('keydown', e => {
+  if (isEditStageOpen()) { handleEditKey(e); return; }
   // While fullscreen, arrows browse the lightbox's collection, Delete removes
   // the image on screen and Escape closes it; swallow these so the slideshow
   // controller doesn't also react.
@@ -277,6 +279,11 @@ sendBtn.addEventListener('click', sendMessage);
 document.addEventListener('click', e => {
   if (e.target.tagName === 'IMG' && e.target.closest('.bubble')
       && !e.target.closest('.slideshow') && !e.target.closest('.review-grid')) {
+    // /edit is already showing the image; a thumbnail in its dock switches to that one.
+    if (isEditStageOpen()) {
+      if (e.target.closest('.edit-dock')) showInEditStage(e.target.getAttribute('src'));
+      return;
+    }
     // Inline session image: browse the session collection. (Review-grid thumbs
     // handle their own open in grids.js so they browse that grid's list.)
     openLightbox(e.target.src, state.sessionImages);
@@ -1042,6 +1049,7 @@ function doRecordSave() {
 }
 
 function restoreSession(data) {
+  closeEditStage();
   // If this tab is currently watching a sequence run (started here, or a prior
   // reattach), detach from it before wiping the chat/state below — otherwise its
   // SSE handler keeps firing into the session we're about to load into.
@@ -1387,7 +1395,11 @@ function runBatchJob(steps) {
 // ---------------------------------------------------------------------------
 
 function runGeneration(raw, label, workflowOverride, opts = {}) {
-  return new Promise(resolve => {
+  return new Promise(settle => {
+  const resolve = ok => {
+    if (inPlaceWrap) inPlaceWrap.classList.remove('job-running');
+    settle(ok);
+  };
   const face = opts.face || null;
   const faceMulti = opts.faceMulti || null;
   const upscale = opts.upscale || null;
@@ -1434,7 +1446,10 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
 
   const startTime = Date.now();
 
-  if (inPlaceWrap && inPlaceWrap.parentNode) {
+  // Marks the media this job will replace: /edit stays on it until the job settles.
+  if (inPlaceWrap) inPlaceWrap.classList.add('job-running');
+  // In /edit the progress stays in the dock, where addMessage put it.
+  if (inPlaceWrap && inPlaceWrap.parentNode && !isEditStageOpen()) {
     const srcMessage = inPlaceWrap.closest('.message');
     if (srcMessage) srcMessage.after(botBubble.parentElement);
     inPlaceWrap.scrollIntoView({ block: 'center' });

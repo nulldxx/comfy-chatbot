@@ -5,6 +5,7 @@ import {
 } from '../utils.js';
 import { state } from '../state.js';
 import { addMessage, scrollBottom } from '../dom.js';
+import { openEditStage } from '../edit_stage.js';
 import { fetchWorkflowVariants } from './workflow_picker.js';
 import { api } from '../api.js';
 
@@ -23,6 +24,18 @@ function runFaceDetailBatch(images, deps) {
 }
 
 export const imagesCommands = [
+  {
+    name: '/edit',
+    usage: '/edit',
+    summary: 'edit this session\'s images full screen',
+    args: '',
+    help: 'open the newest image of this session full screen, with the same edit buttons and right-click menu as in the chat; masks, comparisons and progress all stay full screen',
+    notes: '← older &nbsp;·&nbsp; → newer &nbsp;·&nbsp; Del deletes &nbsp;·&nbsp; Esc closes &nbsp;·&nbsp; the arrows wait while a job or comparison is open &nbsp;·&nbsp; videos are skipped',
+    run({ raw }) {
+      addMessage('user', escapeHtml(raw), raw);
+      if (!openEditStage()) addMessage('bot', 'No images in this session yet — generate some first!');
+    },
+  },
   {
     name: '/i2i-replacement',
     usage: '/i2i-replacement <from> <to>',
