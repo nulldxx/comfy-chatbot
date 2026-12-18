@@ -812,6 +812,54 @@ export function parseVideoSettingsArgs(tokens, current = {}) {
   return { settings, lock, steps };
 }
 
+// /image-settings flags: the same shape as /video-settings, over its two values.
+// `current` is `{resolution, steps}`; resolution null = workflow default, as is steps
+// null. -reset is the panel's Reset: 1365x768 and the workflow's steps.
+export const IMAGE_SETTINGS_RESET = { width: 1365, height: 768 };
+export const IMAGE_SETTINGS_LIMITS = { min: 64, max: 8192 };
+export const IMAGE_SETTINGS_USAGE = '/image-settings [-size WxH|default] [-steps n|default] [-reset]';
+
+export function parseImageSettingsArgs(tokens, current = {}) {
+  const fail = error => ({ error });
+  const reset = tokens.some(t => String(t).toLowerCase() === '-reset');
+  let resolution = reset ? { ...IMAGE_SETTINGS_RESET }
+    : (current.resolution ? { ...current.resolution } : null);
+  let steps = reset || current.steps == null ? null : current.steps;
+  const dim = v => Math.min(IMAGE_SETTINGS_LIMITS.max, Math.max(IMAGE_SETTINGS_LIMITS.min, v));
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = String(tokens[i]);
+    if (!tok.startsWith('-') || tok.length < 2) return fail(`expected a flag, got "${tok}"`);
+    const name = tok.slice(1).toLowerCase();
+    if (name === 'reset') continue;
+    if (i + 1 >= tokens.length) return fail(`${tok} needs a value`);
+    const raw = String(tokens[++i]);
+    const val = raw.toLowerCase();
+    if (name === 'steps') {
+      if (val === 'default') { steps = null; continue; }
+      const n = Number(val);
+      if (!/^\d+$/.test(val) || n < 1 || n > 200) return fail(`-steps must be 1–200 or "default", got "${raw}"`);
+      steps = n;
+    } else if (name === 'size') {
+      if (val === 'default') { resolution = null; continue; }
+      const m = /^(\d+)x(\d+)$/.exec(val);
+      if (!m) return fail(`-size must be WIDTHxHEIGHT (e.g. 1365x768) or "default", got "${raw}"`);
+      resolution = { width: dim(Number(m[1])), height: dim(Number(m[2])) };
+    } else {
+      return fail(`unknown flag ${tok}`);
+    }
+  }
+  return { resolution, steps };
+}
+
+export function imageSettingsCommandLine(resolution, steps) {
+  return [
+    '/image-settings',
+    '-size', resolution ? `${resolution.width}x${resolution.height}` : 'default',
+    '-steps', steps == null ? 'default' : steps,
+  ].join(' ');
+}
+
 // The full state as a /video-settings line. Optimisations are written as they go on the
 // wire (videoOptsPayload), so a losing stacked accelerator reads "off".
 export function videoSettingsCommandLine(settings, lock, steps) {

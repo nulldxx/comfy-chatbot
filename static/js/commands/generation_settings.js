@@ -4,7 +4,8 @@ import { addMessage, scrollBottom } from '../dom.js';
 import {
   escapeHtml, activeAccelerator, VIDEO_OPTIMIZATIONS, BASE_VIDEO_STEPS, fmtDuration, clampVideo,
   recomputeVideo, VIDEO_LIMITS, DEFAULT_VIDEO_SETTINGS, parseVideoSettingsArgs,
-  videoSettingsCommandLine, VIDEO_SETTINGS_USAGE,
+  videoSettingsCommandLine, VIDEO_SETTINGS_USAGE, parseImageSettingsArgs,
+  imageSettingsCommandLine, IMAGE_SETTINGS_USAGE, IMAGE_SETTINGS_RESET,
 } from '../utils.js';
 import { copyText } from '../mediamenu.js';
 import { state, RESOLUTION_PRESETS, DEFAULT_DENOISE, VIDEO_RESOLUTION_PRESETS } from '../state.js';
@@ -21,8 +22,25 @@ function reportVideoSettings() {
   addMessage('bot', off.length
     ? `Optimisations bypassed: <strong style="color:var(--neon)">${off.map(o => escapeHtml(o.label)).join(', ')}</strong>`
     : `All <strong style="color:var(--neon)">${VIDEO_OPTIMIZATIONS.length}</strong> optimisations on <span style="color:var(--g-700)">— fast preview quality</span>`);
-  const line = videoSettingsCommandLine(vs, state.videoLock, state.currentVideoSteps);
-  const bubble = addMessage('bot', `Macro: <code class="video-settings-line">${escapeHtml(line)}</code> `)
+  postMacroLine(videoSettingsCommandLine(vs, state.videoLock, state.currentVideoSteps));
+}
+
+// Post the image settings summary and the same state as a replayable command line.
+function reportImageSettings() {
+  const res = state.currentResolution;
+  const resTxt = res
+    ? `<strong style="color:var(--neon)">${res.width}×${res.height}</strong>`
+    : '<span style="color:var(--g-700)">workflow default</span>';
+  const stepsTxt = state.currentGenerationSteps !== null
+    ? `<strong style="color:var(--neon)">${state.currentGenerationSteps}</strong>`
+    : '<span style="color:var(--g-700)">workflow default</span>';
+  addMessage('bot', `Image settings set — Resolution ${resTxt} · Steps ${stepsTxt}`);
+  postMacroLine(imageSettingsCommandLine(res, state.currentGenerationSteps));
+}
+
+// "Macro: <line> 📋" — the settings just applied, as a command a macro can replay.
+function postMacroLine(line) {
+  const bubble = addMessage('bot', `Macro: <code class="settings-line">${escapeHtml(line)}</code> `)
     .parentElement.querySelector('.bubble');
   const copyBtn = document.createElement('button');
   copyBtn.textContent = '📋';
@@ -37,14 +55,28 @@ function reportVideoSettings() {
 export const generationSettingsCommands = [
   {
     name: '/image-settings',
-    usage: '/image-settings',
-    summary: 'set image resolution & generation steps (presets, flip, use workflow default)',
+    usage: '/image-settings [-flag value …]',
+    summary: 'set image resolution & generation steps (panel, or flags)',
     args: '',
-    help: 'set resolution &amp; generation steps for image generation',
-    notes: 'resolution presets: ipad, hd, fhd, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; tick <em>Use workflow default</em> to ignore the override &nbsp;·&nbsp; steps does not affect face-detail, upscale, image2image or image2video',
-    run({ raw }) {
+    help: 'set resolution &amp; generation steps for image generation — with no arguments opens a panel; with flags (e.g. <code>/image-settings -steps 30</code>) changes just those values, no panel, so macros can use it',
+    notes: 'resolution presets: ipad, hd, fhd, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; tick <em>Use workflow default</em> to ignore the override &nbsp;·&nbsp; steps does not affect face-detail, upscale, image2image or image2video &nbsp;·&nbsp; <strong>flags</strong>: <code>-size WxH|default</code> (64–8192), <code>-steps n|default</code> (1–200), <code>-reset</code> (the panel&rsquo;s Reset: 1365×768, workflow-default steps, then the other flags) &nbsp;·&nbsp; a bad flag changes nothing &nbsp;·&nbsp; Apply (or a flag run) prints the full state as an <code>/image-settings</code> line with 📋, ready to paste into a macro',
+    run({ raw, parts }) {
       addMessage('user', escapeHtml(raw), raw);
-      const DEFAULT_RES = { width: 1365, height: 768 };
+      // With flags, change just those values and skip the panel (usable from a macro).
+      if (parts.length > 1) {
+        const res = parseImageSettingsArgs(parts.slice(1), {
+          resolution: state.currentResolution, steps: state.currentGenerationSteps,
+        });
+        if (res.error) {
+          addMessage('bot', `<span style="color:var(--danger)">⚠ ${escapeHtml(res.error)} — nothing changed.</span><br>Usage: <code>${escapeHtml(IMAGE_SETTINGS_USAGE)}</code>`);
+          return;
+        }
+        state.currentResolution = res.resolution;
+        state.currentGenerationSteps = res.steps;
+        reportImageSettings();
+        return;
+      }
+      const DEFAULT_RES = IMAGE_SETTINGS_RESET;
       const work = {
         width:  state.currentResolution ? state.currentResolution.width  : DEFAULT_RES.width,
         height: state.currentResolution ? state.currentResolution.height : DEFAULT_RES.height,
@@ -188,14 +220,7 @@ export const generationSettingsCommands = [
       applyBtn.addEventListener('click', () => {
         state.currentResolution = work.useDefaultRes ? null : { width: work.width, height: work.height };
         state.currentGenerationSteps = work.useDefaultSteps ? null : work.steps;
-        const resTxt = state.currentResolution
-          ? `<strong style="color:var(--neon)">${state.currentResolution.width}×${state.currentResolution.height}</strong>`
-          : '<span style="color:var(--g-700)">workflow default</span>';
-        const stepsTxt = state.currentGenerationSteps !== null
-          ? `<strong style="color:var(--neon)">${state.currentGenerationSteps}</strong>`
-          : '<span style="color:var(--g-700)">workflow default</span>';
-        addMessage('bot', `Image settings set — Resolution ${resTxt} · Steps ${stepsTxt}`);
-        scrollBottom();
+        reportImageSettings();
       });
       resetBtn.addEventListener('click', () => {
         work.width = DEFAULT_RES.width; work.height = DEFAULT_RES.height;

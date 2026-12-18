@@ -14,7 +14,8 @@ import { escapeHtml, fuzzyScore, expandAliases, applyReplacements, upsertReplace
          FACE_MULTI_DEFAULT_MARGIN, FACE_MULTI_COLOURS,
          CHARACTER_SHEET_PANELS, defaultCharacterSheetPrompts, normalizeCharacterSheet,
          characterSheetPanelsPayload, parseVideoSettingsArgs, videoSettingsCommandLine,
-         VIDEO_SETTINGS_USAGE, explicitWorkflowName } from '../../static/js/utils.js';
+         VIDEO_SETTINGS_USAGE, explicitWorkflowName, parseImageSettingsArgs, imageSettingsCommandLine,
+         IMAGE_SETTINGS_RESET } from '../../static/js/utils.js';
 
 // ---------------------------------------------------------------------------
 // computeDiffBox — locates the changed (face) region for the super tile picker
@@ -1629,5 +1630,48 @@ describe('explicitWorkflowName', () => {
     expect(explicitWorkflowName('flux', [])).toBe('flux');
     expect(explicitWorkflowName('flux', ['only'])).toBe('flux');
     expect(explicitWorkflowName('flux', undefined)).toBe('flux');
+  });
+});
+
+describe('parseImageSettingsArgs / imageSettingsCommandLine', () => {
+  const parse = (line, cur = { resolution: { width: 1024, height: 1024 }, steps: 25 }) =>
+    parseImageSettingsArgs(line.split(/\s+/).filter(Boolean), cur);
+
+  test('-steps changes only the steps', () => {
+    expect(parse('-steps 30')).toEqual({ resolution: { width: 1024, height: 1024 }, steps: 30 });
+  });
+
+  test('"default" clears either override', () => {
+    expect(parse('-size default -steps DEFAULT')).toEqual({ resolution: null, steps: null });
+  });
+
+  test('-size is range-clamped', () => {
+    expect(parse('-size 10x9000').resolution).toEqual({ width: 64, height: 8192 });
+  });
+
+  test('-reset is the panel Reset, then the other flags', () => {
+    expect(parse('-reset')).toEqual({ resolution: IMAGE_SETTINGS_RESET, steps: null });
+    expect(parse('-steps 12 -reset')).toEqual({ resolution: IMAGE_SETTINGS_RESET, steps: 12 });
+  });
+
+  test.each([
+    ['-bogus 1', /unknown flag/], ['-steps', /needs a value/], ['-steps 0', /-steps/],
+    ['-size 1024', /-size/], ['size 1x1', /expected a flag/],
+  ])('%s is an error and changes nothing', (line, re) => {
+    const cur = { resolution: { width: 1024, height: 1024 }, steps: 25 };
+    const before = JSON.stringify(cur);
+    expect(parse(line, cur).error).toMatch(re);
+    expect(JSON.stringify(cur)).toBe(before);
+  });
+
+  test.each([
+    [{ width: 1365, height: 768 }, 30],
+    [null, null],
+    [null, 8],
+  ])('round-trips (%#)', (resolution, steps) => {
+    const line = imageSettingsCommandLine(resolution, steps);
+    expect(line.startsWith('/image-settings ')).toBe(true);
+    const res = parseImageSettingsArgs(line.split(' ').slice(1), { resolution: { width: 640, height: 640 }, steps: 99 });
+    expect(res).toEqual({ resolution, steps });
   });
 });

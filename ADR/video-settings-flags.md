@@ -34,5 +34,12 @@ settings such as the sampler steps override.
   (`copyText`), so a macro step is idempotent whatever came before. Optimisations are
   written as `videoOptsPayload` sends them, so a losing stacked accelerator reads off.
 
+## `/image-settings`
+Made consistent with the above: `-size WxH|default` (range-clamped 64–8192, as in the
+panel), `-steps n|default` (1–200) and `-reset`, which is the panel's Reset (1365x768,
+workflow-default steps) followed by the other flags. `default` maps to the `null` that
+"Use workflow default" stores. The same all-or-nothing errors apply, and both commands
+print through one `postMacroLine` helper.
+
 ## Not covered
 No server, session or settings-table changes were needed.

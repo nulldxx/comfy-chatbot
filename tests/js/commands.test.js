@@ -187,3 +187,30 @@ describe('/video-settings flags', () => {
     expect(lastReply()).not.toContain('Macro:');
   });
 });
+
+describe('/image-settings flags', () => {
+  beforeEach(() => {
+    state.currentResolution = null;
+    state.currentGenerationSteps = null;
+  });
+
+  test('a flag changes just that value, with no panel, and prints the macro line', () => {
+    makeHandler().handleSlashCommand('/image-settings -steps 30');
+    expect(state.currentGenerationSteps).toBe(30);
+    expect(state.currentResolution).toBeNull();
+    expect(transcript().map(([, h]) => h).join('\n')).not.toContain('Apply');
+    expect(lastReply()).toContain('/image-settings -size default -steps 30');
+  });
+
+  test('a bad flag changes nothing', () => {
+    makeHandler().handleSlashCommand('/image-settings -size 800x600 -nope 1');
+    expect(state.currentResolution).toBeNull();
+    expect(lastReply()).toContain('nothing changed');
+  });
+
+  test('with no flags it still opens the panel', () => {
+    makeHandler().handleSlashCommand('/image-settings');
+    expect(lastReply()).toContain('Image settings');
+    expect(lastReply()).not.toContain('Macro:');
+  });
+});

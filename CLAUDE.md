@@ -1261,6 +1261,9 @@ adds the `LoadImage → resize → first_frame` sub-chain to T2V's graph.
   Accelerators couple to steps as the panel's checkboxes do; an explicit `-steps` wins.
   Apply and flag runs both print the **full** state as a replayable line with 📋.
   A new optimisation needs no extra wiring: its flag comes from `VIDEO_OPTIMIZATIONS`.
+  `/image-settings` works the same way (`-size WxH|default`, `-steps n|default`,
+  `-reset`; `parseImageSettingsArgs`/`imageSettingsCommandLine`), and both print the
+  line through `postMacroLine` in `commands/generation_settings.js`.
 - **Known gap**: on a fresh session where `/video-settings` has never been opened,
   `currentVideoSteps` is `null` while an accelerator is on, so the first run loads that
   LoRA at the template's 20 steps — slower than intended, not broken. Opening the panel
