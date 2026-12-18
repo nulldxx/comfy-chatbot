@@ -9,7 +9,8 @@ const { registry } = await import('../../static/js/commands/index.js');
 const { createRegistry } = await import('../../static/js/commands/registry.js');
 const { SETTINGS_MENU } = await import('../../static/js/commands/session.js');
 const { SLASH_COMMANDS } = await import('../../static/js/autocomplete.js');
-const { escapeHtml } = await import('../../static/js/utils.js');
+const await_utils = await import('../../static/js/utils.js');
+const { escapeHtml } = await_utils;
 
 // What each chat bubble says, in order, as [role, html].
 const transcript = () => messagesEl.children.map(wrap => [
@@ -152,5 +153,37 @@ describe('echoing the input', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('/video-settings flags', () => {
+  const { DEFAULT_VIDEO_SETTINGS } = await_utils;
+  beforeEach(() => {
+    state.currentVideoSettings = { ...DEFAULT_VIDEO_SETTINGS };
+    state.videoLock = 'fps';
+    state.currentVideoSteps = 8;
+  });
+
+  test('a flag changes just that value, with no panel, and prints the macro line', () => {
+    makeHandler().handleSlashCommand('/video-settings -steps 25');
+    expect(state.currentVideoSteps).toBe(25);
+    expect(state.currentVideoSettings).toEqual(DEFAULT_VIDEO_SETTINGS);
+    const html = transcript().map(([, h]) => h).join('\n');
+    expect(html).not.toContain('Apply');
+    expect(lastReply()).toContain('Macro:');
+    expect(lastReply()).toContain('-steps 25');
+  });
+
+  test('a bad flag changes nothing', () => {
+    makeHandler().handleSlashCommand('/video-settings -steps 25 -bogus on');
+    expect(state.currentVideoSteps).toBe(8);
+    expect(lastReply()).toContain('unknown flag -bogus');
+    expect(lastReply()).toContain('nothing changed');
+  });
+
+  test('with no flags it still opens the panel', () => {
+    makeHandler().handleSlashCommand('/video-settings');
+    expect(lastReply()).toContain('Video settings');
+    expect(lastReply()).not.toContain('Macro:');
   });
 });

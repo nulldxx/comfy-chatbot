@@ -699,6 +699,128 @@ export function recomputeVideo(s, lock, edited) {
   derive(edited);
 }
 
+// ---------------------------------------------------------------------------
+// /video-settings command-line flags. `parseVideoSettingsArgs` applies flags to a
+// copy of the current settings; `videoSettingsCommandLine` writes the full state back
+// out as flags, so the panel's Apply can print a line a macro can replay exactly.
+
+export const VIDEO_SETTINGS_USAGE = '/video-settings [-steps n|default] [-duration s] [-frames n] [-fps n] ' +
+  '[-lock duration|frames|fps] [-size WxH] [-audio on|off] [-reset] ' +
+  `[${VIDEO_OPTIMIZATIONS.map(o => `-${o.key}`).join(' ')} on|off]`;
+
+const VIDEO_BOOL_WORDS = {
+  on: true, true: true, yes: true, 1: true,
+  off: false, false: false, no: false, 0: false,
+};
+const VIDEO_TIMING_KEYS = ['duration', 'frames', 'fps'];
+
+// `tokens` are the words after the command; `current` is `{settings, lock, steps}`
+// (steps null = workflow default). Returns the new `{settings, lock, steps}`, or
+// `{error}` with nothing applied. Accelerators behave as the panel's checkboxes do:
+// switching one on switches off those of a different step count, and steps follow the
+// accelerator in force — unless -steps is given, which always wins.
+export function parseVideoSettingsArgs(tokens, current = {}) {
+  const fail = error => ({ error });
+  const lowered = tokens.map(t => String(t).toLowerCase());
+  const reset = lowered.includes('-reset');
+  const settings = { ...(reset ? DEFAULT_VIDEO_SETTINGS : (current.settings || DEFAULT_VIDEO_SETTINGS)) };
+  let lock = reset ? 'fps' : (current.lock || 'fps');
+  let steps = current.steps == null ? null : current.steps;
+  let explicitSteps;               // undefined = -steps not given
+  let accelTouched = reset;
+  const timing = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = String(tokens[i]);
+    if (!tok.startsWith('-') || tok.length < 2) return fail(`expected a flag, got "${tok}"`);
+    const name = tok.slice(1).toLowerCase();
+    if (name === 'reset') continue;
+    if (i + 1 >= tokens.length) return fail(`${tok} needs a value`);
+    const raw = String(tokens[++i]);
+    const val = raw.toLowerCase();
+    const bool = () => (val in VIDEO_BOOL_WORDS ? VIDEO_BOOL_WORDS[val] : undefined);
+
+    if (name === 'steps') {
+      if (val === 'default') { explicitSteps = null; continue; }
+      const n = Number(val);
+      if (!/^\d+$/.test(val) || n < 1 || n > 200) return fail(`-steps must be 1–200 or "default", got "${raw}"`);
+      explicitSteps = n;
+    } else if (VIDEO_TIMING_KEYS.includes(name)) {
+      const n = Number(val);
+      if (val === '' || !Number.isFinite(n)) return fail(`-${name} must be a number, got "${raw}"`);
+      timing.push([name, n]);
+    } else if (name === 'lock') {
+      if (!VIDEO_TIMING_KEYS.includes(val)) return fail(`-lock must be duration, frames or fps, got "${raw}"`);
+      lock = val;
+    } else if (name === 'size') {
+      const m = /^(\d+)x(\d+)$/.exec(val);
+      if (!m) return fail(`-size must be WIDTHxHEIGHT, e.g. 960x540, got "${raw}"`);
+      // Range-clamped but not snapped to 16: an explicit size is taken as written, and
+      // the default 960x540 must round-trip (clampVideo would make it 544).
+      const dim = (key, v) => Math.min(VIDEO_LIMITS[key].max, Math.max(VIDEO_LIMITS[key].min, v));
+      settings.width = dim('width', Number(m[1]));
+      settings.height = dim('height', Number(m[2]));
+    } else if (name === 'audio') {
+      if (bool() === undefined) return fail(`-audio must be on or off, got "${raw}"`);
+      settings.audio = bool();
+    } else {
+      const opt = VIDEO_OPTIMIZATIONS.find(o => o.key === name);
+      if (!opt) return fail(`unknown flag ${tok}`);
+      const on = bool();
+      if (on === undefined) return fail(`${tok} must be on or off, got "${raw}"`);
+      settings[opt.stateKey] = on;
+      if (opt.steps) {
+        accelTouched = true;
+        if (on) {
+          VIDEO_OPTIMIZATIONS.forEach(o => {
+            if (o.steps && o.steps !== opt.steps) settings[o.stateKey] = false;
+          });
+        }
+      }
+    }
+  }
+
+  // All three given: take them as written (that is what the printed line does, and it
+  // must round-trip without rounding through duration). Otherwise each edit re-derives
+  // the third value as the panel does. Editing the locked value itself holds fps — or
+  // duration, when fps is the one edited — since the panel never allows that edit.
+  if (new Set(timing.map(([k]) => k)).size === 3) {
+    timing.forEach(([k, v]) => { settings[k] = clampVideo(k, v); });
+  } else {
+    timing.forEach(([k, v]) => {
+      settings[k] = clampVideo(k, v);
+      const hold = k !== lock ? lock : (k === 'fps' ? 'duration' : 'fps');
+      recomputeVideo(settings, hold, k);
+    });
+  }
+
+  if (explicitSteps !== undefined) {
+    steps = explicitSteps;
+  } else if (accelTouched) {
+    const accel = activeAccelerator(settings);
+    steps = accel ? accel.steps : null;
+  }
+  return { settings, lock, steps };
+}
+
+// The full state as a /video-settings line. Optimisations are written as they go on the
+// wire (videoOptsPayload), so a losing stacked accelerator reads "off".
+export function videoSettingsCommandLine(settings, lock, steps) {
+  const s = settings || DEFAULT_VIDEO_SETTINGS;
+  const onOff = v => (v ? 'on' : 'off');
+  const parts = [
+    '/video-settings',
+    '-duration', fmtDuration(s.duration), '-frames', s.frames, '-fps', s.fps,
+    '-lock', lock || 'fps',
+    '-size', `${s.width}x${s.height}`,
+    '-audio', onOff(s.audio !== false),
+    '-steps', steps == null ? 'default' : steps,
+  ];
+  const payload = videoOptsPayload(s);
+  VIDEO_OPTIMIZATIONS.forEach(o => parts.push(`-${o.key}`, onOff(payload[o.key])));
+  return parts.join(' ');
+}
+
 // Find the bounding box of pixels that differ between two same-size RGBA images
 // — used by the face-detail-super tile picker to locate the face a detailer
 // changed, by diffing a result against the original. `a` and `b` are RGBA byte

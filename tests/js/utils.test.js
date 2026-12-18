@@ -13,7 +13,8 @@ import { escapeHtml, fuzzyScore, expandAliases, applyReplacements, upsertReplace
          faceMultiPayload, normalizeFaceMultiPrompts, clampFaceMultiMargin,
          FACE_MULTI_DEFAULT_MARGIN, FACE_MULTI_COLOURS,
          CHARACTER_SHEET_PANELS, defaultCharacterSheetPrompts, normalizeCharacterSheet,
-         characterSheetPanelsPayload } from '../../static/js/utils.js';
+         characterSheetPanelsPayload, parseVideoSettingsArgs, videoSettingsCommandLine,
+         VIDEO_SETTINGS_USAGE } from '../../static/js/utils.js';
 
 // ---------------------------------------------------------------------------
 // computeDiffBox — locates the changed (face) region for the super tile picker
@@ -1464,5 +1465,155 @@ describe('character sheet', () => {
     expect(all[1]).toEqual({ key: 'front', prompt: 'trimmed', cached: '/images/f.png' });
     expect(all[0].cached).toBeUndefined();
     expect(characterSheetPanelsPayload(s, ['front'], false)).toEqual([{ key: 'front', prompt: 'trimmed' }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// parseVideoSettingsArgs / videoSettingsCommandLine — /video-settings flags
+// ---------------------------------------------------------------------------
+
+describe('parseVideoSettingsArgs', () => {
+  const base = () => ({ settings: { ...DEFAULT_VIDEO_SETTINGS }, lock: 'fps', steps: 8 });
+  const parse = (line, cur = base()) => parseVideoSettingsArgs(line.split(/\s+/).filter(Boolean), cur);
+
+  test('-steps sets the override and leaves everything else alone', () => {
+    const cur = base();
+    const res = parse('-steps 25', cur);
+    expect(res).toEqual({ settings: cur.settings, lock: 'fps', steps: 25 });
+  });
+
+  test('-steps default clears the override', () => {
+    expect(parse('-steps default').steps).toBeNull();
+  });
+
+  test('flag names and values are case-insensitive', () => {
+    const res = parse('-AUDIO Off -Sage ON');
+    expect(res.settings.audio).toBe(false);
+    expect(res.settings.optSage).toBe(true);
+  });
+
+  test('on/off accepts the usual boolean words', () => {
+    ['on', 'true', 'yes', '1'].forEach(v => expect(parse(`-cache ${v}`).settings.optCache).toBe(true));
+    ['off', 'false', 'no', '0'].forEach(v => expect(parse(`-cache ${v}`).settings.optCache).toBe(false));
+  });
+
+  test('-size is range-clamped but taken as written otherwise', () => {
+    const res = parse('-size 1281x5000');
+    expect(res.settings.width).toBe(1281);
+    expect(res.settings.height).toBe(2048);
+  });
+
+  test('one timing value re-derives the third against the lock', () => {
+    // lock fps 25, duration 5 -> 10: frames follow.
+    const res = parse('-duration 10');
+    expect(res.settings).toMatchObject({ duration: 10, fps: 25, frames: 250 });
+  });
+
+  test('-lock applies before the timing values, wherever it is written', () => {
+    const res = parse('-fps 50 -lock frames');
+    expect(res.lock).toBe('frames');
+    expect(res.settings).toMatchObject({ frames: 125, fps: 50, duration: 2.5 });
+  });
+
+  test('editing the locked value holds fps (or duration, for fps) instead of doing nothing', () => {
+    expect(parse('-fps 50').settings).toMatchObject({ fps: 50, duration: 5, frames: 250 });
+    const cur = { ...base(), lock: 'frames' };
+    expect(parse('-frames 50', cur).settings).toMatchObject({ frames: 50, fps: 25, duration: 2 });
+  });
+
+  test('all three timing values are taken exactly as given', () => {
+    const res = parse('-duration 4.8 -frames 121 -fps 25');
+    expect(res.settings).toMatchObject({ duration: 4.8, frames: 121, fps: 25 });
+  });
+
+  test('switching an accelerator on switches off other step counts and sets its steps', () => {
+    const res = parse('-turbo on');
+    expect(res.settings.optTurbo).toBe(true);
+    expect(res.settings.optAccel8Fl).toBe(false);
+    expect(res.steps).toBe(4);
+  });
+
+  test('switching the last accelerator off returns steps to the workflow default', () => {
+    expect(parse('-accel8fl off').steps).toBeNull();
+  });
+
+  test('an explicit -steps wins over the accelerator, wherever it is written', () => {
+    expect(parse('-steps 12 -turbo on').steps).toBe(12);
+    expect(parse('-turbo on -steps 12').steps).toBe(12);
+  });
+
+  test('-reset starts from the defaults, then applies the other flags', () => {
+    const cur = { settings: { ...DEFAULT_VIDEO_SETTINGS, fps: 12, audio: false }, lock: 'frames', steps: 30 };
+    const res = parse('-sage on -reset', cur);
+    expect(res.settings).toEqual({ ...DEFAULT_VIDEO_SETTINGS, optSage: true });
+    expect(res.lock).toBe('fps');
+    expect(res.steps).toBe(8);
+  });
+
+  test.each([
+    ['-bogus on', /unknown flag -bogus/],
+    ['-steps', /needs a value/],
+    ['-steps 0', /-steps/],
+    ['-steps 201', /-steps/],
+    ['-steps 2.5', /-steps/],
+    ['-fps fast', /-fps must be a number/],
+    ['-lock width', /-lock/],
+    ['-size 960', /-size/],
+    ['-audio maybe', /-audio/],
+    ['-sage maybe', /-sage/],
+    ['steps 25', /expected a flag/],
+  ])('%s is an error', (line, re) => {
+    const cur = base();
+    const before = JSON.stringify(cur);
+    const res = parse(line, cur);
+    expect(res.error).toMatch(re);
+    expect(JSON.stringify(cur)).toBe(before);
+  });
+
+  test('never mutates the settings it was given', () => {
+    const cur = base();
+    const before = JSON.stringify(cur);
+    parse('-duration 9 -turbo on -size 640x640 -audio off', cur);
+    expect(JSON.stringify(cur)).toBe(before);
+  });
+
+  test('the usage line names every optimisation flag', () => {
+    VIDEO_OPTIMIZATIONS.forEach(o => expect(VIDEO_SETTINGS_USAGE).toContain(`-${o.key}`));
+  });
+});
+
+describe('videoSettingsCommandLine', () => {
+  test('writes the full state', () => {
+    expect(videoSettingsCommandLine(DEFAULT_VIDEO_SETTINGS, 'fps', 8)).toBe(
+      '/video-settings -duration 5 -frames 125 -fps 25 -lock fps -size 960x540 -audio on -steps 8 ' +
+      '-turbo off -accel8fl on -accel8ref off -cache on -sage off -sol off -kitchen on -spectrum off');
+  });
+
+  test('a null steps override is written as default', () => {
+    expect(videoSettingsCommandLine(DEFAULT_VIDEO_SETTINGS, 'fps', null)).toContain('-steps default');
+  });
+
+  test('stacked accelerators are written as they go on the wire', () => {
+    // A pre-8-step session: turbo explicitly on, 8-step keys absent (read as on).
+    const old = { duration: 5, frames: 125, fps: 25, width: 960, height: 540, optTurbo: true };
+    const line = videoSettingsCommandLine(old, 'fps', 4);
+    expect(line).toContain('-turbo on -accel8fl off -accel8ref off');
+  });
+
+  test.each([
+    [{ ...DEFAULT_VIDEO_SETTINGS }, 'fps', 8],
+    [{ ...DEFAULT_VIDEO_SETTINGS, duration: 4.8, frames: 121, fps: 25, audio: false,
+       width: 1280, height: 720, optSage: true, optCache: false }, 'frames', null],
+    [{ ...DEFAULT_VIDEO_SETTINGS, optTurbo: true, optAccel8Fl: false }, 'duration', 30],
+  ])('round-trips through parseVideoSettingsArgs (%#)', (settings, lock, steps) => {
+    const line = videoSettingsCommandLine(settings, lock, steps);
+    const tokens = line.split(' ').slice(1);
+    // Start from something entirely different, as a macro might.
+    const cur = { settings: { ...DEFAULT_VIDEO_SETTINGS, fps: 12, frames: 7, duration: 0.6, optSol: true },
+      lock: 'duration', steps: 99 };
+    const res = parseVideoSettingsArgs(tokens, cur);
+    expect(res.settings).toEqual(settings);
+    expect(res.lock).toBe(lock);
+    expect(res.steps).toBe(steps);
   });
 });

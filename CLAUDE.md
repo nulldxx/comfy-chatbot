@@ -1253,6 +1253,14 @@ adds the `LoadImage → resize → first_frame` sub-chain to T2V's graph.
   32-step HQ t2v file where it *replaced* FirstBlockCache, and its forecast params
   (warmup 1, window 2, max_history 8) have little to work with across 8 steps.
   Test-render the default stack in the ComfyUI editor before trusting it.
+- **Command-line flags** (`ADR/video-settings-flags.md`): `/video-settings -steps 25`
+  (or `-duration`, `-frames`, `-fps`, `-lock`, `-size WxH`, `-audio`, `-reset`, and one
+  `-<opt key> on|off` per optimisation) changes only those values, with no panel, so
+  macros can use it. The parser and serialiser are pure functions in `utils.js`
+  (`parseVideoSettingsArgs`, `videoSettingsCommandLine`). A bad flag changes nothing.
+  Accelerators couple to steps as the panel's checkboxes do; an explicit `-steps` wins.
+  Apply and flag runs both print the **full** state as a replayable line with 📋.
+  A new optimisation needs no extra wiring: its flag comes from `VIDEO_OPTIMIZATIONS`.
 - **Known gap**: on a fresh session where `/video-settings` has never been opened,
   `currentVideoSteps` is `null` while an accelerator is on, so the first run loads that
   LoRA at the template's 20 steps — slower than intended, not broken. Opening the panel

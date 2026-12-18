@@ -3,9 +3,36 @@
 import { addMessage, scrollBottom } from '../dom.js';
 import {
   escapeHtml, activeAccelerator, VIDEO_OPTIMIZATIONS, BASE_VIDEO_STEPS, fmtDuration, clampVideo,
-  recomputeVideo, VIDEO_LIMITS, DEFAULT_VIDEO_SETTINGS,
+  recomputeVideo, VIDEO_LIMITS, DEFAULT_VIDEO_SETTINGS, parseVideoSettingsArgs,
+  videoSettingsCommandLine, VIDEO_SETTINGS_USAGE,
 } from '../utils.js';
+import { copyText } from '../mediamenu.js';
 import { state, RESOLUTION_PRESETS, DEFAULT_DENOISE, VIDEO_RESOLUTION_PRESETS } from '../state.js';
+
+// Post what /video-settings now holds: the summary lines, then the same state as a
+// command line a macro can replay. Shared by the panel's Apply and a flag run.
+function reportVideoSettings() {
+  const vs = state.currentVideoSettings;
+  const stepsTxt = state.currentVideoSteps !== null
+    ? `<strong style="color:var(--neon)">${state.currentVideoSteps}</strong>`
+    : '<span style="color:var(--g-700)">workflow default</span>';
+  addMessage('bot', `Video settings set — Duration <strong style="color:var(--neon)">${fmtDuration(vs.duration)}s</strong> · Frames <strong style="color:var(--neon)">${vs.frames}</strong> · FPS <strong style="color:var(--neon)">${vs.fps}</strong> · Resolution <strong style="color:var(--neon)">${vs.width}×${vs.height}</strong> · Audio <strong style="color:var(--neon)">${vs.audio !== false ? 'on' : 'off'}</strong> · Steps ${stepsTxt} <span style="color:var(--g-700)">(🔒 ${state.videoLock})</span>`);
+  const off = VIDEO_OPTIMIZATIONS.filter(o => vs[o.stateKey] === false);
+  addMessage('bot', off.length
+    ? `Optimisations bypassed: <strong style="color:var(--neon)">${off.map(o => escapeHtml(o.label)).join(', ')}</strong>`
+    : `All <strong style="color:var(--neon)">${VIDEO_OPTIMIZATIONS.length}</strong> optimisations on <span style="color:var(--g-700)">— fast preview quality</span>`);
+  const line = videoSettingsCommandLine(vs, state.videoLock, state.currentVideoSteps);
+  const bubble = addMessage('bot', `Macro: <code class="video-settings-line">${escapeHtml(line)}</code> `)
+    .parentElement.querySelector('.bubble');
+  const copyBtn = document.createElement('button');
+  copyBtn.textContent = '📋';
+  copyBtn.title = 'Copy this command line';
+  copyBtn.className = 'sel-btn';
+  copyBtn.style.cssText = 'flex:none;padding:0 6px;font-size:0.85rem';
+  copyBtn.addEventListener('click', () => copyText(line));
+  bubble.appendChild(copyBtn);
+  scrollBottom();
+}
 
 export const generationSettingsCommands = [
   {
@@ -295,13 +322,28 @@ export const generationSettingsCommands = [
   },
   {
     name: '/video-settings',
-    usage: '/video-settings',
-    summary: 'set video duration, frames, fps, resolution & audio (lock one, the others follow)',
+    usage: '/video-settings [-flag value …]',
+    summary: 'set video duration, frames, fps, resolution, audio, steps & optimisations (panel, or flags)',
     args: '',
-    help: 'set video duration, frames, fps, resolution &amp; audio for image2video',
-    notes: 'lock one value (🔒); editing either of the other two keeps <code>frames = duration × fps</code> &nbsp;·&nbsp; only one lock at a time &nbsp;·&nbsp; resolution presets: 360p, 540p, 720p, 1080p, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; resolution is separate from <code>/image-settings</code> (videos have different constraints) &nbsp;·&nbsp; steps overrides the video workflow&rsquo;s sampler steps (tick <em>Use workflow default</em> to leave them alone) &nbsp;·&nbsp; untick Audio for a silent clip (<code>overall_soundscape</code> &amp; <code>non_diegetic_music</code> sent as N/A) &nbsp;·&nbsp; the five <em>Optimisations</em> boxes bypass the matching <code>[opt:&hellip;]</code> nodes in the video workflow (all on = fast, lower-quality preview) &nbsp;·&nbsp; ticking <em>Turbo 4-step LoRA</em> sets Steps to 4, unticking it returns them to the workflow default',
-    run({ raw }) {
+    help: 'set video duration, frames, fps, resolution, audio, steps &amp; optimisations for image2video/text2video — with no arguments opens a panel; with flags (e.g. <code>/video-settings -steps 25</code>) changes just those values, no panel, so macros can use it',
+    notes: 'lock one value (🔒); editing either of the other two keeps <code>frames = duration × fps</code> &nbsp;·&nbsp; only one lock at a time &nbsp;·&nbsp; resolution presets: 360p, 540p, 720p, 1080p, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; resolution is separate from <code>/image-settings</code> (videos have different constraints) &nbsp;·&nbsp; steps overrides the video workflow&rsquo;s sampler steps (tick <em>Use workflow default</em> to leave them alone) &nbsp;·&nbsp; untick Audio for a silent clip (<code>overall_soundscape</code> &amp; <code>non_diegetic_music</code> sent as N/A) &nbsp;·&nbsp; the <em>Optimisations</em> boxes bypass the matching <code>[opt:&hellip;]</code> nodes in the video workflow &nbsp;·&nbsp; ticking an accelerator LoRA sets Steps to its count (4 or 8) and unticks accelerators of a different count; unticking the last returns them to the workflow default &nbsp;·&nbsp; <strong>flags</strong>: <code>-steps n|default</code>, <code>-duration s</code>, <code>-frames n</code>, <code>-fps n</code> (all three are taken as given; fewer re-derive the third against the lock), <code>-lock duration|frames|fps</code>, <code>-size WxH</code>, <code>-audio on|off</code>, <code>-reset</code> (start from the defaults), and <code>-turbo -accel8fl -accel8ref -cache -sage -sol -kitchen -spectrum on|off</code>; accelerators behave as in the panel, and an explicit <code>-steps</code> wins &nbsp;·&nbsp; a bad flag changes nothing &nbsp;·&nbsp; Apply (or a flag run) prints the full state as a <code>/video-settings</code> line with 📋, ready to paste into a macro',
+    run({ raw, parts }) {
       addMessage('user', escapeHtml(raw), raw);
+      // With flags, change just those values and skip the panel (usable from a macro).
+      if (parts.length > 1) {
+        const res = parseVideoSettingsArgs(parts.slice(1), {
+          settings: state.currentVideoSettings, lock: state.videoLock, steps: state.currentVideoSteps,
+        });
+        if (res.error) {
+          addMessage('bot', `<span style="color:var(--danger)">⚠ ${escapeHtml(res.error)} — nothing changed.</span><br>Usage: <code>${escapeHtml(VIDEO_SETTINGS_USAGE)}</code>`);
+          return;
+        }
+        state.currentVideoSettings = res.settings;
+        state.videoLock = res.lock;
+        state.currentVideoSteps = res.steps;
+        reportVideoSettings();
+        return;
+      }
       const VIDEO_ROWS = [
         { key: 'duration', label: 'Duration (s)' },
         { key: 'frames',   label: 'Frames'       },
@@ -565,15 +607,7 @@ export const generationSettingsCommands = [
         state.currentVideoSettings = { ...work };
         state.videoLock = lockSel;
         state.currentVideoSteps = stepsWork.useDefault ? null : stepsWork.steps;
-        const stepsTxt = state.currentVideoSteps !== null
-          ? `<strong style="color:var(--neon)">${state.currentVideoSteps}</strong>`
-          : '<span style="color:var(--g-700)">workflow default</span>';
-        addMessage('bot', `Video settings set — Duration <strong style="color:var(--neon)">${fmtDuration(work.duration)}s</strong> · Frames <strong style="color:var(--neon)">${work.frames}</strong> · FPS <strong style="color:var(--neon)">${work.fps}</strong> · Resolution <strong style="color:var(--neon)">${work.width}×${work.height}</strong> · Audio <strong style="color:var(--neon)">${work.audio !== false ? 'on' : 'off'}</strong> · Steps ${stepsTxt} <span style="color:var(--g-700)">(🔒 ${lockSel})</span>`);
-        const off = VIDEO_OPTIMIZATIONS.filter(o => work[o.stateKey] === false);
-        addMessage('bot', off.length
-          ? `Optimisations bypassed: <strong style="color:var(--neon)">${off.map(o => escapeHtml(o.label)).join(', ')}</strong>`
-          : `All <strong style="color:var(--neon)">${VIDEO_OPTIMIZATIONS.length}</strong> optimisations on <span style="color:var(--g-700)">— fast preview quality</span>`);
-        scrollBottom();
+        reportVideoSettings();
       });
       resetBtn.addEventListener('click', () => {
         Object.assign(work, DEFAULT_VIDEO_SETTINGS);
