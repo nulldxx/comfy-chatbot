@@ -14,7 +14,7 @@ import { escapeHtml, fuzzyScore, expandAliases, applyReplacements, upsertReplace
          FACE_MULTI_DEFAULT_MARGIN, FACE_MULTI_COLOURS,
          CHARACTER_SHEET_PANELS, defaultCharacterSheetPrompts, normalizeCharacterSheet,
          characterSheetPanelsPayload, parseVideoSettingsArgs, videoSettingsCommandLine,
-         VIDEO_SETTINGS_USAGE } from '../../static/js/utils.js';
+         VIDEO_SETTINGS_USAGE, explicitWorkflowName } from '../../static/js/utils.js';
 
 // ---------------------------------------------------------------------------
 // computeDiffBox — locates the changed (face) region for the super tile picker
@@ -1615,5 +1615,19 @@ describe('videoSettingsCommandLine', () => {
     expect(res.settings).toEqual(settings);
     expect(res.lock).toBe(lock);
     expect(res.steps).toBe(steps);
+  });
+});
+
+describe('explicitWorkflowName', () => {
+  test('a bare pick of a multi-model workflow names its default model', () => {
+    expect(explicitWorkflowName('wan22', ['int8', 'fp16'])).toBe('wan22@int8');
+  });
+  test('an explicit pick is kept as it is', () => {
+    expect(explicitWorkflowName('wan22@fp16', ['int8', 'fp16'])).toBe('wan22@fp16');
+  });
+  test('a single-model workflow stays bare', () => {
+    expect(explicitWorkflowName('flux', [])).toBe('flux');
+    expect(explicitWorkflowName('flux', ['only'])).toBe('flux');
+    expect(explicitWorkflowName('flux', undefined)).toBe('flux');
   });
 });

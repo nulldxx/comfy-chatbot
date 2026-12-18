@@ -539,6 +539,15 @@ export function joinWorkflowVariant(name, variant) {
   return variant ? `${name}${WORKFLOW_VARIANT_SEP}${variant}` : name;
 }
 
+// The explicit "workflow@model" form of a wire name, for pasting into a macro. A bare
+// name means the template's default model (variants[0]), so it is spelled out; a
+// workflow offering fewer than two models has no model to name and stays bare.
+export function explicitWorkflowName(wire, variants) {
+  const { name, variant } = splitWorkflowVariant(wire || '');
+  if (variant || !Array.isArray(variants) || variants.length < 2) return wire || '';
+  return joinWorkflowVariant(name, variants[0]);
+}
+
 // Expand workflows into one entry per selectable model, for tick lists that run
 // several at once (/t2i-workflow-iterate). `variantsByWf` is parallel to `workflows`
 // (each an array from /api/workflow-variants). A workflow offering fewer than two models

@@ -1326,6 +1326,10 @@ more level (type → workflow → model) to pick one:
   can't silently drop a model the table set. The first alternate is captioned
   `(default)` and stores the **bare** name, keeping the wire format byte-identical to
   before for anyone who never touches it.
+- **📋 on each `/workflows` row** copies that kind's current pick as `workflow@model`
+  for a macro (`/i2v-workflow <paste>`). A bare pick is spelled out with its default
+  model (`explicitWorkflowName` in `utils.js`, variants fetched on click); a workflow
+  with a single model copies bare.
 - **`/t2i-workflow-iterate` ticks models, not just workflows**: on open it fetches every
   t2i workflow's variants in parallel and expands each multi-model workflow into a header
   plus one tick box per model (`expandWorkflowVariants` in `utils.js`), so one prompt can

@@ -3,7 +3,8 @@
 import { state, activeWorkflow } from '../state.js';
 import { WORKFLOW_TYPES, listingUrl } from '../workflow_types.js';
 import { addMessage, scrollBottom } from '../dom.js';
-import { workflowLabelHtml, escapeHtml, splitWorkflowVariant } from '../utils.js';
+import { workflowLabelHtml, escapeHtml, splitWorkflowVariant, explicitWorkflowName } from '../utils.js';
+import { copyText } from '../mediamenu.js';
 import {
   renderVariantButtons, fetchWorkflowVariants, renderWorkflowPicker,
 } from './workflow_picker.js';
@@ -132,6 +133,32 @@ function renderWorkflowsTable(deps) {
     const row = { type: t, header, caret, valueEl, choices, workflows: null, variants: {} };
     rows.push(row);
 
+    // 📋 copies the current pick as "workflow@model" for a macro (e.g.
+    // `/i2v-workflow <paste>`). Its own button beside the row, not inside it: a button
+    // can't nest in a button. A bare pick is the default model, which needs the
+    // variant list to name; fetched on click and cached with the row's others.
+    const copyBtn = document.createElement('button');
+    copyBtn.className = 'sel-rename-btn';
+    copyBtn.textContent = '📋';
+    copyBtn.title = `Copy the ${t.tableLabel} selection as workflow@model`;
+    copyBtn.addEventListener('click', () => {
+      const wire = activeWorkflow(t.kind);
+      if (!wire) return;
+      const { name } = splitWorkflowVariant(wire);
+      const cached = row.variants[name];
+      (cached ? Promise.resolve(cached) : fetchWorkflowVariants(t.kind, name).then(v => {
+        row.variants[name] = v;
+        return v;
+      }))
+        .then(variants => copyText(explicitWorkflowName(wire, variants)))
+        .then(() => { copyBtn.textContent = '✓'; }, () => { copyBtn.textContent = '⚠'; })
+        .then(() => setTimeout(() => { copyBtn.textContent = '📋'; }, 1200));
+    });
+    const line = document.createElement('div');
+    line.className = 'sel-row';
+    line.appendChild(header);
+    line.appendChild(copyBtn);
+
     header.addEventListener('click', () => {
       const isOpen = choices.style.display !== 'none';
       rows.forEach(r => { if (r !== row) collapse(r); });
@@ -142,7 +169,7 @@ function renderWorkflowsTable(deps) {
       else loadChoices(row);
     });
 
-    list.appendChild(header);
+    list.appendChild(line);
     list.appendChild(choices);
   });
 
