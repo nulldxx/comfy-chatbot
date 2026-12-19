@@ -80,6 +80,22 @@ def _chat(messages, temperature=0.8, timeout=90, max_tokens=None, model=None, se
         raise GrokError(f"Unexpected Grok API response: {e}") from e
 
 
+# Shared by /sequence and /video-sequence. Without it Grok treats a long master prompt
+# as something to summarise, and drops details. See ADR/sequence-prompt-fidelity.md.
+_KEEP_EVERY_DETAIL = """MOST IMPORTANT: do not lose anything from the master prompt. Before writing, list to yourself every concrete detail it gives: people and their appearance, clothing, accessories, objects, setting, lighting, camera, style. Then, in EVERY "prompt":
+- Include every one of those details, with its specifics (colours, materials, numbers, names, positions) — never summarise, generalise or skip one, however minor it seems
+- Copy any <...> tag from the master prompt exactly as written, once
+- Vary only what the master prompt leaves open; never change or contradict something it specifies
+- Write as much as the details need: a long master prompt needs long prompts
+The one exception: if the master prompt describes several different scenes, poses or actions, spread those across the set so each prompt shows one of them and all are covered, while every other detail still appears in every prompt."""
+
+
+def _prompt_budget(master_prompt, per_prompt):
+    """Reply tokens to allow per prompt: each one restates the whole master prompt,
+    so the allowance grows with it (3 characters per token is a generous estimate)."""
+    return per_prompt + len(master_prompt) // 3
+
+
 def generate_prompt_sequence(master_prompt, count, cancel_event=None, session=None):
     """Ask Grok for `count` distinct image prompts derived from `master_prompt`.
 
@@ -97,6 +113,8 @@ def generate_prompt_sequence(master_prompt, count, cancel_event=None, session=No
 
 Master prompt: {master_prompt}
 
+{_KEEP_EVERY_DETAIL}
+
 CRITICAL: Each prompt is sent to the image model completely on its own, with no knowledge of the other prompts. There is NO shared context between prompts. Treat every prompt as if it were the only one. This means each prompt MUST:
 - Fully restate the subject, scene, and style from scratch — never rely on, refer to, or continue from another prompt
 - Never use back-references like "the same woman", "she", "as before", "this time", "again", "now", "continuing", or "the previous scene"; every noun must be introduced fresh as if for the first time
@@ -104,18 +122,19 @@ CRITICAL: Each prompt is sent to the image model completely on its own, with no 
 
 Each generated prompt should also:
 - Be a single self-contained paragraph describing one specific image
-- Keep the core subject, scene, and overall style consistent with the master prompt (by re-describing it in full, not by referring back)
-- Vary the pose, composition, camera angle, and small details from prompt to prompt
+- Re-describe the subject, scene and style in full, never by referring back
+- Vary the pose, composition and camera angle from prompt to prompt, wherever the master prompt does not fix them
 - Describe a single moment — never multiple poses or sequential actions in one prompt
 - Be optimised for a photorealistic text-to-image model
 
 Return ONLY valid JSON in exactly this structure:
 {{"prompts": ["first prompt", "second prompt", "..."]}}"""
 
-    # Each detailed prompt is a full paragraph (~300 tokens). Budget generously
+    # Each detailed prompt is a full paragraph (~300 tokens, more for a long master
+    # prompt). Budget generously
     # per prompt plus a fixed overhead so the JSON array is never cut off
     # mid-string — a truncated response has no closing brace and fails parsing.
-    max_tokens = 1024 + count * 500
+    max_tokens = 1024 + count * _prompt_budget(master_prompt, 500)
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
@@ -162,6 +181,9 @@ For EACH shot, produce three pieces of text:
 2. "description" — the video prompt for that clip: what happens next, starting from the still.
 3. "soundscape" — the ambient and physical sound of that clip.
 
+{_KEEP_EVERY_DETAIL}
+This applies to "prompt" only. Speech, sounds, voices and movement in the master prompt belong in "description" and "soundscape", under the rules below.
+
 CRITICAL: Each "prompt" is sent to the image model completely on its own, with no knowledge of the other shots. There is NO shared context between shots. Treat every shot as if it were the only one. This means each "prompt" MUST:
 - Fully restate the subject, scene, and style from scratch — never rely on, refer to, or continue from another shot
 - Never use back-references like "the same woman", "she", "as before", "this time", "again", "now", "continuing", or "the previous scene"; every noun must be introduced fresh as if for the first time
@@ -170,8 +192,8 @@ CRITICAL: Each "prompt" is sent to the image model completely on its own, with n
 
 Each "prompt" should also:
 - Be a single self-contained paragraph describing one specific image
-- Keep the core subject, scene, and overall style consistent with the master prompt (by re-describing it in full, not by referring back)
-- Vary the pose, composition, camera angle, and small details from shot to shot
+- Re-describe the subject, scene and style in full, never by referring back
+- Vary the pose, composition and camera angle from shot to shot, wherever the master prompt does not fix them
 - Describe a single moment — never multiple poses or sequential actions in one prompt
 - Be optimised for a photorealistic text-to-image model
 
@@ -203,7 +225,7 @@ Return ONLY valid JSON in exactly this structure:
     # Each item is a full image paragraph (~300 tokens) plus a short description
     # and soundscape. Budget generously so the JSON array is
     # never cut off mid-string — a truncated response fails parsing.
-    max_tokens = 1024 + count * 800
+    max_tokens = 1024 + count * _prompt_budget(master_prompt, 800)
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
