@@ -214,3 +214,48 @@ describe('/image-settings flags', () => {
     expect(lastReply()).not.toContain('Macro:');
   });
 });
+
+describe('/llm', () => {
+  let streams;
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  const ask = async (raw, event) => {
+    const done = makeHandler().handleSlashCommand(raw);
+    await flush();
+    streams[0].onmessage({ data: JSON.stringify(event) });
+    await done;
+    return messagesEl.children.at(-1).querySelector('.bubble');
+  };
+
+  beforeEach(() => {
+    streams = [];
+    globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
+    globalThis.EventSource = class { constructor() { streams.push(this); } close() {} };
+    globalThis.fetch = jest.fn(() => Promise.resolve({
+      ok: true, status: 200, text: () => Promise.resolve('{"job_id":"j"}') }));
+  });
+  afterEach(() => {
+    delete globalThis.fetch;
+    delete globalThis.EventSource;
+  });
+
+  test('posts the prompt and shows the answer, escaped', async () => {
+    const bubble = await ask('/llm hello there', { type: 'done', text: '<b>hi</b>\nyou' });
+    const [url, init] = globalThis.fetch.mock.calls[0];
+    expect(url).toBe('/api/llm');
+    expect(JSON.parse(init.body)).toMatchObject({ prompt: 'hello there', workflow: 'default-llm' });
+    expect(bubble.querySelector('.llm-reply').innerHTML).toBe('&lt;b&gt;hi&lt;/b&gt;\nyou');
+    expect(bubble.dataset.llmReply).toBe('<b>hi</b>\nyou');
+  });
+
+  test('shows a failure and keeps no reply', async () => {
+    const bubble = await ask('/llm hello', { type: 'error', message: 'no such model' });
+    expect(bubble.innerHTML).toContain('LLM failed: no such model');
+    expect(bubble.dataset.llmReply).toBeUndefined();
+  });
+
+  test('needs a prompt', () => {
+    makeHandler().handleSlashCommand('/llm');
+    expect(lastReply()).toContain('Provide a prompt');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});

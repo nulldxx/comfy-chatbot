@@ -1176,6 +1176,36 @@ class TestImage2VideoSettings(_AppFixture):
         self.assertEqual(resp.status_code, 404)
 
 
+class TestLlm(_AppFixture):
+    """/api/llm starts a text job from a prompt alone."""
+
+    def setUp(self):
+        super().setUp()
+        folder = Path(self.tmp) / "llm"
+        folder.mkdir()
+        (folder / "qwen.json").write_text("{}")
+        for p in (patch_workflow_dir("llm", folder),
+                  patch("comfy_chatbot.generation_service.start_generation_job", return_value="j")):
+            self._gen = p.start()
+            self.addCleanup(p.stop)
+
+    def test_starts_a_text_job_with_the_prompt_as_typed(self):
+        resp = self.client.post("/api/llm", json={
+            "prompt": "what is <lora:x:1>?", "server": "box:1"})
+        self.assertEqual(resp.get_json(), {"job_id": "j"})
+        (request,), kwargs = self._gen.call_args
+        self.assertEqual(kwargs, {"kind": "text"})
+        self.assertEqual((request.prompt, request.workflow_name, request.server_address),
+                         ("what is <lora:x:1>?", "qwen", "box:1"))
+        self.assertTrue(request.input_image_optional)
+        self.assertTrue(0 <= request.seed < 2**31)
+
+    def test_bad_requests(self):
+        for body in ({"prompt": "  "}, {"prompt": "hi", "workflow": "nope"}):
+            self.assertEqual(self.client.post("/api/llm", json=body).status_code, 400)
+        self._gen.assert_not_called()
+
+
 class TestText2Video(_AppFixture):
     """/api/text2video generates from a prompt alone — no source image at all."""
 

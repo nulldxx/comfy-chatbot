@@ -1139,6 +1139,10 @@ body.privacy-mode :is(.img-wrap, .review-thumb, .composite-cell, .charsheet-thum
 
 .status-text { font-size: 0.8rem; color: var(--g-400); margin-bottom: 6px; padding-right: 24px; }
 
+/* An /llm answer, as the model wrote it. */
+.llm-reply { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 24px; }
+.llm-copy { margin-top: 8px; }
+
 .dots { display: flex; align-items: center; gap: 4px; }
 .dots span {
   width: 7px; height: 7px; border-radius: 50%;

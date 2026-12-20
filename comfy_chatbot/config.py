@@ -92,6 +92,9 @@ WORKFLOW_KINDS = {kind.key: kind for kind in (
     _workflow_kind("image2video", "image2video", _env_default('COMFY_IMAGE2VIDEO_WORKFLOW')),
     # Video from <PROMPT> alone: no <INPUT_IMAGE>. Used by /t2v.
     _workflow_kind("text2video", "text2video", _env_default('COMFY_TEXT2VIDEO_WORKFLOW')),
+    # A text reply from <PROMPT>, read from the template's one text output node. Used
+    # by /llm. An <INPUT_IMAGE> loader is allowed and bypassed while no image is sent.
+    _workflow_kind("llm", "LLM", _env_default('COMFY_LLM_WORKFLOW')),
 )}
 
 

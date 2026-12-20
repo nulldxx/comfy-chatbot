@@ -12,8 +12,8 @@ and each call stands alone (no memory of earlier turns).
 
 | Node | Change |
 |---|---|
-| 1 `LoadImage` | delete |
-| 2 `LocalGGUFGenerate` | `prompt` → `"<PROMPT>"`; drop the `image` input; leave model, system prompt, sampling and `keep_loaded` as they are |
+| 1 `LoadImage` | keep, wired to node 2, with `"<INPUT_IMAGE>"` as its file; the app bypasses it at run time when no image is supplied, so image support later needs no template change |
+| 2 `LocalGGUFGenerate` | `prompt` → `"<PROMPT>"`; leave `image` wired to node 1; leave model, system prompt, sampling and `keep_loaded` as they are |
 | 3 `ShowText` "Answer" | keep; clear the stale saved `text_0` |
 | 4 `ShowText` "Thinking" | delete, so the template has exactly one text output (`thinking` is off) |
 
@@ -37,6 +37,8 @@ install it in place, first saving the original beside it as
   - `_parse_graph` currently looks for unfilled placeholders *after* substitution, so a
     prompt containing e.g. `<HTML>` would fail the job. Check the template's tokens
     against the mapping instead.
+  - New `GenerationRequest.input_image_optional`: with no image, `<INPUT_IMAGE>` gets a
+    sentinel and its loader is stripped with the existing `strip_reference_nodes`.
 - **Seed**: send a random 31-bit seed. `randomize_seeds` uses 64 bits, which this node
   may reject; I can't check its limit while mordor is down. `/getseed` is unaffected.
 - **`routes/generation.py`**: `POST /api/llm {prompt, workflow?, server?, server_os?}`,

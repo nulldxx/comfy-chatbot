@@ -7,6 +7,7 @@ import { galleryCommands } from './gallery.js';
 import { generationSettingsCommands } from './generation_settings.js';
 import { helpCommands } from './help.js';
 import { imagesCommands } from './images.js';
+import { llmCommands } from './llm.js';
 import { sequenceCommands } from './sequence.js';
 import { serverCommands } from './server.js';
 import { sessionCommands } from './session.js';
@@ -20,6 +21,7 @@ export const registry = createRegistry([
   ...generationSettingsCommands,
   ...helpCommands,
   ...imagesCommands,
+  ...llmCommands,
   ...sequenceCommands,
   ...serverCommands,
   ...sessionCommands,

@@ -49,6 +49,10 @@ services:
       # COMFY_WORKFLOW_DIR, used by /t2v. Takes <PROMPT> and the /video-settings
       # slots but NO <INPUT_IMAGE>. Leave blank to fall back to first found.
       - COMFY_TEXT2VIDEO_WORKFLOW=
+      # Default LLM workflow inside the llm/ subdir of COMFY_WORKFLOW_DIR, used by
+      # /llm. Takes <PROMPT> and answers through one text output node. Leave blank to
+      # fall back to first found.
+      - COMFY_LLM_WORKFLOW=
 
       # Path inside the container where workflow templates live
       - COMFY_WORKFLOW_DIR=/app/workflows

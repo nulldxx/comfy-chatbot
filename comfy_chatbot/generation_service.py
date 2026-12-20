@@ -18,7 +18,8 @@ from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
 from comfy_chatbot.comfy_progress import ProgressListener, node_titles_for, node_weights_for
 from comfy_chatbot.catalogue import parse_loras_from_prompt, resolve_workflow_path, server_auto_purge_enabled
 from comfy_chatbot.generation_pipeline import (GenerationRequest, ReferenceSet, VideoSpec,
-                                 build_mapping, upload_inputs, edit_graph, collect_outputs)
+                                 build_mapping, upload_inputs, edit_graph, collect_outputs,
+                                 collect_text)
 from comfy_chatbot.persistence import append_session_image, append_session_note, rename_session
 from comfy_chatbot.prompt_builders import apply_replacements, build_video_prompt, derive_face_detail_prompt
 from comfy_chatbot.seed_store import forget as forget_seed
@@ -26,7 +27,7 @@ from comfy_chatbot.grok import GrokError, generate_prompt_sequence, generate_vid
 
 # In-memory job tracking. Each job record carries:
 #   status:          "pending" | "running" | "done" | "error" | "cancelled"
-#   kind:            "image" | "video" | "sequence" | "sequence-run" | "batch-run" | "task"
+#   kind:            "image" | "video" | "text" | "sequence" | "sequence-run" | "batch-run" | "task"
 #   workflow_name:   filename of the workflow template (None for sequence jobs)
 #   recording_name:  chat file a sequence-run/batch-run appends images to (those kinds only)
 #   prompt:          user prompt (empty string for upscale/sequence)
@@ -312,14 +313,16 @@ def _submit_and_poll(job_id, channel, cancel_event, retry_event, request, server
             listener.stop()
 
 
-def _run_generation_core(job_id, channel, cancel_event, request, retry_event=None):
+def _run_generation_core(job_id, channel, cancel_event, request, retry_event=None,
+                         collect=None):
     """Run one GenerationRequest; shared by every job kind.
 
     Runs the generation_pipeline stages around _submit_and_poll, emitting progress on
     ``channel`` and honouring ``cancel_event``, and returns the list of ``/images/...``
-    URLs. It brackets the auto-purge counters, but does NOT set terminal job status or
-    close the channel — the caller owns the job lifecycle. Raises JobCancelled on
-    cancellation and other exceptions on failure.
+    URLs — or ``collect(prompt_data)``, for a workflow whose result isn't files. It
+    brackets the auto-purge counters, but does NOT set terminal job status or close the
+    channel — the caller owns the job lifecycle. Raises JobCancelled on cancellation and
+    other exceptions on failure.
     """
     def send(msg_type, **kwargs):
         channel.send(json.dumps({"type": msg_type, **kwargs}))
@@ -346,13 +349,16 @@ def _run_generation_core(job_id, channel, cancel_event, request, retry_event=Non
 
         prompt_data = _submit_and_poll(job_id, channel, cancel_event, retry_event,
                                        request, server, workflow, send)
+        if collect is not None:
+            return collect(prompt_data)
         return collect_outputs(server, prompt_data, request, job_id, IMAGES_DIR, seed, send)
     finally:
         purge_generation_finished(request.server_address)
 
 
 def run_generation(job_id, request):
-    """Run one generation as its own tracked job.
+    """Run one generation as its own tracked job. A "text" job's done event carries
+    ``text`` rather than ``images``.
 
     Thin wrapper over _run_generation_core: reads the job's channel/cancel from the
     record, runs the core pipeline, and owns the terminal lifecycle (mark
@@ -362,15 +368,23 @@ def run_generation(job_id, request):
         channel = jobs[job_id]["channel"]
         cancel_event = jobs[job_id]["cancel"]
         jobs[job_id]["status"] = "running"
+        is_text = jobs[job_id].get("kind") == "text"
 
     def send(msg_type, **kwargs2):
         channel.send(json.dumps({"type": msg_type, **kwargs2}))
 
     try:
-        image_urls = _run_generation_core(job_id, channel, cancel_event, request)
-        with jobs_lock:
-            _mark_terminal_locked(job_id, "done", images=image_urls, assets=image_urls)
-        send("done", images=image_urls)
+        if is_text:
+            text = _run_generation_core(job_id, channel, cancel_event, request,
+                                        collect=collect_text)
+            with jobs_lock:
+                _mark_terminal_locked(job_id, "done")
+            send("done", text=text)
+        else:
+            image_urls = _run_generation_core(job_id, channel, cancel_event, request)
+            with jobs_lock:
+                _mark_terminal_locked(job_id, "done", images=image_urls, assets=image_urls)
+            send("done", images=image_urls)
     except JobCancelled:
         with jobs_lock:
             _mark_terminal_locked(job_id, "cancelled")
@@ -383,13 +397,14 @@ def run_generation(job_id, request):
         channel.close()
 
 
-def start_generation_job(request):
+def start_generation_job(request, kind=None):
     """Create a tracked job and spawn its generation thread; return the job_id.
 
     The /jobs view classifies the job as a video when any video setting is present.
+    ``kind="text"`` is for a workflow that answers in text (/llm).
     """
     job_id = str(uuid.uuid4())
-    kind = "video" if request.video.is_set() else "image"
+    kind = kind or ("video" if request.video.is_set() else "image")
     summary = _build_summary(request.workflow_name, request.prompt, kind)
     with jobs_lock:
         jobs[job_id] = {

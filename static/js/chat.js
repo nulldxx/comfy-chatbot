@@ -26,6 +26,7 @@ import {
 import { closeEditStage, handleEditKey, isEditStageOpen, showInEditStage } from './edit_stage.js';
 import { applyProgressTick } from './progress.js';
 import { makeCommandHandler } from './commands.js';
+import { renderLlmReply } from './commands/llm.js';
 import { initSidebar } from './sidebar.js';
 import { initMediaMenu } from './mediamenu.js';
 import { initPrivacyMode, isPrivacyMode } from './privacy.js';
@@ -990,6 +991,8 @@ function captureSessionMessages() {
         const statusEl = bubble.querySelector('.status-text');
         const text = statusEl ? statusEl.textContent.trim() : '';
         messages.push({ role: 'bot', images, text });
+      } else if (bubble.dataset.llmReply) {
+        messages.push({ role: 'bot', images: [], text: bubble.dataset.llmReply, llm: true });
       }
     }
   });
@@ -1014,6 +1017,7 @@ function scheduleRecordSave() {
 // Dismissing a chat item removes its .message node; persist the removal so a
 // dismissed user prompt does not reappear when the session is reloaded.
 document.addEventListener('message-dismissed', scheduleRecordSave);
+document.addEventListener('llm-reply', scheduleRecordSave);
 
 // Save now rather than after the debounce. A server-side run becomes the sole
 // writer of the session the moment it starts and only appends its own shots, so
@@ -1089,6 +1093,8 @@ function restoreSession(data) {
   for (const msg of (data.messages || [])) {
     if (msg.role === 'user') {
       addMessage('user', escapeHtml(msg.prompt), msg.prompt);
+    } else if (msg.llm) {
+      renderLlmReply(addMessage('bot', ''), msg.text);
     } else if (msg.role === 'bot' && ((msg.images && msg.images.length) || msg.text)) {
       // Text-only bot messages with no images (e.g. a persisted sequence-run
       // failure note from append_session_note) still render, matching

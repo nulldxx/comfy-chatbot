@@ -683,7 +683,7 @@ survives the tab closing. See `ADR/server-side-batch-runs.md`.
 
 ### Workflow kinds (`config.WORKFLOW_KINDS`, `workflow_types.js`)
 
-The eight workflow families (generation, face-detail, upscale, …) are described by one
+The nine workflow families (generation, face-detail, upscale, …) are described by one
 table on each side. See `ADR/workflow-kind-table.md`.
 
 - **A new kind is one entry in each**: `config.WORKFLOW_KINDS` (key, error label,
@@ -698,6 +698,23 @@ table on each side. See `ADR/workflow-kind-table.md`.
 - Client code asks `activeWorkflow(kind)` (`state.js`): the chat's pick, else the
   server default (`DEFAULT_WORKFLOWS` from the template).
 - Never rename a `sessionKey`: saved chats depend on it.
+
+### LLM replies (`/llm`, `commands/llm.js`)
+
+`/llm <prompt>` runs an `llm/` workflow in ComfyUI and shows its answer as plain text.
+Each question stands alone. See `ADR/llm-command.md`.
+
+- **Template**: `<PROMPT>` and **exactly one text output node** (`ShowText`); every text
+  output's contents are joined into the reply (`collect_text`, `generation_pipeline.py`).
+- **The `<INPUT_IMAGE>` loader stays wired in the template** and is bypassed at run time
+  while no image is sent (`GenerationRequest.input_image_optional`, through
+  `strip_reference_nodes`). Supporting images means passing `input_image` from
+  `/api/llm`; the template needs no change.
+- It is an ordinary generation job with `kind="text"`, whose `done` event carries `text`
+  instead of `images`. `/jobs` doesn't list it.
+- The seed is 31-bit, as LLM nodes commonly reject the 64-bit ones `randomize_seeds` makes.
+- Saved with the chat as `{role: 'bot', images: [], text, llm: true}`, from
+  `bubble.dataset.llmReply`.
 
 ### Server status (`/server-status`, `server_status.py`)
 

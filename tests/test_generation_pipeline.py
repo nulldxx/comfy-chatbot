@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -128,6 +129,30 @@ class EditGraphTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "<INPUT_IMAGE>"):
             self._edit('{"1": {"inputs": {"image": "<INPUT_IMAGE>"}}}', _request())
 
+    def test_prompt_text_that_looks_like_a_placeholder_is_left_alone(self):
+        workflow, _, _ = self._edit('{"1": {"inputs": {"text": "<PROMPT>"}}}',
+                                    replace(_request(), prompt="explain <HTML>"))
+        self.assertEqual(workflow["1"]["inputs"]["text"], "explain <HTML>")
+
+    LLM = json.dumps({
+        "1": {"class_type": "LoadImage", "inputs": {"image": "<INPUT_IMAGE>"}},
+        "2": {"class_type": "LLM", "inputs": {"prompt": "<PROMPT>", "image": ["1", 0]}}})
+
+    def _llm(self, **fields):
+        request, mapping, server = _request(**fields), {"PROMPT": "hi"}, MagicMock()
+        server.upload_image.return_value = "up.png"
+        plan = gp.upload_inputs(request, self.LLM, mapping, server, _Sent())
+        return gp.edit_graph(self.LLM, mapping, plan, request, None, server, _Sent())[0]
+
+    def test_optional_input_image_is_bypassed_when_absent(self):
+        self.assertEqual(self._llm(input_image_optional=True),
+                         {"2": {"class_type": "LLM", "inputs": {"prompt": "hi"}}})
+
+    def test_optional_input_image_stays_wired_when_supplied(self):
+        workflow = self._llm(input_image_optional=True, input_image=Path("/x/in.png"))
+        self.assertEqual(workflow["1"]["inputs"]["image"], "up.png")
+        self.assertEqual(workflow["2"]["inputs"]["image"], ["1", 0])
+
     def test_pruning_runs_before_conversion_and_model_choice_after(self):
         # The converter sees the graph as authored (still UI format, comma list not
         # yet collapsed); the model is picked from what it returns.
@@ -174,6 +199,47 @@ class CollectOutputsTests(unittest.TestCase):
         server.get_output_images.return_value = []
         with self.assertRaisesRegex(ValueError, "No images"):
             gp.collect_outputs(server, {}, _request(), "job", self.tmp, None, _Sent())
+
+
+class CollectTextTests(unittest.TestCase):
+    def test_reads_the_text_output(self):
+        self.assertEqual(gp.collect_text({"outputs": {"3": {"text": [" Hello.\n"]}}}), "Hello.")
+
+    def test_no_text_is_an_error(self):
+        for outputs in ({}, {"3": {"text": [" "]}}, {"3": {"images": []}}):
+            with self.assertRaisesRegex(ValueError, "no text"):
+                gp.collect_text({"outputs": outputs})
+
+    def test_a_failed_run_reports_comfyuis_reason(self):
+        failed = {"outputs": {}, "status": {"status_str": "error", "messages": [
+            ["execution_start", {}],
+            ["execution_error", {"node_type": "LLM", "exception_message": "no such model\n"}]]}}
+        with self.assertRaisesRegex(ValueError, "LLM failed: no such model$"):
+            gp.collect_text(failed)
+
+
+class TextJobTests(unittest.TestCase):
+    """A kind="text" job finishes with text, and with no files."""
+
+    def _job(self, run):
+        job_id = "text-job"
+        channel = gs._JobChannel()
+        gs.jobs[job_id] = {"channel": channel, "cancel": threading.Event(), "kind": "text"}
+        self.addCleanup(gs.jobs.pop, job_id, None)
+        with patch.object(gs, "_run_generation_core", run):
+            gs.run_generation(job_id, _request())
+        return gs.jobs[job_id]["status"], json.loads(channel.snapshot()[-1])
+
+    def test_done_carries_the_text(self):
+        def run(*_args, collect):
+            return collect({"outputs": {"3": {"text": ["hi"]}}})
+        self.assertEqual(self._job(run), ("done", {"type": "done", "text": "hi"}))
+
+    def test_failure_and_cancel(self):
+        status, event = self._job(MagicMock(side_effect=ValueError("boom")))
+        self.assertEqual((status, event["message"]), ("error", "boom"))
+        status, event = self._job(MagicMock(side_effect=gs.JobCancelled()))
+        self.assertEqual((status, event["type"]), ("cancelled", "cancelled"))
 
 
 class CoreOrchestrationTests(unittest.TestCase):

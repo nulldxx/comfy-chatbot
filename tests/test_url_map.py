@@ -66,6 +66,8 @@ ROUTES = [
     ("/api/jobs/<job_id>", "DELETE"),
     ("/api/last-seed", "GET"),
     ("/api/last-sent-workflow", "GET"),
+    ("/api/llm", "POST"),
+    ("/api/llm-workflows", "GET"),
     ("/api/logoff", "POST"),
     ("/api/loras", "GET"),
     ("/api/macros", "GET"),

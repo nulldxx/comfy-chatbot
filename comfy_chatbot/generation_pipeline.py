@@ -7,6 +7,7 @@ generation_service._run_generation_core runs the stages in order:
     edit_graph       fill, parse, prune, convert, model / resolution / steps / seed
     (submit and poll, in generation_service)
     collect_outputs  download, rename, record seeds, preserve mtime
+                     (or collect_text, for a workflow that answers in text)
 
 Each stage takes its ComfyUI server and ``send(msg_type, **fields)`` callback as
 arguments and touches no job state, so it can be tested without a server.
@@ -114,6 +115,7 @@ class GenerationRequest:
     track_seed: bool = False                # remember it for /getseed
     # Input and output files
     input_image: Path | None = None
+    input_image_optional: bool = False      # bypass the <INPUT_IMAGE> loader if unset
     cleanup_input_image: bool = False       # delete input_image once uploaded
     input_mask: Path | None = None          # always deleted once uploaded
     input_last_frame: Path | None = None
@@ -295,6 +297,11 @@ def upload_inputs(request, template, mapping, server, send):
         # images (cleanup_input_image=False) are left in place.
         mapping["INPUT_IMAGE"] = _upload_once(
             server, request.input_image, "source image", send, request.cleanup_input_image)
+    elif request.input_image_optional and "<INPUT_IMAGE>" in template:
+        # Bypassed like an unused reference slot: the loader is stripped after parsing.
+        sentinel = reference_sentinel("INPUT_IMAGE")
+        mapping["INPUT_IMAGE"] = sentinel
+        plan.ref_sentinels.add(sentinel)
     if request.input_mask is not None:
         mapping["INPUT_MASK"] = _upload_once(server, request.input_mask, "mask", send, True)
 
@@ -327,7 +334,9 @@ def _parse_graph(template, mapping, send):
     """Substitute the placeholders, parse, and drop the LoRA loaders left unused."""
     filled = apply_placeholders(template, mapping)
 
-    remaining = find_placeholders(filled)
+    # Checked on the template, not the filled text: the user's own words may look like a
+    # placeholder ("explain <HTML>").
+    remaining = [t for t in find_placeholders(template) if t[1:-1] not in mapping]
     lora_unfilled = [t for t in remaining if LORA_PLACEHOLDER_RE.fullmatch(t)]
     other_unfilled = [t for t in remaining if not LORA_PLACEHOLDER_RE.fullmatch(t)]
     if other_unfilled:
@@ -408,7 +417,7 @@ def _prune_graph(workflow, plan, disabled_optimizations, server, send):
     if plan.ref_sentinels:
         workflow, removed = strip_reference_nodes(workflow, plan.ref_sentinels)
         if removed:
-            send("progress", message=f"Skipping {len(removed)} unused reference node(s)")
+            send("progress", message=f"Skipping {len(removed)} unused input node(s)")
 
     # After strip_reference_nodes, so an inactive slot's loader is already gone.
     for drop in plan.track_drops:
@@ -516,3 +525,27 @@ def collect_outputs(server, prompt_data, request, job_id, images_dir, seed, send
         _copy_mtime(images_dir, request.preserve_mtime_from, dest_paths)
 
     return [f"/images/{p.name}" for p in dest_paths]
+
+
+def collect_text(prompt_data):
+    """The answer of a finished text workflow: its text output nodes' contents.
+
+    Raises if the run failed (ComfyUI files a failed prompt with empty outputs, so
+    poll_status returns it like any other) or produced no text.
+    """
+    status = prompt_data.get("status") or {}
+    if status.get("status_str") == "error":
+        for name, detail in status.get("messages") or []:
+            if name == "execution_error":
+                raise ValueError(f"{detail.get('node_type', 'Workflow')} failed: "
+                                 f"{detail.get('exception_message', 'unknown error').strip()}")
+        raise ValueError("The workflow failed in ComfyUI")
+
+    parts = []
+    for output in (prompt_data.get("outputs") or {}).values():
+        text = output.get("text") or []
+        parts.extend([text] if isinstance(text, str) else [str(t) for t in text])
+    answer = "\n\n".join(p.strip() for p in parts if p.strip())
+    if not answer:
+        raise ValueError("The workflow returned no text")
+    return answer

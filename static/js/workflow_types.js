@@ -77,6 +77,14 @@ export const WORKFLOW_TYPES = [
     help: 'choose which object-removal workflow the removal button uses (no arg = picker)',
     resetHelp: 'reset the removal workflow to its default',
   },
+  {
+    kind: 'llm', field: 'currentLlmWorkflow', sessionKey: 'llmWorkflow',
+    command: '/llm-workflow', noun: 'LLM', title: 'LLM workflow',
+    tableLabel: 'LLM', summaryLabel: 'LLM workflow',
+    summary: 'choose an LLM workflow (no arg = picker)',
+    help: 'choose which LLM workflow <code>/llm</code> uses (no arg = picker)',
+    resetHelp: 'reset the LLM workflow to its default',
+  },
 ];
 
 const byKind = new Map(WORKFLOW_TYPES.map(t => [t.kind, t]));
