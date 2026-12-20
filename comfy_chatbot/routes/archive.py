@@ -139,7 +139,7 @@ def api_fscheck():
     volume is normally unmounted, so we fsck it now via the agent, serialised with
     archive_lock so a fsck and an archive op can never touch the volume at once."""
 
-    def job(emit):
+    def job(emit, _job_id):
         result: dict = {"archive": None, "output": None}
 
         # Output volume: report the startup check result; no live action.

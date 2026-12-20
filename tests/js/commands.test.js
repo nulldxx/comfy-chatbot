@@ -3,7 +3,7 @@ import { jest } from '@jest/globals';
 
 installFakeDom();
 const { makeCommandHandler } = await import('../../static/js/commands.js');
-const { state } = await import('../../static/js/state.js');
+const { state, sequenceLlmPayload } = await import('../../static/js/state.js');
 const { messagesEl } = await import('../../static/js/dom.js');
 const { registry } = await import('../../static/js/commands/index.js');
 const { createRegistry } = await import('../../static/js/commands/registry.js');
@@ -257,5 +257,42 @@ describe('/llm', () => {
     makeHandler().handleSlashCommand('/llm');
     expect(lastReply()).toContain('Provide a prompt');
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('/sequence-llm', () => {
+  afterEach(() => { state.sequenceLlm = null; });
+
+  test('picks a local model, and grok in any case goes back', () => {
+    const { handleSlashCommand } = makeHandler();
+    handleSlashCommand('/sequence-llm qwen2.5-coder:7b');
+    expect(state.sequenceLlm).toBe('qwen2.5-coder:7b');
+    expect(sequenceLlmPayload()).toEqual({ llm: { model: 'qwen2.5-coder:7b', workflow: 'default-llm' } });
+    handleSlashCommand('/sequence-llm Grok');
+    expect(state.sequenceLlm).toBeNull();
+    expect(sequenceLlmPayload()).toEqual({});
+  });
+
+  test('bare, it shows the current choice and changes nothing', () => {
+    const { handleSlashCommand } = makeHandler();
+    handleSlashCommand('/sequence-llm');
+    expect(lastReply()).toContain('written by <code>grok</code>');
+    state.sequenceLlm = 'a<b';
+    handleSlashCommand('/sequence-llm');
+    expect(lastReply()).toContain('written by <code>a&lt;b</code>');
+    expect(state.sequenceLlm).toBe('a<b');
+  });
+
+  test('/llm and /video-story send the model', async () => {
+    globalThis.fetch = jest.fn(() => Promise.resolve({
+      ok: false, status: 400, text: () => Promise.resolve('{"error":"stop"}') }));
+    state.sequenceLlm = 'm:1';
+    const { handleSlashCommand } = makeHandler();
+    await handleSlashCommand('/llm hello');
+    await handleSlashCommand('/video-story a lake');
+    const bodies = globalThis.fetch.mock.calls.map(([, init]) => JSON.parse(init.body));
+    delete globalThis.fetch;
+    expect(bodies[0].model).toBe('m:1');
+    expect(bodies[1].llm.model).toBe('m:1');
   });
 });

@@ -35,6 +35,7 @@ const SAMPLES = {
   videoLock:                  () => 'duration',
   currentVideoSteps:          () => 8,
   iterations:                 () => 4,
+  sequenceLlm:                () => 'qwen4-256k:latest',
   sequenceReplacements:       replacements,
   image2imageReplacements:    replacements,
   image2imageOverridePrompt:  () => 'i2i prompt',

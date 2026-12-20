@@ -4,7 +4,7 @@ import { addMessage, sendBtn, scrollBottom } from '../dom.js';
 import {
   escapeHtml, expandAliases, videoStoryCount, videoClipSeconds, upsertReplacement,
 } from '../utils.js';
-import { state } from '../state.js';
+import { state, sequenceLlmPayload } from '../state.js';
 import { renderVideoStoryTable, notifyVideoStoryChanged } from '../story.js';
 import { renderSequenceReview } from '../grids.js';
 import { api, streamJob } from '../api.js';
@@ -34,10 +34,10 @@ export const sequenceCommands = [
   {
     name: '/sequence',
     usage: '/sequence <master prompt>',
-    summary: 'generate a prompt sequence from a master prompt (Grok)',
+    summary: 'generate a prompt sequence from a master prompt',
     args: ' ',
-    help: 'ask Grok to expand a master prompt into a sequence of prompts, then generate an image for each one after another',
-    notes: 'count comes from <code>/iterations</code> (or 15 if iterations is 1) &nbsp;·&nbsp; needs <code>XAI_API_KEY</code> set on the server',
+    help: 'ask Grok (or the <code>/sequence-llm</code> model) to expand a master prompt into a sequence of prompts, then generate an image for each one after another',
+    notes: 'count comes from <code>/iterations</code> (or 15 if iterations is 1) &nbsp;·&nbsp; Grok needs <code>XAI_API_KEY</code> set on the server',
     run({ raw, deps }) {
       const master = expandAliases(raw.slice('/sequence'.length).trim(), state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);
@@ -60,9 +60,9 @@ export const sequenceCommands = [
   {
     name: '/video-sequence',
     usage: '/video-sequence <master prompt>',
-    summary: 'like /sequence, plus MiniMax H3 video prompts per shot (Grok)',
+    summary: 'like /sequence, plus MiniMax H3 video prompts per shot',
     args: ' ',
-    help: 'like <code>/sequence</code>, but Grok also writes a MiniMax H3 video description &amp; soundscape per shot, plus one background score for the run; turning an image into a video assembles them into an H3 prompt (<code>integrated_multimodal_description</code> / <code>overall_soundscape</code> / <code>non_diegetic_music</code>), with the first-and-last-frame instruction when a 🎞️ end frame is set',
+    help: 'like <code>/sequence</code>, but the LLM also writes a MiniMax H3 video description &amp; soundscape per shot, plus one background score for the run; turning an image into a video assembles them into an H3 prompt (<code>integrated_multimodal_description</code> / <code>overall_soundscape</code> / <code>non_diegetic_music</code>), with the first-and-last-frame instruction when a 🎞️ end frame is set',
     run({ raw, deps }) {
       const master = expandAliases(raw.slice('/video-sequence'.length).trim(), state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);
@@ -86,7 +86,7 @@ export const sequenceCommands = [
     usage: '/video-story <prompt>',
     summary: 'one continuous story as /iterations video clips — editable table, ⏭ chains them',
     args: ' ',
-    help: 'Grok writes one continuous story as <code>/iterations</code> video clips (5 if unset), each picking up where the last clip ends and sized to the <code>/video-settings</code> length; shows an editable table — click a row to make it the current shot, ➕/🗑 under the table insert a blank shot after it or delete it, 📋 on a row copies it for the metadata editor\'s Clone button, and ⏭ on a video cuts its last frame and starts the next shot',
+    help: 'Grok (or the <code>/sequence-llm</code> model) writes one continuous story as <code>/iterations</code> video clips (5 if unset), each picking up where the last clip ends and sized to the <code>/video-settings</code> length; shows an editable table — click a row to make it the current shot, ➕/🗑 under the table insert a blank shot after it or delete it, 📋 on a row copies it for the metadata editor\'s Clone button, and ⏭ on a video cuts its last frame and starts the next shot',
     run({ raw }) {
       const master = expandAliases(raw.slice('/video-story'.length).trim(), state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);
@@ -101,6 +101,8 @@ export const sequenceCommands = [
         json: {
           prompt: master, count, clip_seconds: clipSeconds,
           replacements: state.sequenceReplacements,
+          ...sequenceLlmPayload(),
+          ...(state.currentServer ? { server: state.currentServer.address, server_os: state.currentServer.os } : {}),
         },
         fallback: 'Could not start the story',
       })
@@ -132,6 +134,29 @@ export const sequenceCommands = [
           bubble.innerHTML = `<span style="color:var(--danger)">⚠ Video story failed: ${escapeHtml(err.message)}</span>`;
           scrollBottom();
         });
+    },
+  },
+  {
+    name: '/sequence-llm',
+    usage: '/sequence-llm <grok|model>',
+    summary: 'choose who writes sequence & story prompts: Grok or a local model',
+    args: ' ',
+    help: 'choose the LLM behind <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> for this chat: <code>grok</code> (the default) or a local model such as <code>qwen4-256k:latest</code>, which <code>/llm</code> then uses too (no argument shows the current one)',
+    notes: 'a local model runs in ComfyUI through the <code>/llm-workflow</code>, on the chat\'s <code>/server</code> &nbsp;·&nbsp; if it fails, the run stops rather than falling back to Grok',
+    run({ raw }) {
+      addMessage('user', escapeHtml(raw), raw);
+      const model = raw.trim().slice('/sequence-llm'.length).trim();
+      if (!model) {
+        addMessage('bot', `Sequence and story prompts are written by <code>${escapeHtml(state.sequenceLlm || 'grok')}</code>.<br>Usage: <code>/sequence-llm &lt;grok|model&gt;</code> — e.g. <code>/sequence-llm qwen4-256k:latest</code>`);
+        return;
+      }
+      if (model.toLowerCase() === 'grok') {
+        state.sequenceLlm = null;
+        addMessage('bot', 'Sequence and story prompts are now written by <b>Grok</b>. <code>/llm</code> uses its workflow\'s own model.');
+        return;
+      }
+      state.sequenceLlm = model;
+      addMessage('bot', `Sequence and story prompts in this chat, and <code>/llm</code>, now use <code>${escapeHtml(model)}</code>, running in ComfyUI. <code>/sequence-llm grok</code> switches back.`);
     },
   },
   {
@@ -234,14 +259,14 @@ export const sequenceCommands = [
   {
     name: '/sequence-replacement',
     usage: '/sequence-replacement <from> <to>',
-    summary: 'add a find→replace applied to Grok prompts',
+    summary: 'add a find→replace applied to the prompts the LLM writes',
     args: ' ',
-    help: 'find→replace applied to each Grok prompt — <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> (no args lists them)',
+    help: 'find→replace applied to each prompt the LLM writes — <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> (no args lists them)',
     run({ raw, parts }) {
       addMessage('user', escapeHtml(raw), raw);
       if (!parts[1]) {
         if (!state.sequenceReplacements.length) {
-          addMessage('bot', `No sequence replacements set.<br>Usage: <code>/sequence-replacement &lt;from&gt; &lt;to&gt;</code> — the first word is the text to find, the rest is what to replace it with. Matching is case-insensitive and preserves the matched case (<code>bird</code>→<code>dog</code>, <code>Bird</code>→<code>Dog</code>). Applied to every prompt <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> get back from Grok. Afterwards any repeated <code>&lt;…&gt;</code> tag (e.g. a LoRA tag the replacement added on every match) is kept only at its first occurrence.<br><code>/sequence-replacement-reset</code> removes them all.`);
+          addMessage('bot', `No sequence replacements set.<br>Usage: <code>/sequence-replacement &lt;from&gt; &lt;to&gt;</code> — the first word is the text to find, the rest is what to replace it with. Matching is case-insensitive and preserves the matched case (<code>bird</code>→<code>dog</code>, <code>Bird</code>→<code>Dog</code>). Applied to every prompt <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> get back from the LLM. Afterwards any repeated <code>&lt;…&gt;</code> tag (e.g. a LoRA tag the replacement added on every match) is kept only at its first occurrence.<br><code>/sequence-replacement-reset</code> removes them all.`);
         } else {
           const list = state.sequenceReplacements.map(([f, t]) => `<code>${escapeHtml(f)}</code> → <code>${escapeHtml(t)}</code>`).join('<br>');
           addMessage('bot', `<strong>Sequence replacements:</strong><br>${list}<br><br><code>/sequence-replacement-reset</code> removes them all.`);

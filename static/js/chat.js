@@ -5,7 +5,7 @@ import {
   videoStoryNext, shouldAutoStoryNext,
   normalizeCharacterSheet,
 } from './utils.js';
-import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings, activeWorkflow } from './state.js';
+import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings, activeWorkflow, sequenceLlmPayload } from './state.js';
 import {
   messagesEl, inputEl, sendBtn, slashAcEl,
   scrollBottom, addMessage,
@@ -1252,7 +1252,7 @@ function sendMessage() {
 function runSequenceRunJob(master, count, opts = {}) {
   const video = !!opts.video;
   return new Promise(resolve => {
-    const { statusBubble, cancelBtn } = addRunHeader(`Asking Grok for ${count} ${video ? 'shot' : 'prompt'}(s)…`);
+    const { statusBubble, cancelBtn } = addRunHeader(`Asking ${escapeHtml(state.sequenceLlm || 'Grok')} for ${count} ${video ? 'shot' : 'prompt'}(s)…`);
 
     flushRecordSave().then(() => api('/api/sequence-run', {
       json: {
@@ -1261,6 +1261,7 @@ function runSequenceRunJob(master, count, opts = {}) {
         video,
         replacements: state.sequenceReplacements,
         recordingName: state.recordingName,
+        ...sequenceLlmPayload(),
         settings: {
           workflow: state.currentWorkflow,
           server: state.currentServer ? state.currentServer.address : null,

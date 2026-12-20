@@ -716,6 +716,22 @@ Each question stands alone. See `ADR/llm-command.md`.
 - Saved with the chat as `{role: 'bot', images: [], text, llm: true}`, from
   `bubble.dataset.llmReply`.
 
+### Choosing the sequence LLM (`/sequence-llm`)
+
+`/sequence-llm <model>` makes a local model write the prompts of `/sequence`,
+`/video-sequence` and `/video-story`, and answer `/llm`; `/sequence-llm grok` goes back.
+See `ADR/sequence-llm.md`.
+
+- `state.sequenceLlm` (null = Grok) is per chat and reset by `newChat`. Requests carry it
+  as `llm: {model, workflow}` (`sequenceLlmPayload`), parsed by `parse_sequence_llm`.
+- The model runs through the `/llm-workflow` on the chat's server.
+  `_apply_llm_overrides` (`generation_pipeline.py`) sets `model`, `system_prompt` and a
+  raised `max_tokens` on the node whose `prompt` input is the prompt.
+- Generators in `grok.py` take `llm=` (a `LocalLlm`, from
+  `generation_service.local_llm`). **It never falls back to Grok.** A new generator should
+  pass `llm` to `_ask_with_fallback`.
+- `start_background_job` calls `fn(emit, job_id)`.
+
 ### Server status (`/server-status`, `server_status.py`)
 
 The app knew which ComfyUI servers existed (`servers.json` → `/api/servers` → the

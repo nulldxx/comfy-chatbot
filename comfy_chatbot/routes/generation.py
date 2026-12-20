@@ -1,7 +1,5 @@
 """Routes that start a single generation job."""
 
-import random
-
 from flask import Blueprint, jsonify, request, session
 
 from comfy_chatbot import catalogue
@@ -305,19 +303,17 @@ def api_llm():
     """Answer a prompt in text with an llm/ workflow. The "done" event carries ``text``.
 
     The prompt goes to the model as typed, LoRA tags and all. Nothing is written to the
-    gallery, so this doesn't need the output volume.
+    gallery, so this doesn't need the output volume. ``model`` (from /sequence-llm)
+    replaces the workflow's own.
     """
     data = request.get_json(force=True)
     prompt = parsers.require_text(data, "prompt", "prompt is required")
     workflow_name = parsers.pick_workflow("llm", data.get("workflow"))
     server_address, server_os = parsers.server_target(data)
-    return jsonify({"job_id": generation_service.start_generation_job(GenerationRequest(
-        prompt, [], server_address, server_os, workflow_name,
-        workflow_dir=config.WORKFLOW_KINDS["llm"].directory,
-        input_image_optional=True,
-        # LLM nodes commonly take a 32-bit seed; the pipeline's own are 64-bit.
-        seed=random.randrange(2**31),
-    ), kind="text")})
+    return jsonify({"job_id": generation_service.start_generation_job(
+        generation_service.llm_request(prompt, server_address, server_os, workflow_name,
+                                       llm_model=parsers.parse_llm_model(data.get("model"))),
+        kind="text")})
 
 
 @bp.route("/api/inpaint", methods=["POST"])

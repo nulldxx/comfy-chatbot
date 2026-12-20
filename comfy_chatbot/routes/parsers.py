@@ -276,7 +276,8 @@ def parse_sequence_request(data):
     master = require_text(data, "prompt", "A master prompt is required")
 
     # The master prompt is the one thing here that leaves the box — it's posted
-    # verbatim to Grok — so it's what the optional profanity filter guards.
+    # verbatim to Grok — so it's what the optional profanity filter guards. It applies
+    # to a local model (/sequence-llm) as well.
     blocked = profanity.check(master)
     if blocked:
         raise ApiError(blocked)
@@ -292,6 +293,28 @@ def parse_sequence_request(data):
     replacements = parse_replacement_pairs(data.get("replacements"))
 
     return master, count, replacements
+
+
+def parse_llm_model(value):
+    """A local model name as its workflow's node spells it, or None for "not picked"."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not value.strip() or len(value) > 200 or not value.isprintable():
+        raise ApiError("Invalid LLM model name")
+    return value.strip()
+
+
+def parse_sequence_llm(data):
+    """The /sequence-llm choice in ``data["llm"]``: {model, workflow}, or None for Grok."""
+    block = data.get("llm")
+    if block is None:
+        return None
+    if not isinstance(block, dict):
+        raise ApiError("llm must be an object")
+    model = parse_llm_model(block.get("model"))
+    if model is None or model.lower() == "grok":
+        return None
+    return {"model": model, "workflow": pick_workflow("llm", block.get("workflow"))}
 
 
 def parse_gen_settings(data):

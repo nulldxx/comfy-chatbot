@@ -206,6 +206,10 @@ export const SETTINGS = [
   setting('currentVideoSteps', 'videoSteps', nothing),
   setting('iterations', 'iterations', () => 1),
 
+  // /sequence-llm: the local model that writes /sequence, /video-sequence and
+  // /video-story prompts, and answers /llm. null = Grok (and, for /llm, the workflow's own).
+  setting('sequenceLlm', 'sequenceLlm', nothing, { absent: 'reset' }),
+
   // Replacements and override prompts
   setting('sequenceReplacements',      'sequenceReplacements',      emptyList, { copy: copyList }),
   setting('image2imageReplacements',   'image2imageReplacements',   emptyList, { copy: copyList }),
@@ -364,4 +368,11 @@ export const state = {
 // default (null when there is none, which means "the first one listed").
 export function activeWorkflow(kind) {
   return state[workflowType(kind).field] || DEFAULT_WORKFLOWS[kind];
+}
+
+// The part of a sequence or story request that picks who writes the prompts. Empty = Grok.
+export function sequenceLlmPayload() {
+  if (!state.sequenceLlm) return {};
+  const workflow = activeWorkflow('llm');
+  return { llm: { model: state.sequenceLlm, ...(workflow ? { workflow } : {}) } };
 }

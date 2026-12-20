@@ -6,7 +6,7 @@
 // Each shot is drawn in its OWN bubble — a "shell": a user line with the prompt, then a
 // bot bubble with the live progress text, retry and cancel buttons, which on completion
 // collapses to the image and a "Done" timer. The bubble the run started in is only the
-// header (Grok phase and terminal summary).
+// header (prompt-writing phase and terminal summary).
 
 import { escapeHtml, isVideoUrl, normalizeVideoMeta, runStagePrefix } from './utils.js';
 import { state } from './state.js';
@@ -179,7 +179,7 @@ function onPrompts(run, msg) {
   state.lastSequence = msg.video
     ? { video: true,  items: items.map(s => ({ prompt: s.prompt || '', ...normalizeVideoMeta(s, s.prompt) })) }
     : { video: false, items: items.map(p => ({ prompt: p, ...normalizeVideoMeta(null) })) };
-  if (run.statusText) run.statusText.textContent = `Grok returned ${items.length} ${msg.video ? 'shot' : 'prompt'}(s) — generating one after another…`;
+  if (run.statusText) run.statusText.textContent = `Got ${items.length} ${msg.video ? 'shot' : 'prompt'}(s) — generating one after another…`;
   scrollBottom();
 }
 

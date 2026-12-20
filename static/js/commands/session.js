@@ -18,6 +18,7 @@ export const SETTINGS_MENU = [
     { label: 'Denoise defaults',                    cmd: '/denoise',               mode: 'run'    },
     { label: 'Iterations per prompt',               cmd: '/iterations',            mode: 'insert' },
     { label: 'Add-prompt (append to every gen)',    cmd: '/generation-add-prompt', mode: 'insert' },
+    { label: 'Sequence LLM (Grok or a local model)', cmd: '/sequence-llm',         mode: 'insert' },
     { label: 'Text-to-video mode (toggle)',         cmd: '/t2v',                   mode: 'run'    },
     { label: 'Privacy mode (toggle)',               cmd: '/privacy',               mode: 'run'    },
     { label: 'References (images/video/audio)',     cmd: '/references',            mode: 'run'    },

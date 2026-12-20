@@ -1,4 +1,5 @@
 import os
+import random
 import re
 import json
 import time
@@ -7,6 +8,7 @@ import threading
 from pathlib import Path
 from datetime import datetime
 from functools import partial
+from types import SimpleNamespace
 from dataclasses import replace
 
 import requests
@@ -23,7 +25,8 @@ from comfy_chatbot.generation_pipeline import (GenerationRequest, ReferenceSet, 
 from comfy_chatbot.persistence import append_session_image, append_session_note, rename_session
 from comfy_chatbot.prompt_builders import apply_replacements, build_video_prompt, derive_face_detail_prompt
 from comfy_chatbot.seed_store import forget as forget_seed
-from comfy_chatbot.grok import GrokError, generate_prompt_sequence, generate_video_prompt_sequence
+from comfy_chatbot.grok import (GrokError, LocalLlm, generate_prompt_sequence,
+                                generate_video_prompt_sequence)
 
 # In-memory job tracking. Each job record carries:
 #   status:          "pending" | "running" | "done" | "error" | "cancelled"
@@ -354,6 +357,39 @@ def _run_generation_core(job_id, channel, cancel_event, request, retry_event=Non
         return collect_outputs(server, prompt_data, request, job_id, IMAGES_DIR, seed, send)
     finally:
         purge_generation_finished(request.server_address)
+
+
+def llm_request(prompt, server_address, server_os, workflow_name, **fields):
+    """The GenerationRequest for asking an llm/ workflow something."""
+    return GenerationRequest(
+        prompt, [], server_address, server_os, workflow_name,
+        workflow_dir=WORKFLOW_KINDS["llm"].directory,
+        input_image_optional=True,
+        # LLM nodes commonly take a 32-bit seed; the pipeline's own are 64-bit.
+        seed=random.randrange(2**31), **fields)
+
+
+def local_llm(job_id, llm, server_address, server_os):
+    """A grok.LocalLlm that runs ``llm`` ({model, workflow}, from
+    routes.parsers.parse_sequence_llm) in ComfyUI as a step of an existing job.
+
+    Cancelling the job interrupts it. The workflow's own progress lines are dropped, so
+    the job's "Asking <model>…" status stays up. None for no ``llm``, meaning Grok.
+    """
+    if llm is None:
+        return None
+    with jobs_lock:
+        cancel_event = jobs[job_id]["cancel"]
+        jobs[job_id]["server"] = server_address         # for /api/cancel
+    quiet = SimpleNamespace(send=lambda encoded: None)
+
+    def ask(system, user, max_tokens):
+        return _run_generation_core(job_id, quiet, cancel_event, llm_request(
+            user, server_address, server_os, llm["workflow"],
+            llm_model=llm["model"], llm_system_prompt=system, llm_min_tokens=max_tokens,
+        ), collect=collect_text)
+
+    return LocalLlm(llm["model"], ask)
 
 
 def run_generation(job_id, request):
@@ -1046,8 +1082,9 @@ class _StepRunner:
             self.send("error", message=error)
 
 
-def run_sequence_run(job_id, master, count, replacements, video, gen_settings, auto=None):
-    """Expand ``master`` via Grok, then render every shot on this thread.
+def run_sequence_run(job_id, master, count, replacements, video, gen_settings, auto=None,
+                     llm=None):
+    """Expand ``master`` via Grok (or ``llm``, see local_llm), then render every shot on this thread.
 
     Each shot is up to three ComfyUI stages: generate the still; face-detail it in
     place when ``auto["face"]`` is set (/face-detail-auto); then, for a /video-sequence
@@ -1067,11 +1104,12 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
     try:
         run.check_cancel()
 
-        send("progress", message=f"Asking Grok for {count} {'shot' if video else 'prompt'}(s)…")
+        local = local_llm(job_id, llm, run.server, run.server_os)
+        send("progress", message=f"Asking {local.name if local else 'Grok'} for {count} {'shot' if video else 'prompt'}(s)…")
 
         if video:
             shots = generate_video_prompt_sequence(
-                master, count, cancel_event=run.cancel_event, session=session
+                master, count, cancel_event=run.cancel_event, session=session, llm=local
             )
             for shot in shots:
                 item = {key: apply_sequence_replacements(shot.get(key, ""), replacements)
@@ -1079,7 +1117,7 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
                 out.append(item)
         else:
             prompts = generate_prompt_sequence(
-                master, count, cancel_event=run.cancel_event, session=session
+                master, count, cancel_event=run.cancel_event, session=session, llm=local
             )
             for p in prompts:
                 out.append(apply_sequence_replacements(p, replacements))
@@ -1154,7 +1192,7 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
 
 
 def start_sequence_run_job(master, count, replacements, video, recording_name, gen_settings,
-                           auto=None):
+                           auto=None, llm=None):
     """Create a tracked server-side sequence run; return its job_id.
 
     The record carries both a requests.Session (so /api/cancel can abort the Grok
@@ -1165,7 +1203,7 @@ def start_sequence_run_job(master, count, replacements, video, recording_name, g
     """
     summary = _build_summary(None, master, "video-sequence-run" if video else "sequence-run")
     return _start_run_job(
-        run_sequence_run, (master, count, replacements, video, gen_settings, auto),
+        run_sequence_run, (master, count, replacements, video, gen_settings, auto, llm),
         kind="sequence-run", recording_name=recording_name, server=gen_settings.get("server"),
         workflow_name=gen_settings.get("workflow"), prompt=master, summary=summary,
         session=requests.Session(),
@@ -1447,10 +1485,14 @@ def run_background_job(job_id, fn):
         channel.send(json.dumps({"type": msg_type, **kwargs}))
 
     try:
-        result = fn(lambda message: send("progress", message=message))
+        result = fn(lambda message: send("progress", message=message), job_id)
         with jobs_lock:
             _mark_terminal_locked(job_id, "done")
         send("done", **(result or {}))
+    except JobCancelled:
+        with jobs_lock:
+            _mark_terminal_locked(job_id, "cancelled")
+        send("cancelled", message="Cancelled")
     except Exception as e:
         with jobs_lock:
             _mark_terminal_locked(job_id, "error", error=str(e))
@@ -1460,7 +1502,7 @@ def run_background_job(job_id, fn):
 
 
 def start_background_job(fn, kind="task", summary=None):
-    """Run fn(emit) on a daemon thread as a tracked job; return its job_id.
+    """Run fn(emit, job_id) on a daemon thread as a tracked job; return its job_id.
 
     fn receives an ``emit(message)`` callable to push progress lines, and may
     return a dict whose keys are merged into the terminal ``done`` SSE event (so

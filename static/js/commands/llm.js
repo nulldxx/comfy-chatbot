@@ -30,7 +30,7 @@ export function renderLlmReply(bubble, text) {
 // Resolves once the answer, failure or cancellation is on screen.
 function askLlm(prompt) {
   const bubble = addMessage('bot', `
-    <div class="status-text">Asking the LLM…</div>
+    <div class="status-text">Asking ${escapeHtml(state.sequenceLlm || 'the LLM')}…</div>
     <div class="progress-bar-wrap"><div class="progress-bar"></div></div>
     <div class="progress-caption"></div>
   `);
@@ -55,6 +55,7 @@ function askLlm(prompt) {
     json: {
       prompt,
       ...(workflow ? { workflow } : {}),
+      ...(state.sequenceLlm ? { model: state.sequenceLlm } : {}),
       ...(state.currentServer ? { server: state.currentServer.address, server_os: state.currentServer.os } : {}),
     },
     fallback: 'Could not start the LLM',
@@ -93,7 +94,7 @@ export const llmCommands = [
     summary: 'ask a language model running in ComfyUI; replies in text',
     args: ' ',
     help: 'ask a language model running in ComfyUI and show its answer as text',
-    notes: 'each question stands alone — earlier ones are not remembered &nbsp;·&nbsp; pick the model\'s workflow with <code>/llm-workflow</code>',
+    notes: 'each question stands alone — earlier ones are not remembered &nbsp;·&nbsp; pick the model\'s workflow with <code>/llm-workflow</code>, or the model itself with <code>/sequence-llm</code>',
     run({ raw }) {
       const prompt = expandAliases(raw.trim().slice('/llm'.length).trim(), state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);

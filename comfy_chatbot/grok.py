@@ -7,7 +7,10 @@ grok-prompt-gen script: one Grok call that returns a JSON array of prompts.
 It uses `requests` (already a project dependency) against the OpenAI-compatible
 x.ai chat-completions API, so no extra packages are needed.
 
-Configured entirely via environment variables (see docker-compose.yml):
+Each generator can be given a LocalLlm to ask instead of Grok (/sequence-llm); the
+instructions and the reply parsing are the same. See ADR/sequence-llm.md.
+
+Grok is configured entirely via environment variables (see docker-compose.yml):
     XAI_API_KEY   — Grok API key (required for /sequence to work)
     GROK_MODEL    — model name (default: grok-4-1-fast-non-reasoning)
     GROK_BASE_URL — API base URL (default: https://api.x.ai/v1)
@@ -17,6 +20,9 @@ import os
 import re
 import json
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+
 import requests
 
 log = logging.getLogger(__name__)
@@ -35,8 +41,20 @@ GROK_API_KEY = os.environ.get("XAI_API_KEY", "")
 _SPECIAL_TOKEN_RE = re.compile(r"<\|\w+\|>")
 
 
+# A reasoning model's thinking, which may itself contain braces.
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
 class GrokError(Exception):
-    """Raised when the Grok API is unavailable or returns something unusable."""
+    """Raised when the Grok API is unavailable, or any model's reply is unusable."""
+
+
+@dataclass(frozen=True)
+class LocalLlm:
+    """A model to ask in place of Grok. ``ask(system, user, max_tokens)`` returns its reply."""
+
+    name: str
+    ask: Callable[[str, str, int], str]
 
 
 def grok_available():
@@ -96,7 +114,7 @@ def _prompt_budget(master_prompt, per_prompt):
     return per_prompt + len(master_prompt) // 3
 
 
-def generate_prompt_sequence(master_prompt, count, cancel_event=None, session=None):
+def generate_prompt_sequence(master_prompt, count, cancel_event=None, session=None, llm=None):
     """Ask Grok for `count` distinct image prompts derived from `master_prompt`.
 
     Returns a list of prompt strings. Raises GrokError on any failure.
@@ -141,10 +159,10 @@ Return ONLY valid JSON in exactly this structure:
     ]
 
     return _ask_with_fallback(messages, max_tokens, _parse_prompts, "/sequence",
-                              cancel_event=cancel_event, session=session)
+                              cancel_event=cancel_event, session=session, llm=llm)
 
 
-def generate_video_prompt_sequence(master_prompt, count, cancel_event=None, session=None):
+def generate_video_prompt_sequence(master_prompt, count, cancel_event=None, session=None, llm=None):
     """Ask Grok for `count` distinct video shots derived from `master_prompt`.
 
     Like generate_prompt_sequence, but each item also carries the fields of a
@@ -232,18 +250,39 @@ Return ONLY valid JSON in exactly this structure:
     ]
 
     return _ask_with_fallback(messages, max_tokens, _parse_video_prompts, "/video-sequence",
-                              cancel_event=cancel_event, session=session)
+                              cancel_event=cancel_event, session=session, llm=llm)
 
 
-def _ask_with_fallback(messages, max_tokens, parse, label, cancel_event=None, session=None):
+def _ask_local(llm, messages, max_tokens, parse, label):
+    """_ask_with_fallback for a LocalLlm: one more try if the reply isn't usable.
+
+    Never falls back to Grok, so a prompt meant to stay local does. A failure to run the
+    model at all (or a cancel) is the caller's exception, and isn't retried.
+    """
+    system, user = (m["content"] for m in messages)
+    for attempt in (1, 2):
+        reply = _THINK_RE.sub("", llm.ask(system, user, max_tokens))
+        try:
+            return parse(reply)
+        except GrokError as e:
+            log.warning("Local model %s failed for %s (try %d): %s", llm.name, label, attempt, e)
+            error = e
+    raise GrokError(f"{llm.name}: {error}")
+
+
+def _ask_with_fallback(messages, max_tokens, parse, label, cancel_event=None, session=None,
+                       llm=None):
     """Send `messages` to the primary model and return parse(reply).
 
     If the primary serves corrupt/unparseable output (grok-4-1-fast-non-reasoning has
     been observed leaking <|eos|> tokens and returning broken JSON), retry once with the
     fallback. The primary stays first choice so the app reverts to it automatically once
     it's healthy again, without a config change or redeploy. `label` names the command
-    in the log.
+    in the log. With ``llm`` (a LocalLlm) that model is asked instead.
     """
+    if llm is not None:
+        return _ask_local(llm, messages, max_tokens, parse, label)
+
     models = [GROK_MODEL]
     if GROK_FALLBACK_MODEL and GROK_FALLBACK_MODEL != GROK_MODEL:
         models.append(GROK_FALLBACK_MODEL)
@@ -267,7 +306,7 @@ def _format_seconds(seconds):
     return f"{float(seconds):.1f}".rstrip("0").rstrip(".")
 
 
-def generate_video_story(master_prompt, count, clip_seconds, cancel_event=None, session=None):
+def generate_video_story(master_prompt, count, clip_seconds, cancel_event=None, session=None, llm=None):
     """Ask Grok for `count` consecutive video clips telling one continuous story.
 
     Unlike generate_video_prompt_sequence there are no stills: the user supplies the
@@ -327,7 +366,7 @@ Return ONLY valid JSON in exactly this structure, with the clips in story order:
         {"role": "user", "content": user},
     ]
     return _ask_with_fallback(messages, max_tokens, _parse_video_story, "/video-story",
-                              cancel_event=cancel_event, session=session)
+                              cancel_event=cancel_event, session=session, llm=llm)
 
 
 def _extract_json_object(content):
@@ -340,7 +379,7 @@ def _extract_json_object(content):
     # may even parse but cannot be trusted, so reject it (triggers a fallback).
     if _SPECIAL_TOKEN_RE.search(content or ""):
         raise GrokError(
-            f"Grok returned a corrupt response (leaked a special token) — "
+            f"The model returned a corrupt response (leaked a special token) — "
             f"model said: {(content or '').strip()[:300]}"
         )
 
@@ -349,12 +388,12 @@ def _extract_json_object(content):
     end = content.rfind("}") + 1
     if start == -1 or end <= start:
         snippet = (content or "").strip()[:300] or "<empty response>"
-        raise GrokError(f"Grok did not return JSON — model said: {snippet}")
+        raise GrokError(f"The model did not return JSON — model said: {snippet}")
 
     try:
         return json.loads(content[start:end])
     except json.JSONDecodeError as e:
-        raise GrokError(f"Grok returned invalid JSON: {e} — model said: {content[start:end][:300]}") from e
+        raise GrokError(f"The model returned invalid JSON: {e} — model said: {content[start:end][:300]}") from e
 
 
 def _parse_video_prompts(content):
@@ -383,7 +422,7 @@ def _parse_video_prompts(content):
         })
 
     if not out:
-        raise GrokError("Grok returned no usable video prompts.")
+        raise GrokError("The model returned no usable video prompts.")
 
     return out
 
@@ -416,7 +455,7 @@ def _parse_video_story(content):
         })
 
     if not out:
-        raise GrokError("Grok returned no usable story clips.")
+        raise GrokError("The model returned no usable story clips.")
 
     return out
 
@@ -427,6 +466,6 @@ def _parse_prompts(content):
 
     prompts = [p.strip() for p in data.get("prompts", []) if isinstance(p, str) and p.strip()]
     if not prompts:
-        raise GrokError("Grok returned no usable prompts.")
+        raise GrokError("The model returned no usable prompts.")
 
     return prompts

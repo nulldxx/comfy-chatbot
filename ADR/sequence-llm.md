@@ -1,0 +1,31 @@
+# ADR: `/sequence-llm`, a local model in place of Grok
+
+## Context
+
+`/sequence`, `/video-sequence` and `/video-story` could only ask Grok, which sends the
+master prompt off the box. `/llm` already ran a local model in ComfyUI.
+
+## Decision
+
+- **One per-chat setting, `sequenceLlm`** (null = Grok). `/llm` uses the same model. A chat
+  saved without it loads as Grok, so a choice can't leak from the previous chat.
+- **A local model runs through the `/llm-workflow`**, on the chat's ComfyUI server, so
+  there is no second service to configure.
+- **The model is written into the template's node**, the one whose `prompt` input holds the
+  prompt, along with the system prompt and a raised `max_tokens`
+  (`_apply_llm_overrides`). Templates need no new tokens, and their own `model` remains the
+  default. A workflow with nowhere to put the model fails, rather than answering from
+  another one.
+- **Instructions and parsing are shared with Grok.** The generators in `grok.py` take a
+  `LocalLlm`; `generation_service.local_llm` builds one that runs as a step of the
+  existing job, so cancel and auto-purge work.
+- **No fallback to Grok.** An unusable reply is retried once with a new seed, then the run
+  fails. A failure to run the model isn't retried.
+- **`/sequence-llm grok` leaves `/llm` local**, on its workflow's own model.
+- **The profanity filter covers local models too.**
+
+## Not covered
+
+Listing installed models or checking a name when it is set, cancelling `/video-story`
+from the UI, a separate model for `/llm`, and adjusting the template's context size, which
+may be too large for some models.

@@ -120,6 +120,10 @@ class GenerationRequest:
     input_mask: Path | None = None          # always deleted once uploaded
     input_last_frame: Path | None = None
     preserve_mtime_from: str | None = None  # gallery file whose mtime the output takes
+    # Overrides for an llm/ workflow's model node (see _apply_llm_overrides)
+    llm_model: str | None = None            # None = the template's own
+    llm_system_prompt: str | None = None
+    llm_min_tokens: int | None = None       # raises max_tokens, never lowers it
     video: VideoSpec = field(default_factory=VideoSpec)
     references: ReferenceSet = field(default_factory=ReferenceSet)
 
@@ -432,6 +436,33 @@ def _prune_graph(workflow, plan, disabled_optimizations, server, send):
     return workflow
 
 
+def _apply_llm_overrides(workflow, request, send):
+    """Set the model, system prompt and reply length on the node that takes the prompt.
+
+    Only literal inputs the node already has are changed. A picked model that has nowhere
+    to go is an error, rather than an answer from some other model.
+    """
+    nodes = [node["inputs"] for node in workflow.values()
+             if isinstance(node, dict) and (node.get("inputs") or {}).get("prompt") == request.prompt]
+
+    def has_text(inputs, key):
+        return isinstance(inputs.get(key), str)
+
+    if request.llm_model:
+        targets = [inputs for inputs in nodes if has_text(inputs, "model")]
+        if not targets:
+            raise ValueError("This LLM workflow has no model input next to its <PROMPT>, "
+                             f"so it can't run {request.llm_model}")
+        for inputs in targets:
+            inputs["model"] = request.llm_model
+        send("progress", message=f"Model: {request.llm_model}")
+    for inputs in nodes:
+        if request.llm_system_prompt and has_text(inputs, "system_prompt"):
+            inputs["system_prompt"] = request.llm_system_prompt
+        if request.llm_min_tokens and isinstance(inputs.get("max_tokens"), int):
+            inputs["max_tokens"] = max(inputs["max_tokens"], request.llm_min_tokens)
+
+
 def _apply_overrides(workflow, request, model_variant, send):
     """Model, resolution, steps and seed, on an API-format graph. Mutates it."""
     # Alternate models: a loader may name several interchangeable checkpoints as a
@@ -442,6 +473,9 @@ def _apply_overrides(workflow, request, model_variant, send):
     chosen = select_model_variant(workflow, model_variant)
     if chosen and model_variant:
         send("progress", message=f"Model: {chosen[0]}")
+
+    if request.llm_model:
+        _apply_llm_overrides(workflow, request, send)
 
     if request.width and request.height:
         apply_resolution(workflow, request.width, request.height)

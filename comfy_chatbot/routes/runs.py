@@ -31,7 +31,9 @@ def api_video_story():
     """Ask Grok for a /video-story: `count` consecutive clip prompts, each picking up
     where the previous clip's last frame leaves off, sized to `clip_seconds`.
 
-    Grok only — nothing is generated. Runs as a background job (two Grok attempts can
+    ``llm: {model, workflow}`` asks a local model on ``server`` instead (/sequence-llm).
+
+    Text only — nothing is generated. Runs as a background job (two Grok attempts can
     outlast the gunicorn worker timeout); the terminal "done" event carries `items`.
     """
     data = request.get_json(force=True) or {}
@@ -46,9 +48,13 @@ def api_video_story():
         raise ApiError(f"clip_seconds must be between {VIDEO_STORY_MIN_SECONDS:g} "
                        f"and {VIDEO_STORY_MAX_SECONDS:g}")
 
-    def job(emit):
-        emit(f"Asking Grok for a {count}-clip story…")
-        items = grok.generate_video_story(master, count, clip_seconds)
+    llm = parsers.parse_sequence_llm(data)
+    server_address, server_os = parsers.server_target(data)
+
+    def job(emit, job_id):
+        local = generation_service.local_llm(job_id, llm, server_address, server_os)
+        emit(f"Asking {local.name if local else 'Grok'} for a {count}-clip story…")
+        items = grok.generate_video_story(master, count, clip_seconds, llm=local)
         # /sequence-replacement applies here exactly as it does to /video-sequence
         # shots (run_sequence_run). Music is always N/A, so only these two fields.
         for item in items:
@@ -74,6 +80,7 @@ def api_sequence_run():
     """
     data = request.get_json(force=True)
     master, count, replacements = parsers.parse_sequence_request(data)
+    llm = parsers.parse_sequence_llm(data)
     recording_name = _recording_name(data)
     video = bool(data.get("video"))
 
@@ -84,7 +91,7 @@ def api_sequence_run():
     auto = parsers.parse_sequence_auto(data, video)
 
     job_id = generation_service.start_sequence_run_job(
-        master, count, replacements, video, recording_name, gen_settings, auto=auto
+        master, count, replacements, video, recording_name, gen_settings, auto=auto, llm=llm
     )
     return jsonify({"job_id": job_id})
 

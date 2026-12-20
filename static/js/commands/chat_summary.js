@@ -136,6 +136,13 @@ export function showChatSummary() {
     rows.push({ label: 'Extra generation prompt', value: `<code>${escapeHtml(state.extraPrompt)}</code>` });
   }
 
+  rows.push({
+    label: 'Sequence LLM',
+    value: state.sequenceLlm
+      ? `<code>${escapeHtml(state.sequenceLlm)}</code> <span style="color:var(--g-700)">— also used by /llm</span>`
+      : 'Grok',
+  });
+
   if (state.sequenceReplacements.length) {
     const list = state.sequenceReplacements
       .map(([f, t]) => `<code>${escapeHtml(f)}</code> → <code>${escapeHtml(t)}</code>`)
