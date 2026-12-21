@@ -271,16 +271,21 @@ def resolve_references(data):
     return ReferenceSet(**slots)
 
 
-def parse_sequence_request(data):
-    """Validate a /sequence-style request, returning (master, count, replacements)."""
+def parse_sequence_request(data, llm):
+    """Validate a /sequence-style request, returning (master, count, replacements).
+
+    ``llm`` is the parsed /sequence-llm choice from ``parse_sequence_llm`` — None
+    for Grok. The master prompt is the one thing here that leaves the box: it's
+    posted verbatim to Grok, so it's what the optional profanity filter guards —
+    but only for a Grok run. A local model never sees the prompt leave the
+    appliance, so the check is skipped for those.
+    """
     master = require_text(data, "prompt", "A master prompt is required")
 
-    # The master prompt is the one thing here that leaves the box — it's posted
-    # verbatim to Grok — so it's what the optional profanity filter guards. It applies
-    # to a local model (/sequence-llm) as well.
-    blocked = profanity.check(master)
-    if blocked:
-        raise ApiError(blocked)
+    if llm is None:
+        blocked = profanity.check(master)
+        if blocked:
+            raise ApiError(blocked)
 
     try:
         count = int(data.get("count", 15))

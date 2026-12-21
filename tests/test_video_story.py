@@ -3,7 +3,9 @@ POST /api/video-story."""
 import json
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -14,6 +16,7 @@ from comfy_chatbot.grok import GrokError, _parse_video_story, generate_video_sto
 from comfy_chatbot import generation_service
 from comfy_chatbot import profanity
 from comfy_chatbot.app import app
+from tests.workflow_kinds import patch_workflow_dir
 
 
 def _reply(obj):
@@ -187,6 +190,24 @@ class TestVideoStoryEndpoint(unittest.TestCase):
         self.assertIn("damn", r.get_json()["error"])
         start.assert_not_called()
         gen.assert_not_called()
+
+    def test_profanity_skipped_for_a_local_model(self):
+        # /sequence-llm keeps the master prompt on the box, so the filter is
+        # Grok's alone.
+        profanity.configure("damn,blast")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "qwen.json").write_text("{}")
+        try:
+            with patch_workflow_dir("llm", Path(tmp.name)), \
+                    patch.object(generation_service, "start_background_job",
+                                  return_value="job-1") as start:
+                r = self._post({"prompt": "a damn story", "count": 3,
+                                "llm": {"model": "qwen:7b"}})
+        finally:
+            profanity.configure("")
+        self.assertEqual(r.status_code, 200)
+        start.assert_called_once()
 
     def test_clean_prompt_passes_the_filter(self):
         profanity.configure("damn,blast")

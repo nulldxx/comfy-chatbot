@@ -734,6 +734,9 @@ See `ADR/sequence-llm.md`.
 - Generators in `grok.py` take `llm=` (a `LocalLlm`, from
   `generation_service.local_llm`). **It never falls back to Grok.** A new generator should
   pass `llm` to `_ask_with_fallback`.
+- **The profanity filter (`PROFANITY_FILTER`) guards only a Grok run**: the routes parse
+  the choice first and `parse_sequence_request` checks the master prompt only when it is
+  Grok (`llm=None`) — a local model never ships the prompt off the appliance.
 - `start_background_job` calls `fn(emit, job_id)`.
 
 ### Server status (`/server-status`, `server_status.py`)

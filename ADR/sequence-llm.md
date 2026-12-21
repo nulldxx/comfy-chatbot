@@ -22,7 +22,9 @@ master prompt off the box. `/llm` already ran a local model in ComfyUI.
 - **No fallback to Grok.** An unusable reply is retried once with a new seed, then the run
   fails. A failure to run the model isn't retried.
 - **`/sequence-llm grok` leaves `/llm` local**, on its workflow's own model.
-- **The profanity filter covers local models too.**
+- **The profanity filter guards only a Grok run.** The master prompt leaves the
+  box only when Grok is posted it, so `parse_sequence_request` — which takes the
+  parsed choice — skips the check for a local model.
 
 ## Not covered
 

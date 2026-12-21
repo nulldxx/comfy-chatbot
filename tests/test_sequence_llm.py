@@ -169,11 +169,21 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 400, llm)
             start.assert_not_called()
 
-    def test_word_filter_applies_to_a_local_model(self):
+    def test_word_filter_skips_a_local_model(self):
+        # A local model never ships the master prompt off the box, so
+        # PROFANITY_FILTER only guards a Grok run.
         profanity.configure("pets")
         self.addCleanup(profanity.configure, "")
         resp, start = self._sequence(llm={"model": "m"})
+        self.assertEqual(resp.status_code, 200)
+        start.assert_called_once()
+
+    def test_word_filter_still_blocks_a_grok_run(self):
+        profanity.configure("pets")
+        self.addCleanup(profanity.configure, "")
+        resp, start = self._sequence()
         self.assertEqual(resp.status_code, 400)
+        self.assertIn("pets", resp.get_json()["error"])
         start.assert_not_called()
 
     def test_video_story_runs_under_its_own_job(self):

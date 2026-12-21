@@ -8,10 +8,12 @@ exactly as it did.
 
 Scope is deliberately narrow: only the master prompt of /sequence,
 /video-sequence and /video-story is checked, because those are the commands
-that ship a user's words off the appliance to a third-party LLM (Grok). All
-three parse it through routes.parsers.parse_sequence_request, which is where the check
-lives. The prompts Grok sends back, and local ComfyUI generation, are not
-filtered.
+that ship a user's words off the appliance to a third-party LLM (Grok) — and
+only when Grok is the one writing the prompts. `/sequence-llm` can put a local
+model in Grok's place, and then the prompt never leaves the box, so
+routes.parsers.parse_sequence_request — which takes the parsed choice and is
+where the check lives — skips it for those runs. The prompts Grok sends back,
+and local ComfyUI generation, are not filtered.
 
 Matching is case-insensitive and whole-word, where a run of non-alphanumeric
 characters is a word boundary: a "damn" entry matches "damn!" and "(damn)" but

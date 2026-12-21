@@ -117,9 +117,11 @@ CASES = [
     ("/api/video-story", {}, 400, "A master prompt is required"),
     ("/api/video-story", {"prompt": "p", "clip_seconds": "x"}, 400, "clip_seconds must be a number"),
     ("/api/video-story", {"prompt": "p", "clip_seconds": 99}, 400, "clip_seconds must be between 0.5 and 60"),
+    ("/api/video-story", {"prompt": "p", "clip_seconds": "x", "llm": {"model": 3}}, 400, "Invalid LLM model name"),
 
     ("/api/sequence-run", {}, 400, "A master prompt is required"),
     ("/api/sequence-run", {"prompt": "p"}, 400, "A recording session name is required"),
+    ("/api/sequence-run", {"llm": {"model": 3}}, 400, "Invalid LLM model name"),
     ("/api/sequence-run", {"prompt": "p", "recordingName": "r", "settings": {"width": "w"}}, 400, "width must be an integer"),
     ("/api/sequence-run", {"prompt": "p", "recordingName": "r", "settings": {"steps": 0}}, 400, "steps must be >= 1"),
     ("/api/sequence-run", {"prompt": "p", "recordingName": "r", "autoFaceDetail": {"workflow": "nope"}}, 400, "Unknown face-detailer workflow: nope"),

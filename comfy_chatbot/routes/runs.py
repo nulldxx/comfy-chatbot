@@ -37,7 +37,10 @@ def api_video_story():
     outlast the gunicorn worker timeout); the terminal "done" event carries `items`.
     """
     data = request.get_json(force=True) or {}
-    master, count, replacements = parsers.parse_sequence_request(data)
+    # Parsed first: parse_sequence_request needs the choice to know whether the
+    # profanity filter guards the master prompt (Grok) or not (a local model).
+    llm = parsers.parse_sequence_llm(data)
+    master, count, replacements = parsers.parse_sequence_request(data, llm)
 
     raw = data.get("clip_seconds", 5)
     try:
@@ -48,7 +51,6 @@ def api_video_story():
         raise ApiError(f"clip_seconds must be between {VIDEO_STORY_MIN_SECONDS:g} "
                        f"and {VIDEO_STORY_MAX_SECONDS:g}")
 
-    llm = parsers.parse_sequence_llm(data)
     server_address, server_os = parsers.server_target(data)
 
     def job(emit, job_id):
@@ -79,8 +81,10 @@ def api_sequence_run():
     arrives as an SSE "image" event.
     """
     data = request.get_json(force=True)
-    master, count, replacements = parsers.parse_sequence_request(data)
+    # Parsed first: parse_sequence_request needs the choice to know whether the
+    # profanity filter guards the master prompt (Grok) or not (a local model).
     llm = parsers.parse_sequence_llm(data)
+    master, count, replacements = parsers.parse_sequence_request(data, llm)
     recording_name = _recording_name(data)
     video = bool(data.get("video"))
 
