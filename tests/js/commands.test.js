@@ -422,3 +422,34 @@ describe('/sequence-llm', () => {
     expect(bodies[1].llm.model).toBe('m:1');
   });
 });
+
+describe('the default macro', () => {
+  const url = '/images/a.png';
+
+  beforeEach(() => {
+    state.MACROS = { warmup: ['/iterations 6'] };
+    state.defaultMacro = null;
+  });
+
+  test('🤖 with none set reports an error and runs nothing', async () => {
+    await makeHandler().runDefaultMacroOnImage(url);
+    expect(transcript()).toHaveLength(1);
+    expect(lastReply()).toContain('No default macro set');
+    expect(state.iterations).toBe(1);
+  });
+
+  test('🤖 runs the macro this chat chose', async () => {
+    const { handleSlashCommand, runDefaultMacroOnImage } = makeHandler();
+    handleSlashCommand('/macro-set-default #warmup');
+    expect(state.defaultMacro).toBe('warmup');
+    await runDefaultMacroOnImage(url);
+    expect(state.iterations).toBe(6);
+  });
+
+  test('🤖 on a macro that has been deleted reports it and clears the choice', async () => {
+    state.defaultMacro = 'gone';
+    await makeHandler().runDefaultMacroOnImage(url);
+    expect(lastReply()).toContain('no longer exists');
+    expect(state.defaultMacro).toBeNull();
+  });
+});

@@ -1,6 +1,6 @@
 """Persistence endpoints must not answer from an unmounted output volume.
 
-Macros, aliases, the default macro and saved chats all live in IMAGES_DIR, which
+Macros, aliases and saved chats all live in IMAGES_DIR, which
 is the encrypted output volume's mountpoint. That volume mounts lazily on a
 background thread after login, so there is a window in which the directory is an
 empty stand-in. Reading it then reports "no macros" (which the UI cached for the
@@ -60,7 +60,7 @@ class TestStorageReadyGuard(unittest.TestCase):
 
     def test_reads_refused_while_unmounted(self):
         self._auth()
-        for path in ("/api/macros", "/api/aliases", "/api/default-macro",
+        for path in ("/api/macros", "/api/aliases",
                      "/api/chats", "/api/chats/c/delete-preview", "/api/images"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 503)

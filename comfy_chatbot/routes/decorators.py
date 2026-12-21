@@ -44,7 +44,7 @@ def requires_output_storage(f):
     """Refuse a request that reads or writes persisted state while the encrypted
     output volume isn't mounted here.
 
-    Everything the app persists — macros, aliases, the default macro, saved chats,
+    Everything the app persists — macros, aliases, saved chats,
     images — lives in IMAGES_DIR, which *is* the output volume's mountpoint. Once a
     UI password is set that volume mounts lazily on a background thread after login
     (see lazy_output_check_and_mount), so for the first seconds of a session the

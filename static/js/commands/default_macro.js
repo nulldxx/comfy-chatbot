@@ -1,10 +1,9 @@
-// Saving the default macro, shared by the macro commands and the image button.
+// Changing the chat's default macro, shared by the macro commands and the image button.
 
-import { api } from '../api.js';
+import { state } from '../state.js';
 
-// Persist the default macro server-side so it survives a reload. Pass null to
-// clear it. Fire-and-forget: the in-memory state.defaultMacro is the source of
-// truth for this session; persistence just makes it stick to the next one.
-export function persistDefaultMacro(name) {
-  api('/api/default-macro', { json: { name: name || null } }).catch(() => {});
+// Pass null to clear it. chat.js saves the chat on the event.
+export function setDefaultMacro(name) {
+  state.defaultMacro = name;
+  document.dispatchEvent(new CustomEvent('default-macro-changed'));
 }

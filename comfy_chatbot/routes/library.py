@@ -5,10 +5,8 @@ from flask import Blueprint, jsonify, request
 from comfy_chatbot import prompt_store
 from comfy_chatbot.persistence import (
     load_aliases,
-    load_default_macro,
     load_macros,
     save_aliases,
-    save_default_macro,
     save_macros,
 )
 from comfy_chatbot.routes.decorators import login_required, requires_output_storage
@@ -133,32 +131,4 @@ def api_macro_delete(macro_name):
         save_macros(macros)
     except OSError as e:
         return jsonify({"error": f"Could not save macros: {e}"}), 500
-    # A default pointing at the deleted macro is now stale — clear it.
-    if load_default_macro() == macro_name:
-        save_default_macro(None)
     return jsonify({"ok": True})
-
-
-@bp.route("/api/default-macro")
-@login_required
-@requires_output_storage
-def api_default_macro():
-    return jsonify({"name": load_default_macro()})
-
-
-@bp.route("/api/default-macro", methods=["POST"])
-@login_required
-@requires_output_storage
-def api_default_macro_set():
-    data = request.json or {}
-    name = data.get("name")
-    if name is not None and not isinstance(name, str):
-        return jsonify({"error": "name must be a string or null"}), 400
-    name = (name or "").strip() or None
-    if name is not None and name not in load_macros():
-        return jsonify({"error": "Macro not found"}), 404
-    try:
-        save_default_macro(name)
-    except OSError as e:
-        return jsonify({"error": f"Could not save default macro: {e}"}), 500
-    return jsonify({"ok": True, "name": name})

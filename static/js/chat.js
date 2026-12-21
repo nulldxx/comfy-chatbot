@@ -63,7 +63,7 @@ api('/api/loras', { errorInBody: true })
   })
   .catch(() => {});
 
-// Aliases, macros and the default macro live on the encrypted output volume,
+// Aliases and macros live on the encrypted output volume,
 // which mounts lazily on a background thread *after* login (an e2fsck runs
 // first, so it can take a while). Fetching them the moment the page loads was a
 // race: the server answers 503 until the mount lands, and the page would come up
@@ -117,10 +117,6 @@ storageReady.then(ready => {
 
   api('/api/macros')
     .then(data => { if (data && typeof data === 'object') state.MACROS = data; })
-    .catch(() => {});
-
-  api('/api/default-macro')
-    .then(data => { if (data && typeof data.name === 'string') state.defaultMacro = data.name; })
     .catch(() => {});
 });
 
@@ -1023,6 +1019,10 @@ function scheduleRecordSave() {
 // dismissed user prompt does not reappear when the session is reloaded.
 document.addEventListener('message-dismissed', scheduleRecordSave);
 document.addEventListener('llm-reply', scheduleRecordSave);
+// A chat with no images yet is saved, default macro included, when its first one lands.
+document.addEventListener('default-macro-changed', () => {
+  if (state.sessionImages.length) scheduleRecordSave();
+});
 
 // Save now rather than after the debounce. A server-side run becomes the sole
 // writer of the session the moment it starts and only appends its own shots, so

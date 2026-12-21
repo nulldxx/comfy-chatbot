@@ -180,6 +180,10 @@ export function showChatSummary() {
     rows.push({ label: 'Image2video override prompt', value: `<code>${escapeHtml(state.image2videoOverridePrompt)}</code>` });
   }
 
+  if (state.defaultMacro) {
+    rows.push({ label: 'Default macro (🤖)', value: `<code>#${escapeHtml(state.defaultMacro)}</code>` });
+  }
+
   const aliasKeys = Object.keys(state.ALIASES).sort();
   if (aliasKeys.length) {
     const preview = aliasKeys.slice(0, 3).map(k => `<code>${escapeHtml(k)}</code>`).join(', ');

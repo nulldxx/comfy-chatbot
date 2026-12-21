@@ -210,7 +210,7 @@ archive and output volumes now depends on the login password, so a leaked compos
   restart.
 - **Storage readiness (`/api/storage-status`)**: the lazy mount runs on a background
   thread, so for the first seconds after login `IMAGES_DIR` is an empty stand-in
-  directory. Every endpoint backed by it — macros, aliases, default-macro, chats,
+  directory. Every endpoint backed by it — macros, aliases, chats,
   images, settings-backup — is wrapped in `@requires_output_storage` (`routes/decorators.py`) and
   answers **503** until the mount lands, rather than reading an empty dir (which the UI
   cached as "no macros" for the life of the page — you had to sign out and in again) or
@@ -884,6 +884,9 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 - `key` is the name in saved chats, so never rename one. `absent: 'reset'` stops a value
   leaking into a loaded chat that lacks it; `copy` clones or normalises; `snapshot: false`
   leaves it out of `/settings-save`.
+- The 🤖 button's macro (`defaultMacro`) is one of these: per chat, unset in a new one.
+  Change it through `setDefaultMacro` (`commands/default_macro.js`), which saves the chat.
+  See `ADR/per-session-default-macro.md`.
 - Chat content (`sessionImages`, `videoStory`, `characterSheet`, …) is not a setting: it is
   still wired into `doRecordSave`/`restoreSession` (`chat.js`) and `newChat`
   (`commands.js`).

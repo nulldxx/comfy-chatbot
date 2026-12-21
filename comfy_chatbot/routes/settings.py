@@ -14,11 +14,8 @@ from comfy_chatbot import image_store
 from comfy_chatbot import prompt_store
 from comfy_chatbot.persistence import (
     aliases_file,
-    default_macro_file,
-    load_macros,
     macros_file,
     save_aliases,
-    save_default_macro,
     save_macros,
     save_session,
     sessions_dir,
@@ -45,7 +42,6 @@ def api_settings_backup():
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             for path, arcname in [
                 (macros_file(), "macros.json"),
-                (default_macro_file(), "default-macro.json"),
                 (aliases_file(), "aliases.json"),
                 (config.COMFY_WORKFLOW_DIR / "servers.json", "servers.json"),
                 (prompt_store.PROMPTS_FILE, "prompts.xml"),
@@ -197,14 +193,12 @@ def _handle_restore_zip(raw, fname, apply):
     except zipfile.BadZipFile:
         return jsonify({"error": "Not a valid ZIP file"}), 400
 
-    macros = aliases = servers = default_macro = prompts_xml = None
+    macros = aliases = servers = prompts_xml = None
     sessions = []  # list of (stem, data)
     for member in zf.namelist():
         base = member.rsplit("/", 1)[-1]
         if "/" not in member and base == "macros.json":
             macros = _load_json_bytes(zf.read(member))
-        elif "/" not in member and base == "default-macro.json":
-            default_macro = _load_json_bytes(zf.read(member))
         elif "/" not in member and base == "aliases.json":
             aliases = _load_json_bytes(zf.read(member))
         elif "/" not in member and base == "servers.json":
@@ -219,8 +213,6 @@ def _handle_restore_zip(raw, fname, apply):
             if isinstance(data, dict):
                 sessions.append((base[:-5], data))
 
-    default_macro_name = (default_macro.get("name")
-                          if isinstance(default_macro, dict) else None)
     counts = {
         "macros": len(macros) if isinstance(macros, dict) else 0,
         "aliases": len(aliases) if isinstance(aliases, dict) else 0,
@@ -228,7 +220,7 @@ def _handle_restore_zip(raw, fname, apply):
         "sessions": len(sessions),
         "prompts": prompt_store.count_prompts(prompts_xml) if prompts_xml else 0,
     }
-    if not any(counts.values()) and not default_macro_name:
+    if not any(counts.values()):
         return jsonify({"detected": {"kind": "unknown", "name": fname}})
 
     summary = (f"a settings backup ({counts['macros']} macros, "
@@ -252,10 +244,6 @@ def _handle_restore_zip(raw, fname, apply):
         name = _restore_session(data, stem)
         if name:
             restored["sessions"].append(name)
-    # Only restore a default that points at a macro we actually have after restore.
-    if isinstance(default_macro_name, str) and default_macro_name in load_macros():
-        save_default_macro(default_macro_name)
-        restored["default_macro"] = default_macro_name
     return jsonify({"restored": restored,
                     "summary": summary, "kind": "backup"})
 

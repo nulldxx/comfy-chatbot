@@ -50,6 +50,7 @@ const SAMPLES = {
   autoFaceDetail:             () => true,
   autoVideoSequence:          () => true,
   videoStoryAuto:             () => true,
+  defaultMacro:               () => 'warmup',
   lastFaceDetailPrompt:       () => 'a face',
   lastVideoMeta:              () => ({ description: 'd', soundscape: 's', music: 'N/A' }),
   lastInpaintingPrompt:       () => 'fill',

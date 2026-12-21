@@ -5,7 +5,7 @@ import { escapeHtml } from '../utils.js';
 import { renderPromptsEditor } from '../prompts.js';
 import { state } from '../state.js';
 import { renderMacroEditor } from './macro_editor.js';
-import { persistDefaultMacro } from './default_macro.js';
+import { setDefaultMacro } from './default_macro.js';
 import { api } from '../api.js';
 
 export const textCommands = [
@@ -287,9 +287,8 @@ export const textCommands = [
           api('/api/macros/' + encodeURIComponent(name), { method: 'DELETE' })
           .then(() => {
             delete state.MACROS[name];
-            // The server clears a default pointing at the deleted macro; mirror
-            // that in memory so the 🤖 button doesn't reference a ghost.
-            if (state.defaultMacro === name) state.defaultMacro = null;
+            // Other chats using it as their default find out when 🤖 is pressed.
+            if (state.defaultMacro === name) setDefaultMacro(null);
             row.remove();
             if (!selList.querySelector('.sel-row')) {
               bubble.innerHTML = 'No macros defined. Use <code>/macro-create &lt;name&gt;</code> to create one.';
@@ -321,10 +320,10 @@ export const textCommands = [
   {
     name: '/macro-set-default',
     usage: '/macro-set-default',
-    summary: 'choose the default macro for the 🤖 image button (optionally pass a name to skip the picker)',
+    summary: 'choose this chat\'s default macro for the 🤖 image button (optionally pass a name to skip the picker)',
     args: '[name]',
-    help: 'choose a default macro for the 🤖 button on images — clicking 🤖 runs that macro with the image URL substituted for <code>&lt;PARAM&gt;</code>',
-    notes: 'pass a name (e.g. <code>/macro-set-default warmup</code>) to set it directly without the picker',
+    help: 'choose this chat\'s default macro for the 🤖 button on images — clicking 🤖 runs that macro with the image URL substituted for <code>&lt;PARAM&gt;</code>',
+    notes: 'pass a name (e.g. <code>/macro-set-default warmup</code>) to set it directly without the picker &nbsp;·&nbsp; saved with the session; a new chat starts with none',
     run({ raw, parts }) {
       addMessage('user', escapeHtml(raw), raw);
       const entries = Object.entries(state.MACROS).sort(([a], [b]) => a.localeCompare(b));
@@ -340,9 +339,8 @@ export const textCommands = [
           addMessage('bot', `<span style="color:var(--danger)">⚠ Macro <code>#${escapeHtml(arg)}</code> does not exist — use <code>/macro-list</code> to see defined macros.</span>`);
           return;
         }
-        state.defaultMacro = arg;
-        persistDefaultMacro(arg);
-        addMessage('bot', `Default macro set to <code>#${escapeHtml(arg)}</code> — the 🤖 button on images will now run it.`);
+        setDefaultMacro(arg);
+        addMessage('bot', `Default macro for this chat set to <code>#${escapeHtml(arg)}</code> — the 🤖 button on images will now run it.`);
         return;
       }
       const bubble = addMessage('bot', '').parentElement.querySelector('.bubble');
@@ -358,9 +356,8 @@ export const textCommands = [
         btn.className = 'sel-btn' + (isCur ? ' current' : '');
         btn.innerHTML = `<code>#${escapeHtml(name)}</code> <span style="color:var(--g-700)">— ${macroStepList.length} step(s)</span>${isCur ? ' <span style="color:var(--neon)">✓</span>' : ''}`;
         btn.addEventListener('click', () => {
-          state.defaultMacro = name;
-          persistDefaultMacro(name);
-          bubble.innerHTML = `Default macro set to <code>#${escapeHtml(name)}</code> — the 🤖 button on images will now run it.`;
+          setDefaultMacro(name);
+          bubble.innerHTML = `Default macro for this chat set to <code>#${escapeHtml(name)}</code> — the 🤖 button on images will now run it.`;
           scrollBottom();
         });
         selList.appendChild(btn);
@@ -372,8 +369,7 @@ export const textCommands = [
         clearBtn.style.cssText = 'color:var(--danger);margin-top:4px';
         clearBtn.textContent = '✕ Clear default macro';
         clearBtn.addEventListener('click', () => {
-          state.defaultMacro = null;
-          persistDefaultMacro(null);
+          setDefaultMacro(null);
           bubble.innerHTML = 'Default macro cleared — the 🤖 button will show an error until a new one is set.';
           scrollBottom();
         });

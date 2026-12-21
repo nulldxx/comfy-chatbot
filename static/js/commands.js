@@ -7,7 +7,7 @@ import { notifyCharacterSheetChanged } from './charsheet.js';
 import { escapeHtml, expandAliases } from './utils.js';
 import { messagesEl, addMessage, sendBtn } from './dom.js';
 import { closeEditStage } from './edit_stage.js';
-import { persistDefaultMacro } from './commands/default_macro.js';
+import { setDefaultMacro } from './commands/default_macro.js';
 
 export function makeCommandHandler(deps) {
   // Reset all per-tab state and start recording into a fresh temporary chat.
@@ -53,14 +53,13 @@ export function makeCommandHandler(deps) {
 
   function runDefaultMacroOnImage(url) {
     if (!state.defaultMacro) {
-      addMessage('bot', '<span style="color:var(--danger)">⚠ No default macro set — use <code>/macro-set-default</code> to choose one.</span>');
+      addMessage('bot', '<span style="color:var(--danger)">⚠ No default macro set for this chat — use <code>/macro-set-default</code> to choose one.</span>');
       return Promise.resolve();
     }
     const name = state.defaultMacro;
     const macroSteps = state.MACROS[name];
     if (!macroSteps || !macroSteps.length) {
-      state.defaultMacro = null;
-      persistDefaultMacro(null);
+      setDefaultMacro(null);
       addMessage('bot', `<span style="color:var(--danger)">⚠ Default macro <code>#${escapeHtml(name)}</code> no longer exists — use <code>/macro-set-default</code> to choose a new one.</span>`);
       return Promise.resolve();
     }

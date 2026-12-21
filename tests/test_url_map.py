@@ -39,8 +39,6 @@ ROUTES = [
     ("/api/chats/<name>/delete-preview", "GET"),
     ("/api/chats/rename", "POST"),
     ("/api/composite-videos", "POST"),
-    ("/api/default-macro", "GET"),
-    ("/api/default-macro", "POST"),
     ("/api/extract-last-frame", "POST"),
     ("/api/face-detail", "POST"),
     ("/api/face-detail-multi", "POST"),

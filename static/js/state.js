@@ -251,6 +251,9 @@ export const SETTINGS = [
   setting('videoStoryAuto',    'videoStoryAuto',    off,   // /video-story-auto: press ⏭ while rows remain
           { copy: toBool, absent: 'reset' }),
 
+  // Macro the 🤖 image button runs (/macro-set-default). null = not set.
+  setting('defaultMacro', 'defaultMacro', nothing, { absent: 'reset' }),
+
   // Remembered prompts
   setting('lastFaceDetailPrompt', 'lastFaceDetailPrompt', nothing),
   // Metadata of the most recent image2video launch ({prompt, action, audio}), used by
@@ -342,9 +345,6 @@ export const state = {
   history:                     [],
   historyIdx:                  -1,
   savedDraft:                  '',
-
-  // Default macro name for the 🤖 image button (null = not set)
-  defaultMacro:                null,
 
   // y/n confirmation callback for destructive commands
   pendingConfirm:              null,
