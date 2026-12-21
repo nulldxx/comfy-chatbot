@@ -30,7 +30,7 @@ the kind you are converting before you start.
   | inpaint / removal | `inpainting/`, `removal/` | `<INPUT_IMAGE>`, `<INPUT_MASK>` |
   | image-to-video | `image2video/` | `<PROMPT>`, `<INPUT_IMAGE>`, `<FRAMES>`, `<FPS>`, `<VIDEO_WIDTH>`, `<VIDEO_HEIGHT>` |
   | text-to-video | `text2video/` | as i2v, but **no** `<INPUT_IMAGE>` |
-  | LLM (text reply) | `llm/` | `<PROMPT>`, exactly one text output node (e.g. `ShowText`); an `<INPUT_IMAGE>` loader may stay wired, the app bypasses it when there is no image |
+  | LLM (text reply) | `llm/` | `<PROMPT>`, exactly one text output node (e.g. `ShowText`); an `<INPUT_IMAGE>` loader may stay wired, the app bypasses it when there is no image. Set `keep_loaded: true` on `LocalGGUFGenerate` (see `ADR/llm-keep-loaded.md`) |
 
   Check this against the existing templates in that folder. Copying their conventions
   is what makes a template predictable.

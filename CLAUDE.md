@@ -712,6 +712,10 @@ Each question stands alone. See `ADR/llm-command.md`.
   `/api/llm`; the template needs no change.
 - It is an ordinary generation job with `kind="text"`, whose `done` event carries `text`
   instead of `images`. `/jobs` doesn't list it.
+- **The LLM stays loaded between requests** (`keep_loaded: true` in the template). The
+  `LocalGGUFGenerate` node itself stops when another model loads or on `/free`, through
+  two hooks in its own source on the ComfyUI host. A host without them would keep the VRAM
+  held through image runs. See `ADR/llm-keep-loaded.md`.
 - The seed is 31-bit, as LLM nodes commonly reject the 64-bit ones `randomize_seeds` makes.
 - Saved with the chat as `{role: 'bot', images: [], text, llm: true}`, from
   `bubble.dataset.llmReply`.
