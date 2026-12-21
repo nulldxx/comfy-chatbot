@@ -1,7 +1,7 @@
 // /llm: ask a language model running in ComfyUI. See ADR/llm-command.md.
 
 import { addMessage, clearBubble, scrollBottom, sendBtn } from '../dom.js';
-import { escapeHtml, expandAliases } from '../utils.js';
+import { escapeHtml, expandAliases, isVideoUrl } from '../utils.js';
 import { state, activeWorkflow } from '../state.js';
 import { applyProgressTick } from '../progress.js';
 import { copyText } from '../mediamenu.js';
@@ -27,8 +27,15 @@ export function renderLlmReply(bubble, text) {
   bubble.appendChild(copy);
 }
 
+// Split `-image` off the prompt. Only the first or last word counts, so a question may
+// mention it.
+function parseLlmArgs(args) {
+  const prompt = args.replace(/^-image(?=\s|$)|\s-image$/i, '');
+  return { prompt: prompt.trim(), withImage: prompt !== args };
+}
+
 // Resolves once the answer, failure or cancellation is on screen.
-function askLlm(prompt) {
+function askLlm(prompt, image) {
   const bubble = addMessage('bot', `
     <div class="status-text">Asking ${escapeHtml(state.sequenceLlm || 'the LLM')}…</div>
     <div class="progress-bar-wrap"><div class="progress-bar"></div></div>
@@ -54,6 +61,7 @@ function askLlm(prompt) {
   return api('/api/llm', {
     json: {
       prompt,
+      ...(image ? { image } : {}),
       ...(workflow ? { workflow } : {}),
       ...(state.sequenceLlm ? { model: state.sequenceLlm } : {}),
       ...(state.currentServer ? { server: state.currentServer.address, server_os: state.currentServer.os } : {}),
@@ -90,20 +98,31 @@ function askLlm(prompt) {
 export const llmCommands = [
   {
     name: '/llm',
-    usage: '/llm <prompt>',
+    usage: '/llm [-image] <prompt>',
     summary: 'ask a language model running in ComfyUI; replies in text',
     args: ' ',
-    help: 'ask a language model running in ComfyUI and show its answer as text',
+    help: 'ask a language model running in ComfyUI and show its answer as text; <code>-image</code> shows it the last image from this session',
     notes: 'each question stands alone — earlier ones are not remembered &nbsp;·&nbsp; pick the model\'s workflow with <code>/llm-workflow</code>, or the model itself with <code>/sequence-llm</code>',
     run({ raw }) {
-      const prompt = expandAliases(raw.trim().slice('/llm'.length).trim(), state.ALIASES);
+      const args = parseLlmArgs(raw.trim().slice('/llm'.length).trim());
+      const prompt = expandAliases(args.prompt, state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);
       if (!prompt) {
         addMessage('bot', '<span style="color:var(--danger)">⚠ Provide a prompt, e.g. <code>/llm suggest five names for a lighthouse keeper</code></span>');
         return;
       }
+      // The same image /i2i works on, so a default macro (🤖) sends the clicked one.
+      const image = args.withImage ? state.sessionImages.at(-1) : null;
+      if (args.withImage && !image) {
+        addMessage('bot', 'No image from this session to send to the LLM — generate one first.');
+        return;
+      }
+      if (image && isVideoUrl(image)) {
+        addMessage('bot', '<span style="color:var(--danger)">⚠ The last item in this session is a video — <code>-image</code> needs a still image.</span>');
+        return;
+      }
       sendBtn.disabled = true;
-      return askLlm(prompt).finally(() => { sendBtn.disabled = false; });
+      return askLlm(prompt, image).finally(() => { sendBtn.disabled = false; });
     },
   },
 ];

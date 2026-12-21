@@ -20,6 +20,11 @@ and the app could only collect image and video files.
   `input_image_optional` set and no image, it gets a sentinel and goes through
   `strip_reference_nodes`, like an unused `/references` slot. Other kinds still fail on a
   missing `<INPUT_IMAGE>`.
+- **`/llm -image <prompt>` sends an image** (`image` on `/api/llm`): the newest in the
+  session, as `/i2i` uses, so the 🤖 default macro sends the clicked one. `-image` counts
+  only as the first or last word. A video there is refused, and a template with no
+  `<INPUT_IMAGE>` fails the job, since the model would otherwise answer without having
+  seen the image. One image only, as the template has one loader.
 - **The template has one text output.** The "Thinking" node was removed, as its text would
   be joined into the reply.
 - **31-bit seed**, because 64-bit ones may exceed an LLM node's limit.
@@ -30,5 +35,5 @@ and the app could only collect image and video files.
 
 ## Not covered
 
-Input images, memory of earlier questions, streaming the answer, showing the thinking
+Several images at once, memory of earlier questions, streaming the answer, showing the thinking
 output, rendered Markdown, and listing in `/jobs`.

@@ -297,6 +297,8 @@ def upload_inputs(request, template, mapping, server, send):
     """Upload the run's files, add their names to ``mapping`` and return an UploadPlan."""
     plan = UploadPlan()
     if request.input_image is not None:
+        if request.input_image_optional and "<INPUT_IMAGE>" not in template:
+            raise ValueError("This workflow can't take an image: it has no <INPUT_IMAGE>")
         # A drawn-hint composite is a single-use temp file; normal gallery source
         # images (cleanup_input_image=False) are left in place.
         mapping["INPUT_IMAGE"] = _upload_once(

@@ -1199,6 +1199,15 @@ class TestLlm(_AppFixture):
                          ("what is <lora:x:1>?", "qwen", "box:1"))
         self.assertTrue(request.input_image_optional)
         self.assertTrue(0 <= request.seed < 2**31)
+        self.assertIsNone(request.input_image)
+
+    def test_passes_on_an_image(self):
+        with patch("comfy_chatbot.routes.parsers.resolve_input_image",
+                   return_value=("a.png", Path("/g/a.png"))) as resolve:
+            resp = self.client.post("/api/llm", json={"prompt": "hi", "image": "/images/a.png"})
+        self.assertEqual(resp.status_code, 200)
+        resolve.assert_called_once_with("/images/a.png")
+        self.assertEqual(self._gen.call_args.args[0].input_image, Path("/g/a.png"))
 
     def test_bad_requests(self):
         for body in ({"prompt": "  "}, {"prompt": "hi", "workflow": "nope"}):

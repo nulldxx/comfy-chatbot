@@ -701,15 +701,16 @@ table on each side. See `ADR/workflow-kind-table.md`.
 
 ### LLM replies (`/llm`, `commands/llm.js`)
 
-`/llm <prompt>` runs an `llm/` workflow in ComfyUI and shows its answer as plain text.
+`/llm [-image] <prompt>` runs an `llm/` workflow in ComfyUI and shows its answer as plain text.
 Each question stands alone. See `ADR/llm-command.md`.
 
 - **Template**: `<PROMPT>` and **exactly one text output node** (`ShowText`); every text
   output's contents are joined into the reply (`collect_text`, `generation_pipeline.py`).
 - **The `<INPUT_IMAGE>` loader stays wired in the template** and is bypassed at run time
   while no image is sent (`GenerationRequest.input_image_optional`, through
-  `strip_reference_nodes`). Supporting images means passing `input_image` from
-  `/api/llm`; the template needs no change.
+  `strip_reference_nodes`). `-image` (first or last word) sends the newest session image,
+  as `/i2i` uses, as `image` on `/api/llm`. A template with no `<INPUT_IMAGE>` then fails
+  the job.
 - It is an ordinary generation job with `kind="text"`, whose `done` event carries `text`
   instead of `images`. `/jobs` doesn't list it.
 - **The LLM stays loaded between requests** (`keep_loaded: true` in the template). The

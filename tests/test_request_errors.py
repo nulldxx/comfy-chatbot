@@ -119,6 +119,10 @@ CASES = [
     ("/api/video-story", {"prompt": "p", "clip_seconds": 99}, 400, "clip_seconds must be between 0.5 and 60"),
     ("/api/video-story", {"prompt": "p", "clip_seconds": "x", "llm": {"model": 3}}, 400, "Invalid LLM model name"),
 
+    ("/api/llm", {"image": GONE}, 400, "prompt is required"),
+    ("/api/llm", {"prompt": "p", "image": GONE}, 404, "Source image not found"),
+    ("/api/llm", {"prompt": "p", "image": "/images/a.mp4"}, 400, "Source image must be a supported image type"),
+
     ("/api/sequence-run", {}, 400, "A master prompt is required"),
     ("/api/sequence-run", {"prompt": "p"}, 400, "A recording session name is required"),
     ("/api/sequence-run", {"llm": {"model": 3}}, 400, "Invalid LLM model name"),

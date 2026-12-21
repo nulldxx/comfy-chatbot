@@ -304,14 +304,17 @@ def api_llm():
 
     The prompt goes to the model as typed, LoRA tags and all. Nothing is written to the
     gallery, so this doesn't need the output volume. ``model`` (from /sequence-llm)
-    replaces the workflow's own.
+    replaces the workflow's own. ``image``, an optional gallery image, fills the
+    template's <INPUT_IMAGE>.
     """
     data = request.get_json(force=True)
     prompt = parsers.require_text(data, "prompt", "prompt is required")
+    image_path = parsers.require_image(data)[1] if data.get("image") else None
     workflow_name = parsers.pick_workflow("llm", data.get("workflow"))
     server_address, server_os = parsers.server_target(data)
     return jsonify({"job_id": generation_service.start_generation_job(
         generation_service.llm_request(prompt, server_address, server_os, workflow_name,
+                                       input_image=image_path,
                                        llm_model=parsers.parse_llm_model(data.get("model"))),
         kind="text")})
 

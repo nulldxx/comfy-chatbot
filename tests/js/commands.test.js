@@ -253,6 +253,36 @@ describe('/llm', () => {
     expect(bubble.dataset.llmReply).toBeUndefined();
   });
 
+  test('-image, first or last, sends the newest session image', async () => {
+    state.sessionImages.push('/images/a.png', '/images/b.png');
+    const cases = [
+      ['/llm -image what is this?', 'what is this?', '/images/b.png'],
+      ['/llm what is this? -image', 'what is this?', '/images/b.png'],
+      ['/llm what does -image do?', 'what does -image do?', undefined],
+      ['/llm -images are what?', '-images are what?', undefined],
+    ];
+    for (const [raw, prompt, image] of cases) {
+      streams.length = 0;
+      await ask(raw, { type: 'done', text: 'ok' });
+      const body = JSON.parse(globalThis.fetch.mock.calls.at(-1)[1].body);
+      expect([body.prompt, body.image]).toEqual([prompt, image]);
+    }
+    state.sessionImages.length = 0;
+  });
+
+  test('-image needs a still image and a prompt', () => {
+    const { handleSlashCommand } = makeHandler();
+    handleSlashCommand('/llm -image hello');
+    expect(lastReply()).toContain('No image from this session');
+    state.sessionImages.push('/images/a.png', '/images/b.mp4');
+    handleSlashCommand('/llm -image hello');
+    expect(lastReply()).toContain('is a video');
+    handleSlashCommand('/llm -image');
+    expect(lastReply()).toContain('Provide a prompt');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    state.sessionImages.length = 0;
+  });
+
   test('needs a prompt', () => {
     makeHandler().handleSlashCommand('/llm');
     expect(lastReply()).toContain('Provide a prompt');

@@ -153,6 +153,13 @@ class EditGraphTests(unittest.TestCase):
         self.assertEqual(workflow["1"]["inputs"]["image"], "up.png")
         self.assertEqual(workflow["2"]["inputs"]["image"], ["1", 0])
 
+    def test_optional_input_image_needs_a_slot_when_supplied(self):
+        server = MagicMock()
+        with self.assertRaisesRegex(ValueError, "can't take an image"):
+            gp.upload_inputs(_request(input_image_optional=True, input_image=Path("/x/in.png")),
+                             '{"1": {"inputs": {"prompt": "<PROMPT>"}}}', {}, server, _Sent())
+        server.upload_image.assert_not_called()
+
     def test_pruning_runs_before_conversion_and_model_choice_after(self):
         # The converter sees the graph as authored (still UI format, comma list not
         # yet collapsed); the model is picked from what it returns.
