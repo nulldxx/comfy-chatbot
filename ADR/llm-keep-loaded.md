@@ -10,7 +10,8 @@ image runs, `/purge` and auto-purge, because ComfyUI doesn't know the process ex
 ## Decision
 
 - **The node gives up the GPU; the app has no code for this.** The node
-  (`custom_nodes/local-gguf-llm` on the ComfyUI host, not in this repo) wraps two ComfyUI
+  (`custom_nodes/local-gguf-llm` on the ComfyUI host; source in the private repo
+  `nulldxx/local-gguf-llm`) wraps two ComfyUI
   functions so that each stops the server first:
   - `load_models_gpu`: another model is about to load, whoever submitted the run;
   - `unload_all_models`: `/free`, which `/purge` and auto-purge call.
