@@ -26,7 +26,7 @@ import {
 import { closeEditStage, handleEditKey, isEditStageOpen, showInEditStage } from './edit_stage.js';
 import { applyProgressTick } from './progress.js';
 import { makeCommandHandler } from './commands.js';
-import { renderLlmReply } from './commands/llm.js';
+import { renderLlmReply, sendLlmChat } from './commands/llm.js';
 import { initSidebar } from './sidebar.js';
 import { initMediaMenu } from './mediamenu.js';
 import { initPrivacyMode, isPrivacyMode } from './privacy.js';
@@ -132,12 +132,17 @@ function updateHeaderStatus() {
   const srv = state.currentServer  ? state.currentServer.name  : DEFAULT_SERVER;
   // In /t2v mode prompts go to the text2video workflow, so show that one — the
   // t2i workflow name would be actively misleading about what a prompt will do.
-  const wf  = state.t2vMode
-    ? (activeWorkflow('text2video') || 'text2video')
-    : activeWorkflow('generation');
-  const mode = state.t2vMode ? '  ·  🎬 t2v' : '';
+  // An open /llm-chat takes plain messages ahead of either.
+  const chatting = !!state.llmChat;
+  const wf  = chatting ? (state.sequenceLlm || activeWorkflow('llm') || 'llm')
+    : state.t2vMode ? (activeWorkflow('text2video') || 'text2video')
+      : activeWorkflow('generation');
+  const mode = chatting ? '  ·  💬 chat' : state.t2vMode ? '  ·  🎬 t2v' : '';
   const privacy = isPrivacyMode() ? '  ·  🙈 privacy' : '';
   document.getElementById('header-status').textContent = `${srv}  ·  ${wf}${mode}${privacy}`;
+  sendBtn.textContent = chatting ? 'Send' : 'Generate';
+  inputEl.placeholder = chatting ? 'Message the LLM… (/quit to end the chat)'
+    : 'Describe the image you want to generate…';
 }
 initPrivacyMode();
 updateHeaderStatus();
@@ -1044,6 +1049,7 @@ function doRecordSave() {
       lastSequence: state.lastSequence,
       videoStory: state.videoStory,
       characterSheet: state.characterSheet,
+      llmChat: state.llmChat,
       promptHistory: state.history.slice(),
       messages: captureSessionMessages(),
     },
@@ -1077,6 +1083,7 @@ function restoreSession(data) {
   messagesEl.innerHTML = '';
 
   loadSettings(state, data.settings || {});
+  state.llmChat = data.llmChat || null;
   state.iterationsFromSequence = false;
   updateHeaderStatus();
 
@@ -1153,7 +1160,8 @@ function sendMessage() {
     return;
   }
 
-  if (!raw && state.history.length) raw = state.history[0];
+  // An empty box repeats the last prompt, but not in a conversation.
+  if (!raw && state.history.length && !state.llmChat) raw = state.history[0];
   if (!raw || sendBtn.disabled) return;
 
   if (raw.startsWith('#')) {
@@ -1208,6 +1216,13 @@ function sendMessage() {
   if (state.history[0] !== raw) state.history.unshift(raw);
   state.historyIdx = -1;
   state.savedDraft = '';
+
+  if (state.llmChat) {
+    inputEl.value = '';
+    inputEl.style.height = 'auto';
+    sendLlmChat(expandAliases(raw, state.ALIASES));
+    return;
+  }
 
   if (state.iterationsFromSequence) {
     state.iterations = 1;

@@ -143,7 +143,7 @@ export const sequenceCommands = [
     args: ' ',
     help: 'choose the LLM behind <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> for this chat: <code>grok</code> (the default) or a local model such as <code>qwen4-256k:latest</code>, which <code>/llm</code> then uses too (no argument shows the current one)',
     notes: 'a local model runs in ComfyUI through the <code>/llm-workflow</code>, on the chat\'s <code>/server</code> &nbsp;·&nbsp; if it fails, the run stops rather than falling back to Grok',
-    run({ raw }) {
+    run({ raw, deps }) {
       addMessage('user', escapeHtml(raw), raw);
       const model = raw.trim().slice('/sequence-llm'.length).trim();
       if (!model) {
@@ -152,10 +152,12 @@ export const sequenceCommands = [
       }
       if (model.toLowerCase() === 'grok') {
         state.sequenceLlm = null;
+        deps.updateHeaderStatus();
         addMessage('bot', 'Sequence and story prompts are now written by <b>Grok</b>. <code>/llm</code> uses its workflow\'s own model.');
         return;
       }
       state.sequenceLlm = model;
+      deps.updateHeaderStatus();        // names the model while an /llm-chat is open
       addMessage('bot', `Sequence and story prompts in this chat, and <code>/llm</code>, now use <code>${escapeHtml(model)}</code>, running in ComfyUI. <code>/sequence-llm grok</code> switches back.`);
     },
   },

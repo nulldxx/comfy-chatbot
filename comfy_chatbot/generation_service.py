@@ -392,6 +392,31 @@ def local_llm(job_id, llm, server_address, server_os):
     return LocalLlm(llm["model"], ask)
 
 
+def start_llm_chat_turn(messages, system, llm_model, server_address, server_os, workflow_name):
+    """Ask an llm/ workflow for the next turn of a conversation; return the job_id.
+
+    ``messages`` are the user and assistant turns so far, ending with the new question.
+    The "done" event carries ``messages``, everything this turn added to the conversation,
+    which the client appends as it is. Today that is one reply. A turn that uses tools
+    would loop here and return the calls and their results as well.
+    """
+    question = messages[-1]["content"]
+    conversation = ([{"role": "system", "content": system}] if system else []) + messages
+
+    def turn(_emit, job_id):
+        with jobs_lock:
+            channel = jobs[job_id]["channel"]
+            cancel_event = jobs[job_id]["cancel"]
+            jobs[job_id]["server"] = server_address         # for /api/cancel
+        text = _run_generation_core(job_id, channel, cancel_event, llm_request(
+            question, server_address, server_os, workflow_name,
+            llm_model=llm_model, llm_messages=conversation), collect=collect_text)
+        return {"text": text, "messages": [{"role": "assistant", "content": text}]}
+
+    return start_background_job(turn, kind="text",
+                                summary=_build_summary(workflow_name, question, "text"))
+
+
 def run_generation(job_id, request):
     """Run one generation as its own tracked job. A "text" job's done event carries
     ``text`` rather than ``images``.

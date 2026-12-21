@@ -124,6 +124,7 @@ class GenerationRequest:
     llm_model: str | None = None            # None = the template's own
     llm_system_prompt: str | None = None
     llm_min_tokens: int | None = None       # raises max_tokens, never lowers it
+    llm_messages: list | None = None        # whole conversation; its last turn is `prompt`
     video: VideoSpec = field(default_factory=VideoSpec)
     references: ReferenceSet = field(default_factory=ReferenceSet)
 
@@ -438,14 +439,18 @@ def _prune_graph(workflow, plan, disabled_optimizations, server, send):
     return workflow
 
 
-def _apply_llm_overrides(workflow, request, send):
-    """Set the model, system prompt and reply length on the node that takes the prompt.
+def _apply_llm_overrides(workflow, request, server, send):
+    """Set the model, system prompt, reply length and conversation on the node that takes
+    the prompt.
 
-    Only literal inputs the node already has are changed. A picked model that has nowhere
-    to go is an error, rather than an answer from some other model.
+    Only literal inputs the node already has are changed, apart from ``messages``, which
+    templates don't carry. A picked model or a conversation that has nowhere to go is an
+    error, rather than an answer from some other model or one that has forgotten the chat.
     """
-    nodes = [node["inputs"] for node in workflow.values()
-             if isinstance(node, dict) and (node.get("inputs") or {}).get("prompt") == request.prompt]
+    prompt_nodes = [node for node in workflow.values()
+                    if isinstance(node, dict)
+                    and (node.get("inputs") or {}).get("prompt") == request.prompt]
+    nodes = [node["inputs"] for node in prompt_nodes]
 
     def has_text(inputs, key):
         return isinstance(inputs.get(key), str)
@@ -464,8 +469,19 @@ def _apply_llm_overrides(workflow, request, send):
         if request.llm_min_tokens and isinstance(inputs.get("max_tokens"), int):
             inputs["max_tokens"] = max(inputs["max_tokens"], request.llm_min_tokens)
 
+    if request.llm_messages:
+        # ComfyUI drops inputs a node doesn't declare without a word, so ask first.
+        targets = [node for node in prompt_nodes
+                   if server.node_has_input(node.get("class_type", ""), "messages")]
+        if not targets:
+            raise ValueError("This LLM workflow's node can't hold a conversation: it has no "
+                             "messages input. If it is LocalGGUFGenerate, update "
+                             "local-gguf-llm on this server and restart ComfyUI.")
+        for node in targets:
+            node["inputs"]["messages"] = json.dumps(request.llm_messages)
 
-def _apply_overrides(workflow, request, model_variant, send):
+
+def _apply_overrides(workflow, request, model_variant, server, send):
     """Model, resolution, steps and seed, on an API-format graph. Mutates it."""
     # Alternate models: a loader may name several interchangeable checkpoints as a
     # comma-separated list, one of which the "@model" suffix picked. Run
@@ -476,8 +492,8 @@ def _apply_overrides(workflow, request, model_variant, send):
     if chosen and model_variant:
         send("progress", message=f"Model: {chosen[0]}")
 
-    if request.llm_model:
-        _apply_llm_overrides(workflow, request, send)
+    if request.llm_model or request.llm_messages:
+        _apply_llm_overrides(workflow, request, server, send)
 
     if request.width and request.height:
         apply_resolution(workflow, request.width, request.height)
@@ -499,8 +515,8 @@ def _apply_overrides(workflow, request, model_variant, send):
 def edit_graph(template, mapping, plan, request, model_variant, server, send):
     """Turn a template into the graph to submit; return ``(workflow, seed)``.
 
-    ``server`` is only asked for node output types (single-track reference videos) and
-    to convert a UI-format workflow. ``seed`` is None for a graph with no seed input.
+    ``server`` is only asked about node classes (single-track reference videos, LLM
+    conversations) and to convert a UI-format workflow. ``seed`` is None for a graph with no seed input.
     The order matters: pruning, then conversion, then the overrides.
     """
     workflow = _parse_graph(template, mapping, send)
@@ -508,7 +524,7 @@ def edit_graph(template, mapping, plan, request, model_variant, server, send):
     if "nodes" in workflow:
         send("progress", message="Converting UI-format workflow to API format...")
         workflow = server.convert_ui_to_api_format(workflow)
-    _apply_overrides(workflow, request, model_variant, send)
+    _apply_overrides(workflow, request, model_variant, server, send)
     used = collect_seeds(workflow)
     return workflow, used[0] if used else None
 

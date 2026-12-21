@@ -309,6 +309,22 @@ def parse_llm_model(value):
     return value.strip()
 
 
+def parse_chat_messages(data):
+    """The /llm-chat turns in ``data["messages"]``, ending with the user's new one."""
+    messages = data.get("messages")
+    if not isinstance(messages, list) or not messages:
+        raise ApiError("messages must be a non-empty list")
+    out = []
+    for m in messages:
+        if (not isinstance(m, dict) or m.get("role") not in ("user", "assistant")
+                or not isinstance(m.get("content"), str) or not m["content"].strip()):
+            raise ApiError("Each message needs a role (user or assistant) and text content")
+        out.append({"role": m["role"], "content": m["content"]})
+    if out[-1]["role"] != "user":
+        raise ApiError("The last message must be the user's")
+    return out
+
+
 def parse_sequence_llm(data):
     """The /sequence-llm choice in ``data["llm"]``: {model, workflow}, or None for Grok."""
     block = data.get("llm")

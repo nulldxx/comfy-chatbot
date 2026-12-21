@@ -721,6 +721,23 @@ Each question stands alone. See `ADR/llm-command.md`.
 - Saved with the chat as `{role: 'bot', images: [], text, llm: true}`, from
   `bubble.dataset.llmReply`.
 
+### LLM conversations (`/llm-chat`, `/quit`)
+
+`/llm-chat [system prompt]` opens a conversation: plain messages go to the LLM, with
+everything said so far, until `/quit`. See `ADR/llm-chat.md`.
+
+- `state.llmChat = {system, messages}` holds it, as OpenAI-style turns. It is chat content,
+  like `videoStory`: saved with the session, reset by `newChat`, not a setting.
+- `POST /api/llm-chat` is stateless: each turn posts the whole conversation. The `done`
+  event's `messages` are what the turn added, and the client appends them **uninterpreted**.
+  Tools belong in a loop in `start_llm_chat_turn` (`generation_service.py`), returning the
+  calls and results there too.
+- `GenerationRequest.llm_messages` becomes the node's `messages` input. A node that doesn't
+  declare it fails the job (`ComfyServer.node_has_input`), because ComfyUI would drop the
+  input silently and the model would forget the chat.
+- The node (`nulldxx/local-gguf-llm`) drops the oldest turns when the context is full.
+- A failed or cancelled turn is not added. Macro steps still generate images.
+
 ### Choosing the sequence LLM (`/sequence-llm`)
 
 `/sequence-llm <model>` makes a local model write the prompts of `/sequence`,

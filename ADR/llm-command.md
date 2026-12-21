@@ -35,5 +35,5 @@ and the app could only collect image and video files.
 
 ## Not covered
 
-Several images at once, memory of earlier questions, streaming the answer, showing the thinking
+Several images at once, memory of earlier questions (see `/llm-chat`, `ADR/llm-chat.md`), streaming the answer, showing the thinking
 output, rendered Markdown, and listing in `/jobs`.

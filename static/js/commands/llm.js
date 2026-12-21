@@ -1,4 +1,5 @@
 // /llm: ask a language model running in ComfyUI. See ADR/llm-command.md.
+// /llm-chat: a conversation with one, until /quit. See ADR/llm-chat.md.
 
 import { addMessage, clearBubble, scrollBottom, sendBtn } from '../dom.js';
 import { escapeHtml, expandAliases, isVideoUrl } from '../utils.js';
@@ -34,8 +35,14 @@ function parseLlmArgs(args) {
   return { prompt: prompt.trim(), withImage: prompt !== args };
 }
 
-// Resolves once the answer, failure or cancellation is on screen.
-function askLlm(prompt, image) {
+// Tells chat.js to save: an answer arrived, or a conversation was opened or closed.
+function changed() {
+  document.dispatchEvent(new CustomEvent('llm-reply'));
+}
+
+// Post a question and show the answer in a new bubble. onDone(msg) gets the job's "done"
+// event. Resolves once the answer, failure or cancellation is on screen.
+function runLlmJob(url, body, onDone = () => {}) {
   const bubble = addMessage('bot', `
     <div class="status-text">Asking ${escapeHtml(state.sequenceLlm || 'the LLM')}…</div>
     <div class="progress-bar-wrap"><div class="progress-bar"></div></div>
@@ -58,10 +65,9 @@ function askLlm(prompt, image) {
   };
 
   const workflow = activeWorkflow('llm');
-  return api('/api/llm', {
+  return api(url, {
     json: {
-      prompt,
-      ...(image ? { image } : {}),
+      ...body,
       ...(workflow ? { workflow } : {}),
       ...(state.sequenceLlm ? { model: state.sequenceLlm } : {}),
       ...(state.currentServer ? { server: state.currentServer.address, server_os: state.currentServer.os } : {}),
@@ -81,7 +87,8 @@ function askLlm(prompt, image) {
         done: msg => {
           cancelBtn.remove();
           renderLlmReply(bubble, msg.text);
-          document.dispatchEvent(new CustomEvent('llm-reply'));
+          onDone(msg);
+          changed();
           resolve();
         },
         error: msg => reject(new Error(msg.message || 'unknown error')),
@@ -95,6 +102,21 @@ function askLlm(prompt, image) {
     .then(scrollBottom);
 }
 
+// Send a plain message to the open conversation. It joins the context only once it is
+// answered, so a failed or cancelled one can be sent again. The answer goes to the
+// conversation it was asked in, even if another has been opened since.
+export function sendLlmChat(text) {
+  const chat = state.llmChat;
+  const question = { role: 'user', content: text };
+  addMessage('user', escapeHtml(text), text);
+  sendBtn.disabled = true;
+  return runLlmJob('/api/llm-chat', {
+    system: chat.system,
+    messages: [...chat.messages, question],
+  }, msg => { chat.messages.push(question, ...msg.messages); })
+    .finally(() => { sendBtn.disabled = false; });
+}
+
 export const llmCommands = [
   {
     name: '/llm',
@@ -102,7 +124,7 @@ export const llmCommands = [
     summary: 'ask a language model running in ComfyUI; replies in text',
     args: ' ',
     help: 'ask a language model running in ComfyUI and show its answer as text; <code>-image</code> shows it the last image from this session',
-    notes: 'each question stands alone — earlier ones are not remembered &nbsp;·&nbsp; pick the model\'s workflow with <code>/llm-workflow</code>, or the model itself with <code>/sequence-llm</code>',
+    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; pick the model\'s workflow with <code>/llm-workflow</code>, or the model itself with <code>/sequence-llm</code>',
     run({ raw }) {
       const args = parseLlmArgs(raw.trim().slice('/llm'.length).trim());
       const prompt = expandAliases(args.prompt, state.ALIASES);
@@ -122,7 +144,47 @@ export const llmCommands = [
         return;
       }
       sendBtn.disabled = true;
-      return askLlm(prompt, image).finally(() => { sendBtn.disabled = false; });
+      return runLlmJob('/api/llm', { prompt, ...(image ? { image } : {}) })
+        .finally(() => { sendBtn.disabled = false; });
+    },
+  },
+  {
+    name: '/llm-chat',
+    usage: '/llm-chat [system prompt]',
+    summary: 'chat with a language model that remembers the conversation; /quit ends it',
+    args: ' ',
+    help: 'start a conversation with a language model running in ComfyUI — plain messages go to it, and it remembers them, until <code>/quit</code>; the system prompt applies throughout (without one, the workflow\'s own is used)',
+    notes: 'slash commands still work, and <code>#macro</code> steps still generate images &nbsp;·&nbsp; same model and workflow as <code>/llm</code> &nbsp;·&nbsp; saved with the chat &nbsp;·&nbsp; when the conversation outgrows the model\'s context, the oldest turns are forgotten',
+    run({ raw, deps }) {
+      const system = expandAliases(raw.trim().slice('/llm-chat'.length).trim(), state.ALIASES);
+      addMessage('user', escapeHtml(raw), raw);
+      if (!system && state.llmChat) {
+        addMessage('bot', `You are chatting with the LLM. System prompt: ${state.llmChat.system
+          ? `<code>${escapeHtml(state.llmChat.system)}</code>` : 'the workflow\'s own'}.<br><code>/quit</code> ends the chat; <code>/llm-chat &lt;system prompt&gt;</code> starts a new one.`);
+        return;
+      }
+      state.llmChat = { system, messages: [] };
+      deps.updateHeaderStatus();
+      addMessage('bot', `${system ? 'Chat' : 'Chat, with the workflow\'s own system prompt,'} started with <b>${escapeHtml(state.sequenceLlm || 'the LLM')}</b>. Plain messages now go to it; <code>/quit</code> ends the chat.`);
+      changed();
+    },
+  },
+  {
+    name: '/quit',
+    usage: '/quit',
+    summary: 'end the /llm-chat conversation',
+    args: '',
+    help: 'end the <code>/llm-chat</code> conversation — plain messages generate images again',
+    run({ raw, deps }) {
+      addMessage('user', escapeHtml(raw), raw);
+      if (!state.llmChat) {
+        addMessage('bot', 'No LLM chat is open — <code>/llm-chat &lt;system prompt&gt;</code> starts one.');
+        return;
+      }
+      state.llmChat = null;
+      deps.updateHeaderStatus();
+      addMessage('bot', `Chat ended. Plain messages generate ${state.t2vMode ? 'videos' : 'images'} again.`);
+      changed();
     },
   },
 ];

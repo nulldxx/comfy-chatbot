@@ -27,6 +27,7 @@ export function makeCommandHandler(deps) {
     state.videoStory = null;
     document.dispatchEvent(new CustomEvent('video-story-changed'));
     state.characterSheet = null;
+    state.llmChat = null;
     notifyCharacterSheetChanged();
     state.fauxFullscreenEls.clear();
     document.body.style.overflow = '';

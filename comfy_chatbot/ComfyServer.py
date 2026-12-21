@@ -30,6 +30,7 @@ class JobRetry(Exception):
 # re-fetch every time; keyed on the address too because two ComfyUI hosts can run
 # different custom-node builds. Node definitions don't change while ComfyUI is running.
 _OBJECT_INFO_CACHE = {}
+_NODE_INPUTS_SEEN: set = set()     # (server, class_type, input) known to exist
 _OBJECT_INFO_LOCK = threading.Lock()
 
 
@@ -404,6 +405,26 @@ class ComfyServer:
         name = result.get("name", media_path.name)
         sub = result.get("subfolder", "")
         return f"{sub}/{name}" if sub else name
+
+    def node_has_input(self, class_type, name, timeout=10):
+        """Whether a node class declares an input, from GET /object_info/<class_type>.
+
+        Only a yes is cached: a no may be fixed by updating the node. Raises requests
+        exceptions on transport failure.
+        """
+        key = (self.server, class_type, name)
+        with _OBJECT_INFO_LOCK:
+            if key in _NODE_INPUTS_SEEN:
+                return True
+        url = f"http://{self.server}/object_info/{quote(class_type, safe='')}"
+        response = requests.get(url, timeout=timeout)
+        response.raise_for_status()
+        groups = ((response.json() or {}).get(class_type) or {}).get("input") or {}
+        found = any(name in (group or {}) for group in groups.values())
+        if found:
+            with _OBJECT_INFO_LOCK:
+                _NODE_INPUTS_SEEN.add(key)
+        return found
 
     def get_node_output_types(self, class_type, timeout=10):
         """Declared output type names for a node class, e.g. ["IMAGE","MASK","AUDIO"].

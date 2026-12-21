@@ -9,6 +9,7 @@ const { registry } = await import('../../static/js/commands/index.js');
 const { createRegistry } = await import('../../static/js/commands/registry.js');
 const { SETTINGS_MENU } = await import('../../static/js/commands/session.js');
 const { SLASH_COMMANDS } = await import('../../static/js/autocomplete.js');
+const { sendLlmChat } = await import('../../static/js/commands/llm.js');
 const await_utils = await import('../../static/js/utils.js');
 const { escapeHtml } = await_utils;
 
@@ -287,6 +288,101 @@ describe('/llm', () => {
     makeHandler().handleSlashCommand('/llm');
     expect(lastReply()).toContain('Provide a prompt');
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('/llm-chat', () => {
+  let streams;
+  let onReply;
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  const lastBody = () => JSON.parse(globalThis.fetch.mock.calls.at(-1)[1].body);
+  const say = async (text, event) => {
+    const done = sendLlmChat(text);
+    await flush();
+    onReply?.();
+    streams.at(-1).onmessage({ data: JSON.stringify(event) });
+    await done;
+  };
+  const answer = text => ({ type: 'done', text, messages: [{ role: 'assistant', content: text }] });
+
+  beforeEach(() => {
+    streams = [];
+    onReply = null;
+    state.llmChat = null;
+    globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
+    globalThis.EventSource = class { constructor() { streams.push(this); } close() {} };
+    globalThis.fetch = jest.fn(() => Promise.resolve({
+      ok: true, status: 200, text: () => Promise.resolve('{"job_id":"j"}') }));
+  });
+  afterEach(() => {
+    state.llmChat = null;
+    delete globalThis.fetch;
+    delete globalThis.EventSource;
+  });
+
+  test('each turn sends the system prompt and everything said so far', async () => {
+    const { handleSlashCommand, deps } = makeHandler();
+    handleSlashCommand('/llm-chat You are  a pirate');
+    expect(deps.updateHeaderStatus).toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    await say('I am Ann', answer('Ahoy Ann'));
+    expect(globalThis.fetch.mock.calls[0][0]).toBe('/api/llm-chat');
+    expect(lastBody()).toMatchObject({
+      system: 'You are  a pirate', messages: [{ role: 'user', content: 'I am Ann' }], workflow: 'default-llm' });
+    await say('who am I?', answer('Ann'));
+    expect(lastBody().messages).toEqual([
+      { role: 'user', content: 'I am Ann' },
+      { role: 'assistant', content: 'Ahoy Ann' },
+      { role: 'user', content: 'who am I?' },
+    ]);
+    expect(state.llmChat.messages).toHaveLength(4);
+  });
+
+  test('a failed or cancelled turn stays out of the context', async () => {
+    makeHandler().handleSlashCommand('/llm-chat x');
+    await say('one', { type: 'error', message: 'boom' });
+    expect(lastReply()).toContain('LLM failed: boom');
+    await say('two', { type: 'cancelled' });
+    expect(state.llmChat.messages).toEqual([]);
+  });
+
+  test('an answer goes to the conversation it was asked in', async () => {
+    const { handleSlashCommand } = makeHandler();
+    handleSlashCommand('/llm-chat a');
+    const first = state.llmChat;
+    onReply = () => handleSlashCommand('/llm-chat b');
+    await say('hi', answer('yo'));
+    expect(first.messages).toHaveLength(2);
+    expect(state.llmChat).toEqual({ system: 'b', messages: [] });
+  });
+
+  test('bare, it opens with no system prompt, then only describes the open chat', () => {
+    const { handleSlashCommand } = makeHandler();
+    handleSlashCommand('/llm-chat');
+    expect(state.llmChat).toEqual({ system: '', messages: [] });
+    handleSlashCommand('/llm-chat a<b');
+    const chat = state.llmChat;
+    handleSlashCommand('/llm-chat');
+    expect(state.llmChat).toBe(chat);
+    expect(lastReply()).toContain('a&lt;b');
+  });
+
+  test('/quit ends it', () => {
+    const { handleSlashCommand } = makeHandler();
+    handleSlashCommand('/quit');
+    expect(lastReply()).toContain('No LLM chat is open');
+    handleSlashCommand('/llm-chat x');
+    handleSlashCommand('/quit');
+    expect(state.llmChat).toBeNull();
+  });
+
+  test('a new chat closes it', () => {
+    const { handleSlashCommand, newChat } = makeHandler({
+      detachActiveSequenceRun: jest.fn(), newTempSessionName: () => 'temp-x' });
+    handleSlashCommand('/llm-chat x');
+    newChat();
+    expect(state.llmChat).toBeNull();
   });
 });
 

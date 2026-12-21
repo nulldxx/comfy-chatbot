@@ -319,6 +319,27 @@ def api_llm():
         kind="text")})
 
 
+@bp.route("/api/llm-chat", methods=["POST"])
+@login_required
+def api_llm_chat():
+    """The next turn of an /llm-chat conversation. The "done" event carries ``messages``,
+    what the turn added, and ``text``, the reply.
+
+    The server keeps nothing between turns: ``messages`` is the whole conversation, ending
+    with the new question. ``system`` applies to all of it; empty means the workflow's own.
+    """
+    data = request.get_json(force=True)
+    messages = parsers.parse_chat_messages(data)
+    system = data.get("system") or ""
+    if not isinstance(system, str):
+        raise ApiError("system must be text")
+    model = parsers.parse_llm_model(data.get("model"))
+    workflow_name = parsers.pick_workflow("llm", data.get("workflow"))
+    server_address, server_os = parsers.server_target(data)
+    return jsonify({"job_id": generation_service.start_llm_chat_turn(
+        messages, system.strip(), model, server_address, server_os, workflow_name)})
+
+
 @bp.route("/api/inpaint", methods=["POST"])
 @login_required
 def api_inpaint():

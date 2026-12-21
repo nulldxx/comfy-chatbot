@@ -123,6 +123,14 @@ CASES = [
     ("/api/llm", {"prompt": "p", "image": GONE}, 404, "Source image not found"),
     ("/api/llm", {"prompt": "p", "image": "/images/a.mp4"}, 400, "Source image must be a supported image type"),
 
+    ("/api/llm-chat", {}, 400, "messages must be a non-empty list"),
+    ("/api/llm-chat", {"messages": [1]}, 400, "Each message needs a role (user or assistant) and text content"),
+    ("/api/llm-chat", {"messages": [{"role": "system", "content": "x"}]}, 400, "Each message needs a role (user or assistant) and text content"),
+    ("/api/llm-chat", {"messages": [{"role": "user", "content": " "}]}, 400, "Each message needs a role (user or assistant) and text content"),
+    ("/api/llm-chat", {"messages": [{"role": "assistant", "content": "x"}]}, 400, "The last message must be the user's"),
+    ("/api/llm-chat", {"messages": [{"role": "user", "content": "x"}], "system": 1}, 400, "system must be text"),
+    ("/api/llm-chat", {"messages": [{"role": "user", "content": "x"}], "model": 3}, 400, "Invalid LLM model name"),
+
     ("/api/sequence-run", {}, 400, "A master prompt is required"),
     ("/api/sequence-run", {"prompt": "p"}, 400, "A recording session name is required"),
     ("/api/sequence-run", {"llm": {"model": 3}}, 400, "Invalid LLM model name"),

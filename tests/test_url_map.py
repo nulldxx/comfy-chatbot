@@ -67,6 +67,7 @@ ROUTES = [
     ("/api/last-seed", "GET"),
     ("/api/last-sent-workflow", "GET"),
     ("/api/llm", "POST"),
+    ("/api/llm-chat", "POST"),
     ("/api/llm-workflows", "GET"),
     ("/api/logoff", "POST"),
     ("/api/loras", "GET"),
