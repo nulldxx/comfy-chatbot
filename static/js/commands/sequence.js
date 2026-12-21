@@ -36,7 +36,7 @@ export const sequenceCommands = [
     usage: '/sequence <master prompt>',
     summary: 'generate a prompt sequence from a master prompt',
     args: ' ',
-    help: 'ask Grok (or the <code>/sequence-llm</code> model) to expand a master prompt into a sequence of prompts, then generate an image for each one after another',
+    help: 'ask Grok (or the model picked with <code>/llm</code>) to expand a master prompt into a sequence of prompts, then generate an image for each one after another',
     notes: 'count comes from <code>/iterations</code> (or 15 if iterations is 1) &nbsp;·&nbsp; Grok needs <code>XAI_API_KEY</code> set on the server',
     run({ raw, deps }) {
       const master = expandAliases(raw.slice('/sequence'.length).trim(), state.ALIASES);
@@ -86,7 +86,7 @@ export const sequenceCommands = [
     usage: '/video-story <prompt>',
     summary: 'one continuous story as /iterations video clips — editable table, ⏭ chains them',
     args: ' ',
-    help: 'Grok (or the <code>/sequence-llm</code> model) writes one continuous story as <code>/iterations</code> video clips (5 if unset), each picking up where the last clip ends and sized to the <code>/video-settings</code> length; shows an editable table — click a row to make it the current shot, ➕/🗑 under the table insert a blank shot after it or delete it, 📋 on a row copies it for the metadata editor\'s Clone button, and ⏭ on a video cuts its last frame and starts the next shot',
+    help: 'Grok (or the model picked with <code>/llm</code>) writes one continuous story as <code>/iterations</code> video clips (5 if unset), each picking up where the last clip ends and sized to the <code>/video-settings</code> length; shows an editable table — click a row to make it the current shot, ➕/🗑 under the table insert a blank shot after it or delete it, 📋 on a row copies it for the metadata editor\'s Clone button, and ⏭ on a video cuts its last frame and starts the next shot',
     run({ raw }) {
       const master = expandAliases(raw.slice('/video-story'.length).trim(), state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);
@@ -134,31 +134,6 @@ export const sequenceCommands = [
           bubble.innerHTML = `<span style="color:var(--danger)">⚠ Video story failed: ${escapeHtml(err.message)}</span>`;
           scrollBottom();
         });
-    },
-  },
-  {
-    name: '/sequence-llm',
-    usage: '/sequence-llm <grok|model>',
-    summary: 'choose who writes sequence & story prompts: Grok or a local model',
-    args: ' ',
-    help: 'choose the LLM behind <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> for this chat: <code>grok</code> (the default) or a local model such as <code>qwen4-256k:latest</code>, which <code>/llm</code> then uses too (no argument shows the current one)',
-    notes: 'a local model runs in ComfyUI through the <code>/llm-workflow</code>, on the chat\'s <code>/server</code> &nbsp;·&nbsp; if it fails, the run stops rather than falling back to Grok',
-    run({ raw, deps }) {
-      addMessage('user', escapeHtml(raw), raw);
-      const model = raw.trim().slice('/sequence-llm'.length).trim();
-      if (!model) {
-        addMessage('bot', `Sequence and story prompts are written by <code>${escapeHtml(state.sequenceLlm || 'grok')}</code>.<br>Usage: <code>/sequence-llm &lt;grok|model&gt;</code> — e.g. <code>/sequence-llm qwen4-256k:latest</code>`);
-        return;
-      }
-      if (model.toLowerCase() === 'grok') {
-        state.sequenceLlm = null;
-        deps.updateHeaderStatus();
-        addMessage('bot', 'Sequence and story prompts are now written by <b>Grok</b>. <code>/llm</code> uses its workflow\'s own model.');
-        return;
-      }
-      state.sequenceLlm = model;
-      deps.updateHeaderStatus();        // names the model while an /llm-chat is open
-      addMessage('bot', `Sequence and story prompts in this chat, and <code>/llm</code>, now use <code>${escapeHtml(model)}</code>, running in ComfyUI. <code>/sequence-llm grok</code> switches back.`);
     },
   },
   {

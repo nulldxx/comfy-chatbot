@@ -274,7 +274,7 @@ def resolve_references(data):
 def parse_sequence_request(data, llm):
     """Validate a /sequence-style request, returning (master, count, replacements).
 
-    ``llm`` is the parsed /sequence-llm choice from ``parse_sequence_llm`` — None
+    ``llm`` is the parsed /llm model choice from ``parse_sequence_llm`` — None
     for Grok. The master prompt is the one thing here that leaves the box: it's
     posted verbatim to Grok, so it's what the optional profanity filter guards —
     but only for a Grok run. A local model never sees the prompt leave the
@@ -326,7 +326,7 @@ def parse_chat_messages(data):
 
 
 def parse_sequence_llm(data):
-    """The /sequence-llm choice in ``data["llm"]``: {model, workflow}, or None for Grok."""
+    """The /llm model choice in ``data["llm"]``: {model, workflow}, or None for Grok."""
     block = data.get("llm")
     if block is None:
         return None

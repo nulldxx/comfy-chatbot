@@ -285,7 +285,7 @@ describe('/llm', () => {
   });
 
   test('needs a prompt', () => {
-    makeHandler().handleSlashCommand('/llm');
+    makeHandler().handleSlashCommand('/llm -image');
     expect(lastReply()).toContain('Provide a prompt');
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
@@ -386,27 +386,62 @@ describe('/llm-chat', () => {
   });
 });
 
-describe('/sequence-llm', () => {
-  afterEach(() => { state.sequenceLlm = null; });
+describe('the /llm picker', () => {
+  const reply = (body, status = 200) => {
+    globalThis.fetch = jest.fn(() => Promise.resolve({
+      ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) }));
+  };
+  const open = async () => {
+    const { handleSlashCommand, deps } = makeHandler();
+    await handleSlashCommand('/llm');
+    const bubble = messagesEl.children.at(-1).querySelector('.bubble');
+    return { deps, bubble, buttons: bubble.querySelector('.sel-list').children };
+  };
 
-  test('picks a local model, and grok in any case goes back', () => {
-    const { handleSlashCommand } = makeHandler();
-    handleSlashCommand('/sequence-llm qwen2.5-coder:7b');
-    expect(state.sequenceLlm).toBe('qwen2.5-coder:7b');
-    expect(sequenceLlmPayload()).toEqual({ llm: { model: 'qwen2.5-coder:7b', workflow: 'default-llm' } });
-    handleSlashCommand('/sequence-llm Grok');
+  afterEach(() => {
+    state.sequenceLlm = null;
+    state.currentServer = null;
+    delete globalThis.fetch;
+  });
+
+  test('offers Grok and the models on the chat\'s server, marking current and default', async () => {
+    reply({ models: ['a<b', 'qwen:7b'], default: 'qwen:7b' });
+    state.currentServer = { name: 'box', address: 'box:1', os: 'unix' };
+    const { buttons } = await open();
+    expect(globalThis.fetch.mock.calls[0][0])
+      .toBe('/api/llm-models?workflow=default-llm&server=box%3A1');
+    expect(buttons).toHaveLength(3);
+    expect(buttons[0].innerHTML).toMatch(/^Grok.*✓/);
+    expect(buttons[1].innerHTML).toBe('a&lt;b');
+    expect(buttons[2].innerHTML).toContain('(workflow default)');
+    expect(buttons[2].innerHTML).not.toContain('✓');
+  });
+
+  test('picks a local model, then Grok again', async () => {
+    reply({ models: ['qwen:7b'], default: 'qwen:7b' });
+    const first = await open();
+    first.buttons[1].click();
+    expect(state.sequenceLlm).toBe('qwen:7b');
+    expect(sequenceLlmPayload()).toEqual({ llm: { model: 'qwen:7b', workflow: 'default-llm' } });
+    expect(first.deps.updateHeaderStatus).toHaveBeenCalled();
+    expect(first.bubble.innerHTML).toContain('LLM set to');
+
+    const second = await open();
+    expect(second.buttons[1].innerHTML).toContain('✓');
+    second.buttons[0].click();
     expect(state.sequenceLlm).toBeNull();
     expect(sequenceLlmPayload()).toEqual({});
   });
 
-  test('bare, it shows the current choice and changes nothing', () => {
-    const { handleSlashCommand } = makeHandler();
-    handleSlashCommand('/sequence-llm');
-    expect(lastReply()).toContain('written by <code>grok</code>');
-    state.sequenceLlm = 'a<b';
-    handleSlashCommand('/sequence-llm');
-    expect(lastReply()).toContain('written by <code>a&lt;b</code>');
-    expect(state.sequenceLlm).toBe('a<b');
+  test('still offers Grok, and the current model, when they cannot be listed', async () => {
+    reply({ error: 'box is <down>' }, 502);
+    state.sequenceLlm = 'old:1';
+    const { bubble, buttons } = await open();
+    expect(buttons).toHaveLength(2);
+    expect(buttons[1].innerHTML).toMatch(/old:1.*not listed.*✓/);
+    expect(bubble.children.at(-1).innerHTML).toContain('box is &lt;down&gt;');
+    buttons[0].click();
+    expect(state.sequenceLlm).toBeNull();
   });
 
   test('/llm and /video-story send the model', async () => {

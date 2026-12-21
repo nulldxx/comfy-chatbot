@@ -229,6 +229,26 @@ def list_workflow_variants(base_dir, workflow_name):
         return []
 
 
+def llm_model_node(workflow_name):
+    """(class_type, model) of the node that answers in an llm/ workflow: the one whose
+    ``prompt`` is <PROMPT>, with a literal ``model`` next to it. That is the node a picked
+    model is written into (generation_pipeline._apply_llm_overrides).
+    """
+    try:
+        path, _ = resolve_workflow_path(config.WORKFLOW_KINDS["llm"].directory, workflow_name)
+        # The dummy fill turns every string token, <PROMPT> included, into "placeholder".
+        graph = json.loads(fill_placeholders_for_validation(path.read_text()))
+    except (OSError, ValueError) as e:
+        raise ApiError(f"Could not read the LLM workflow {workflow_name}: {e}") from e
+    for node in graph.values() if isinstance(graph, dict) else ():
+        inputs = (node.get("inputs") if isinstance(node, dict) else None) or {}
+        if (isinstance(inputs, dict) and inputs.get("prompt") == "placeholder"
+                and isinstance(inputs.get("model"), str)):
+            return node.get("class_type", ""), inputs["model"]
+    raise ApiError(f"The LLM workflow {workflow_name} has no model input next to its "
+                   "<PROMPT>, so its model can't be changed")
+
+
 def resolve_workflow(workflow_name, available, kind):
     """Validate a workflow name against an allowlist and return the resolved name.
 

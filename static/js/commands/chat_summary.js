@@ -137,10 +137,10 @@ export function showChatSummary() {
   }
 
   rows.push({
-    label: 'Sequence LLM',
+    label: 'LLM',
     value: state.sequenceLlm
       ? `<code>${escapeHtml(state.sequenceLlm)}</code> <span style="color:var(--g-700)">— also used by /llm</span>`
-      : 'Grok',
+      : 'Grok <span style="color:var(--g-700)">— writes sequence &amp; story prompts</span>',
   });
 
   if (state.llmChat) {

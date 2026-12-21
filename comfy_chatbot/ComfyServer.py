@@ -426,6 +426,28 @@ class ComfyServer:
                 _NODE_INPUTS_SEEN.add(key)
         return found
 
+    def get_input_choices(self, class_type, name, timeout=10):
+        """The values a node class offers for a combo input, from GET /object_info/<class_type>.
+
+        Not cached: LocalGGUFGenerate, for one, lists the models installed right now.
+        Returns [] for an unknown class or an input that isn't a combo. Raises requests
+        exceptions on transport failure.
+        """
+        url = f"http://{self.server}/object_info/{quote(class_type, safe='')}"
+        response = requests.get(url, timeout=timeout)
+        response.raise_for_status()
+        groups = ((response.json() or {}).get(class_type) or {}).get("input") or {}
+        for group in groups.values():
+            spec = (group or {}).get(name)
+            if not spec:
+                continue
+            # Older form: [[choices], {options}]. Newer: ["COMBO", {"options": [choices]}].
+            choices = spec[0]
+            if choices == "COMBO" and len(spec) > 1:
+                choices = (spec[1] or {}).get("options")
+            return [c for c in choices if isinstance(c, str)] if isinstance(choices, list) else []
+        return []
+
     def get_node_output_types(self, class_type, timeout=10):
         """Declared output type names for a node class, e.g. ["IMAGE","MASK","AUDIO"].
 

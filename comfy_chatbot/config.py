@@ -240,7 +240,7 @@ VIDEO_OPTIMIZATIONS = ("turbo", "accel8fl", "accel8ref", "cache", "sage", "sol",
 # empty (the default) disables it. Only the master prompt of /sequence,
 # /video-sequence and /video-story is checked — and only for a Grok run,
 # since those are the commands that send a user's words off the appliance to a
-# third-party LLM; /sequence-llm keeps them local. Parsing and matching live
+# third-party LLM; a local model picked with /llm keeps them here. Parsing and matching live
 # in profanity.py.
 PROFANITY_FILTER = os.environ.get('PROFANITY_FILTER', '')
 

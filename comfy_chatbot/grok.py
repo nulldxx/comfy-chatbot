@@ -7,7 +7,7 @@ grok-prompt-gen script: one Grok call that returns a JSON array of prompts.
 It uses `requests` (already a project dependency) against the OpenAI-compatible
 x.ai chat-completions API, so no extra packages are needed.
 
-Each generator can be given a LocalLlm to ask instead of Grok (/sequence-llm); the
+Each generator can be given a LocalLlm to ask instead of Grok (picked with /llm); the
 instructions and the reply parsing are the same. See ADR/sequence-llm.md.
 
 Grok is configured entirely via environment variables (see docker-compose.yml):

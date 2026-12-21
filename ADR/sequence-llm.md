@@ -1,4 +1,7 @@
-# ADR: `/sequence-llm`, a local model in place of Grok
+# ADR: a local model in place of Grok
+
+> The `/sequence-llm` command this introduced is gone: a bare `/llm` picks the model
+> instead. See `ADR/llm-picker.md`. The rest still holds.
 
 ## Context
 
@@ -21,13 +24,13 @@ master prompt off the box. `/llm` already ran a local model in ComfyUI.
   existing job, so cancel and auto-purge work.
 - **No fallback to Grok.** An unusable reply is retried once with a new seed, then the run
   fails. A failure to run the model isn't retried.
-- **`/sequence-llm grok` leaves `/llm` local**, on its workflow's own model.
+- **Picking Grok leaves `/llm` local**, on its workflow's own model.
 - **The profanity filter guards only a Grok run.** The master prompt leaves the
   box only when Grok is posted it, so `parse_sequence_request` — which takes the
   parsed choice — skips the check for a local model.
 
 ## Not covered
 
-Listing installed models or checking a name when it is set, cancelling `/video-story`
+Cancelling `/video-story`
 from the UI, a separate model for `/llm`, and adjusting the template's context size, which
 may be too large for some models.

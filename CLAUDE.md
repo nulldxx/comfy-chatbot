@@ -738,12 +738,16 @@ everything said so far, until `/quit`. See `ADR/llm-chat.md`.
 - The node (`nulldxx/local-gguf-llm`) drops the oldest turns when the context is full.
 - A failed or cancelled turn is not added. Macro steps still generate images.
 
-### Choosing the sequence LLM (`/sequence-llm`)
+### Choosing the LLM (bare `/llm`)
 
-`/sequence-llm <model>` makes a local model write the prompts of `/sequence`,
-`/video-sequence` and `/video-story`, and answer `/llm`; `/sequence-llm grok` goes back.
-See `ADR/sequence-llm.md`.
+`/llm` with no arguments opens a picker of Grok and the local models (`renderLlmPicker`).
+A local model writes the prompts of `/sequence`, `/video-sequence` and `/video-story`, and
+answers `/llm`. Grok only writes those prompts: with it picked, `/llm <prompt>` runs the
+workflow's own model. See `ADR/llm-picker.md` and `ADR/sequence-llm.md`.
 
+- `GET /api/llm-models` lists the choices the workflow's node declares for its `model` input
+  on the chat's server (`ComfyServer.get_input_choices`), uncached. Grok is offered even
+  when that fails.
 - `state.sequenceLlm` (null = Grok) is per chat and reset by `newChat`. Requests carry it
   as `llm: {model, workflow}` (`sequenceLlmPayload`), parsed by `parse_sequence_llm`.
 - The model runs through the `/llm-workflow` on the chat's server.

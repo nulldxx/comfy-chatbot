@@ -303,7 +303,7 @@ def api_llm():
     """Answer a prompt in text with an llm/ workflow. The "done" event carries ``text``.
 
     The prompt goes to the model as typed, LoRA tags and all. Nothing is written to the
-    gallery, so this doesn't need the output volume. ``model`` (from /sequence-llm)
+    gallery, so this doesn't need the output volume. ``model`` (picked with a bare /llm)
     replaces the workflow's own. ``image``, an optional gallery image, fills the
     template's <INPUT_IMAGE>.
     """

@@ -2,7 +2,7 @@
 
 ## Context
 
-Every `/llm` or `/sequence-llm` request reloaded its model. The template's
+Every `/llm` or local sequence request reloaded its model. The template's
 `LocalGGUFGenerate` node had `keep_loaded: false`, so it killed its `llama-server` after
 each answer. Turning that on alone would have left the server holding the VRAM through
 image runs, `/purge` and auto-purge, because ComfyUI doesn't know the process exists.

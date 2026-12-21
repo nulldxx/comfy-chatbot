@@ -206,7 +206,7 @@ export const SETTINGS = [
   setting('currentVideoSteps', 'videoSteps', nothing),
   setting('iterations', 'iterations', () => 1),
 
-  // /sequence-llm: the local model that writes /sequence, /video-sequence and
+  // Picked with a bare /llm: the local model that writes /sequence, /video-sequence and
   // /video-story prompts, and answers /llm. null = Grok (and, for /llm, the workflow's own).
   setting('sequenceLlm', 'sequenceLlm', nothing, { absent: 'reset' }),
 

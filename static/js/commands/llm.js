@@ -1,4 +1,5 @@
-// /llm: ask a language model running in ComfyUI. See ADR/llm-command.md.
+// /llm: ask a language model running in ComfyUI (ADR/llm-command.md), or, bare, pick
+// the model (ADR/llm-picker.md).
 // /llm-chat: a conversation with one, until /quit. See ADR/llm-chat.md.
 
 import { addMessage, clearBubble, scrollBottom, sendBtn } from '../dom.js';
@@ -117,16 +118,73 @@ export function sendLlmChat(text) {
     .finally(() => { sendBtn.disabled = false; });
 }
 
+const NOTE_STYLE = 'color:var(--g-700);font-size:0.85em';
+
+// Bare /llm: choose this chat's LLM, Grok or a model on its ComfyUI server. Grok only
+// writes sequence and story prompts, so with it picked /llm runs the workflow's own model.
+function renderLlmPicker(deps) {
+  const bubble = addMessage('bot', '<div class="status-text">Loading models…</div>');
+  const current = state.sequenceLlm;
+
+  const pick = model => {
+    state.sequenceLlm = model;
+    deps.updateHeaderStatus();        // names the model while an /llm-chat is open
+    clearBubble(bubble);
+    bubble.insertAdjacentHTML('afterbegin', model
+      ? `LLM set to <strong style="color:var(--neon)">${escapeHtml(model)}</strong>, for <code>/llm</code> and for sequence and story prompts.`
+      : 'Sequence and story prompts are now written by <strong style="color:var(--neon)">Grok</strong>. <code>/llm</code> uses its workflow\'s own model.');
+  };
+
+  const show = ({ models, default: preset }, error = '') => {
+    clearBubble(bubble);
+    bubble.insertAdjacentHTML('afterbegin', '<strong>Select an LLM:</strong>');
+    const list = document.createElement('div');
+    list.className = 'sel-list';
+    const add = (model, label, note) => {
+      const isCur = model === current;
+      const btn = document.createElement('button');
+      btn.className = 'sel-btn' + (isCur ? ' current' : '');
+      btn.innerHTML = escapeHtml(label)
+        + (note ? ` <span style="${NOTE_STYLE}">${note}</span>` : '')
+        + (isCur ? ' <span style="color:var(--neon)">✓</span>' : '');
+      btn.addEventListener('click', () => pick(model));
+      list.appendChild(btn);
+    };
+    add(null, 'Grok', '(sequence &amp; story prompts only)');
+    models.forEach(m => add(m, m, m === preset ? '(workflow default)' : ''));
+    if (current && !models.includes(current)) add(current, current, '(not listed)');
+    bubble.appendChild(list);
+    if (error || !models.length) {
+      const why = document.createElement('div');
+      why.innerHTML = `<span style="color:var(--danger)">⚠ ${escapeHtml(error || 'No local models found on this server.')}</span>`;
+      bubble.appendChild(why);
+    }
+    scrollBottom();
+  };
+
+  const query = new URLSearchParams();
+  const workflow = activeWorkflow('llm');
+  if (workflow) query.set('workflow', workflow);
+  if (state.currentServer) query.set('server', state.currentServer.address);
+  return api(`/api/llm-models?${query}`, { fallback: 'Could not list the local models' })
+    .then(data => show(data), err => show({ models: [], default: null }, err.message));
+}
+
 export const llmCommands = [
   {
     name: '/llm',
-    usage: '/llm [-image] <prompt>',
-    summary: 'ask a language model running in ComfyUI; replies in text',
+    usage: '/llm [[-image] <prompt>]',
+    summary: 'pick the LLM (Grok or a local model), or ask the local one a question',
     args: ' ',
-    help: 'ask a language model running in ComfyUI and show its answer as text; <code>-image</code> shows it the last image from this session',
-    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; pick the model\'s workflow with <code>/llm-workflow</code>, or the model itself with <code>/sequence-llm</code>',
-    run({ raw }) {
-      const args = parseLlmArgs(raw.trim().slice('/llm'.length).trim());
+    help: 'on its own, pick this chat\'s LLM: Grok or a model on the ComfyUI server. With a prompt, ask a language model running in ComfyUI and show its answer as text; <code>-image</code> shows it the last image from this session',
+    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; the LLM picked also writes the prompts of <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code>, which is all Grok does: with Grok picked, questions go to the workflow\'s own model &nbsp;·&nbsp; if a local model fails, the run stops rather than falling back to Grok &nbsp;·&nbsp; pick the workflow with <code>/llm-workflow</code>',
+    run({ raw, deps }) {
+      const text = raw.trim().slice('/llm'.length).trim();
+      if (!text) {
+        addMessage('user', escapeHtml(raw), raw);
+        return renderLlmPicker(deps);
+      }
+      const args = parseLlmArgs(text);
       const prompt = expandAliases(args.prompt, state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);
       if (!prompt) {

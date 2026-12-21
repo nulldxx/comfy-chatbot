@@ -9,7 +9,7 @@ exactly as it did.
 Scope is deliberately narrow: only the master prompt of /sequence,
 /video-sequence and /video-story is checked, because those are the commands
 that ship a user's words off the appliance to a third-party LLM (Grok) — and
-only when Grok is the one writing the prompts. `/sequence-llm` can put a local
+only when Grok is the one writing the prompts. `/llm` can put a local
 model in Grok's place, and then the prompt never leaves the box, so
 routes.parsers.parse_sequence_request — which takes the parsed choice and is
 where the check lives — skips it for those runs. The prompts Grok sends back,

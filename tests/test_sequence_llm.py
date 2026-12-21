@@ -1,5 +1,5 @@
-"""Tests for /sequence-llm: a local model, run through an llm/ workflow, writing the
-prompts Grok otherwise would. See ADR/sequence-llm.md."""
+"""Tests for the LLM picked with /llm: a local model, run through an llm/ workflow, writing the
+prompts Grok otherwise would. See ADR/sequence-llm.md and ADR/llm-picker.md."""
 
 import json
 import tempfile
@@ -8,6 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import requests
+
+from comfy_chatbot import ComfyServer as comfy_server
 from comfy_chatbot import generation_pipeline as gp
 from comfy_chatbot import generation_service as gs
 from comfy_chatbot import grok, image_store, profanity
@@ -130,6 +133,52 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self._run(gs.JobCancelled())[2], "cancelled")
         _, events, status = self._run(ValueError("model not found"))
         self.assertEqual((status, events[-1]["message"]), ("error", "model not found"))
+
+
+class ModelListTests(unittest.TestCase):
+    def setUp(self):
+        app.testing = True
+        self.client = app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["authenticated"] = True
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        (self.dir / "qwen.json").write_text(json.dumps(TEMPLATE))
+        get = patch.object(comfy_server.requests, "get")
+        for p in (patch_workflow_dir("llm", self.dir), get):
+            started = p.start()
+            self.addCleanup(p.stop)
+        self.get = started
+
+    def _models(self, spec=None, **query):
+        self.get.return_value.json.return_value = {
+            "LocalGGUFGenerate": {"input": {"required": {"model": spec}}}} if spec else {}
+        return self.client.get("/api/llm-models", query_string={"workflow": "qwen", **query})
+
+    def test_both_ways_a_node_declares_its_choices(self):
+        for spec in ([["a:1", "b:2"], {"default": "a:1"}], ["COMBO", {"options": ["a:1", "b:2"]}]):
+            self.assertEqual(self._models(spec, server="box:1").get_json(),
+                             {"models": ["a:1", "b:2"], "default": "default:1"})
+        self.assertEqual(self.get.call_args.args[0],
+                         "http://box:1/object_info/LocalGGUFGenerate")
+
+    def test_an_unknown_node_or_a_free_text_model_lists_nothing(self):
+        for spec in (None, ["STRING", {}]):
+            self.assertEqual(self._models(spec).get_json()["models"], [])
+
+    def test_an_unreachable_server_is_502(self):
+        self.get.side_effect = requests.exceptions.ConnectionError("no")
+        resp = self._models(server="box:1")
+        self.assertEqual(resp.status_code, 502)
+        self.assertIn("box:1", resp.get_json()["error"])
+
+    def test_a_workflow_with_no_model_to_change_is_400(self):
+        (self.dir / "fixed.json").write_text(
+            json.dumps({"2": {"class_type": "X", "inputs": {"prompt": "<PROMPT>"}}}))
+        (self.dir / "broken.json").write_text("{")
+        for name in ("fixed", "broken", "missing"):
+            self.assertEqual(self._models(workflow=name).status_code, 400, name)
 
 
 class RouteTests(unittest.TestCase):

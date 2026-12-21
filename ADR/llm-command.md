@@ -33,6 +33,8 @@ and the app could only collect image and video files.
 - **Replies are saved with the chat** (`llm: true`). Text-only bot messages were otherwise
   dropped on save, which would have kept the question and lost the answer.
 
+A bare `/llm` picks the model: see `ADR/llm-picker.md`.
+
 ## Not covered
 
 Several images at once, memory of earlier questions (see `/llm-chat`, `ADR/llm-chat.md`), streaming the answer, showing the thinking

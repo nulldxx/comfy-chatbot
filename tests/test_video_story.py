@@ -192,7 +192,7 @@ class TestVideoStoryEndpoint(unittest.TestCase):
         gen.assert_not_called()
 
     def test_profanity_skipped_for_a_local_model(self):
-        # /sequence-llm keeps the master prompt on the box, so the filter is
+        # a local model keeps the master prompt on the box, so the filter is
         # Grok's alone.
         profanity.configure("damn,blast")
         tmp = tempfile.TemporaryDirectory()

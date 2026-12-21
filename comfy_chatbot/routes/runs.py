@@ -31,7 +31,7 @@ def api_video_story():
     """Ask Grok for a /video-story: `count` consecutive clip prompts, each picking up
     where the previous clip's last frame leaves off, sized to `clip_seconds`.
 
-    ``llm: {model, workflow}`` asks a local model on ``server`` instead (/sequence-llm).
+    ``llm: {model, workflow}`` asks a local model on ``server`` instead (picked with /llm).
 
     Text only — nothing is generated. Runs as a background job (two Grok attempts can
     outlast the gunicorn worker timeout); the terminal "done" event carries `items`.
