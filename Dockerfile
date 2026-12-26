@@ -1,43 +1,29 @@
-# Multi-stage build: Builder stage
-FROM python:3.11-slim AS builder
+# Alpine rather than slim: Debian's ffmpeg package depends on LLVM, Mesa and other
+# desktop libraries, which made the image several times larger. The Alpine release is
+# pinned because it fixes the ffmpeg version. See ADR/smaller-docker-image.md.
+FROM python:3.11-alpine3.23
 
-# Set working directory
+# ffmpeg extracts last frames (the ✂ overlay) and splices videos; ffprobe reads metadata
+RUN apk add --no-cache ffmpeg
+
+# Non-root user. The UID is fixed because it owns files on the host's mounted volumes.
+RUN adduser -D -u 1000 appuser
+
 WORKDIR /app
+RUN chown appuser:appuser /app
 
-# Install build dependencies for compiling Python packages
-RUN apt-get update && apt-get install -y \
-    gcc \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy requirements and install Python dependencies
+# Wheels only: there is no compiler here, so a package without a musl wheel should fail
+# with a clear message.
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 
-# Multi-stage build: Runtime stage
-FROM python:3.11-slim
-
-# Set working directory
-WORKDIR /app
-
-# ffmpeg is used to extract the last frame from generated videos (the ✂ overlay)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy Python packages from builder stage
-COPY --from=builder /root/.local /usr/local
-
-# Copy application code
-COPY comfy_chatbot/ comfy_chatbot/
-COPY gunicorn.conf.py .
-COPY docker-entrypoint.sh .
-COPY templates/ templates/
-COPY static/ static/
-
-# Create a non-root user for security
-RUN chmod +x docker-entrypoint.sh && \
-    adduser --disabled-password --gecos '' appuser && \
-    chown -R appuser:appuser /app
+# Application code last, so that a release changes only these small layers.
+# Ownership is set by COPY; a later chown would store every file twice.
+COPY --chown=appuser:appuser gunicorn.conf.py ./
+COPY --chown=appuser:appuser --chmod=755 docker-entrypoint.sh ./
+COPY --chown=appuser:appuser templates/ templates/
+COPY --chown=appuser:appuser static/ static/
+COPY --chown=appuser:appuser comfy_chatbot/ comfy_chatbot/
 
 # Switch to non-root user
 USER appuser

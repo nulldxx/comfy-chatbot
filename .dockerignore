@@ -1,0 +1,10 @@
+# Send only what the Dockerfile copies. A new COPY needs an entry here.
+*
+!requirements.txt
+!gunicorn.conf.py
+!docker-entrypoint.sh
+!comfy_chatbot/
+!templates/
+!static/
+**/__pycache__
+**/*.pyc

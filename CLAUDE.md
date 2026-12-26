@@ -146,10 +146,13 @@ and use the full name in `patch("comfy_chatbot.…")`. See `ADR/python-package.m
 3. **API Endpoints**: RESTful endpoints for basic application functionality
 4. **Health Checks**: Built-in health check endpoint for container orchestration
 
-### Docker Multi-Stage Build
-- **Builder stage**: Compiles Python packages with build dependencies
-- **Runtime stage**: Minimal image with only runtime requirements
-- Uses Python 3.11 slim base image for security and size optimization
+### Docker image (`ADR/smaller-docker-image.md`)
+- Single stage on `python:3.11-alpine3.23`. Debian's ffmpeg package brings LLVM and Mesa,
+  so don't move back to `slim` with `apt-get install ffmpeg`.
+- Python packages install as **musl wheels only**; there is no compiler in the image.
+- `.dockerignore` is an allow-list: a new `COPY` in the `Dockerfile` needs an entry there.
+- `test-docker/check_ffmpeg.py` runs the app's ffmpeg features inside the image. Extend it
+  when the app starts using another codec or filter.
 
 ### Configuration
 Environment variables for deployment:
@@ -920,7 +923,7 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 - Once implementation is complete, the plan should be rewritten to reflect how it was implemented at a high level and saved in ADR/
 
 ### Deployment Notes
-- Uses multi-stage Docker build to minimize image size
+- Uses an Alpine base image to minimise image size
 - Gunicorn configuration optimized for container deployment
 - Health checks ensure container reliability in orchestrated environments
 - Scripts provide automated setup and testing across platforms

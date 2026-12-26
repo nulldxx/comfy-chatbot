@@ -225,6 +225,21 @@ else
 fi
 echo ""
 
+# Test 10: ffmpeg features
+echo -e "${BLUE}🎬 Test 10: Testing video tools (ffmpeg)...${NC}"
+if $COMPOSE_CMD exec -T comfy-chatbot python - < "$SCRIPT_DIR/check_ffmpeg.py"; then
+    echo -e "${GREEN}✅ Video tools work${NC}"
+else
+    echo -e "${RED}❌ Video tools failed${NC}"
+    exit 1
+fi
+echo ""
+
+image_id=$(docker inspect --format '{{.Image}}' "$($COMPOSE_CMD ps -q comfy-chatbot)")
+image_mb=$(( $(docker image inspect --format '{{.Size}}' "$image_id") / 1000000 ))
+echo -e "${BLUE}📏 Image size: ${image_mb} MB${NC}"
+echo ""
+
 # Final summary
 echo -e "${GREEN}🎉 All tests completed successfully!${NC}"
 echo ""
@@ -238,6 +253,7 @@ echo -e "${GREEN}✅ Sample API${NC}"
 echo -e "${GREEN}✅ Main application page${NC}"
 echo -e "${GREEN}✅ Container logs${NC}"
 echo -e "${GREEN}✅ Performance test${NC}"
+echo -e "${GREEN}✅ Video tools${NC}"
 echo ""
 echo -e "${BLUE}🌐 Application is ready at: http://localhost:5000${NC}"
 echo -e "${BLUE}🔑 Default credentials: user / password${NC}"

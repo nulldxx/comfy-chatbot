@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -46,9 +47,14 @@ class TestDockerfilePackaging(unittest.TestCase):
                          "application modules belong in comfy_chatbot/")
 
     def test_the_package_and_gunicorn_config_are_copied(self):
-        lines = (self.ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
-        self.assertIn("COPY comfy_chatbot/ comfy_chatbot/", lines)
-        self.assertIn("COPY gunicorn.conf.py .", lines)
+        dockerfile = (self.ROOT / "Dockerfile").read_text(encoding="utf-8")
+        allowed = (self.ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        # Flags such as --chown don't change what is copied.
+        sources = re.findall(r"^COPY (?:--\S+ )*(\S+) \S+$", dockerfile, re.MULTILINE)
+        self.assertIn("comfy_chatbot/", sources)
+        self.assertIn("gunicorn.conf.py", sources)
+        for source in sources:
+            self.assertIn(f"!{source}", allowed, "missing from the .dockerignore allow-list")
 
 
 if __name__ == "__main__":
