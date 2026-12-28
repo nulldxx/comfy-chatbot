@@ -54,8 +54,8 @@ def api_server_status():
 @login_required
 def api_server_power():
     """Start or stop ComfyUI, or Basalt (``engine: "basalt"``), on a catalogue server
-    via its ComfyTray. Starting one stops the other; starting Basalt is refused with 409
-    while ComfyUI has work.
+    via its ComfyTray. Starting Basalt unloads ComfyUI's models first, and is refused with
+    409 while ComfyUI has work.
 
     The requested server must be one the catalogue names. Unlike /api/purge,
     which forwards to whatever address it is given, this route can *spawn a
@@ -185,7 +185,7 @@ for _kind in config.WORKFLOW_KINDS.values():
 def api_llm_models():
     """The Basalt models /llm can offer on the chat's server: {models, default, running}.
 
-    Never starts Basalt, since that stops ComfyUI. While it is down these are the models
+    Never starts Basalt, since that unloads ComfyUI's models. While it is down these are the models
     it had last time, and ``running`` is false.
     """
     address, _ = parsers.server_target(request.args)

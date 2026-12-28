@@ -1,5 +1,8 @@
 # ADR: local LLMs run in Basalt, not ComfyUI
 
+> The GPU switching described here is superseded by `ADR/engines-side-by-side.md`: both engines
+> stay running and unload their models instead.
+
 ## Context
 
 `/llm`, `/llm-chat` and the local side of `/sequence`, `/video-sequence` and `/video-story` ran

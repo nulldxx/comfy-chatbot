@@ -118,8 +118,8 @@ const START_MAX_MS = 180000;
 
 // Bare /llm: choose this chat's LLM, a Basalt model on its server's host. Grok is deprecated: it
 // is listed last, asks for confirmation, and only writes sequence and story prompts.
-// Opening this never starts Basalt, which would stop ComfyUI: while it is down the list is
-// the one it gave last time, with a button to start it.
+// Opening this never starts Basalt, which would unload ComfyUI's models: while it is down
+// the list is the one it gave last time, with a button to start it.
 function renderLlmPicker(deps) {
   const bubble = addMessage('bot', '<div class="status-text">Loading models…</div>');
   const current = state.sequenceLlm;
@@ -189,7 +189,7 @@ function renderLlmPicker(deps) {
       if (!starting) {
         const btn = document.createElement('button');
         btn.className = 'sel-btn';
-        btn.textContent = '▶ Start Basalt (stops ComfyUI)';
+        btn.textContent = '▶ Start Basalt';
         btn.addEventListener('click', () => start({ models, default: preset, running }));
         row.appendChild(btn);
       }
@@ -233,7 +233,7 @@ export const llmCommands = [
     summary: 'pick the LLM, or ask it a question',
     args: ' ',
     help: 'on its own, pick this chat\'s LLM from Basalt\'s models. With a prompt, ask it and show its answer as text; <code>-image</code> shows it the last image from this session',
-    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; the LLM picked also writes the prompts of <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> &nbsp;·&nbsp; Grok is deprecated: it can still write those prompts, but picking it asks for confirmation, and it never answers <code>/llm</code> &nbsp;·&nbsp; Basalt and ComfyUI take turns with the GPU: asking the LLM stops an idle ComfyUI, and the next image starts it again. While ComfyUI is working, the LLM is refused',
+    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; the LLM picked also writes the prompts of <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> &nbsp;·&nbsp; Grok is deprecated: it can still write those prompts, but picking it asks for confirmation, and it never answers <code>/llm</code> &nbsp;·&nbsp; Basalt and ComfyUI take turns with the GPU: asking the LLM unloads the models of an idle ComfyUI, and the next image unloads the LLM. While ComfyUI is working, the LLM is refused',
     run({ raw, deps }) {
       const text = raw.trim().slice('/llm'.length).trim();
       if (!text) {

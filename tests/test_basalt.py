@@ -78,6 +78,27 @@ class HealthAndModelTests(_Fixture):
                         (200, {"service": "something else"}), (200, ["x"])]
         self.assertEqual([basalt.is_up(HOST) for _ in range(4)], [True, False, False, False])
 
+    def test_state_says_whether_a_model_holds_the_gpu(self):
+        cases = [({"loaded": True}, "loaded"), ({"loading": True}, "loading"), ({}, "idle"),
+                 ({"loaded": True, "swap": {"to": "gemma4"}}, "loading"),
+                 ({"loaded": False, "loaded_models": ["qwen4"]}, "loaded")]
+        self.answers = [(200, {"service": "basalt", **body}) for body, _ in cases]
+        self.assertEqual([basalt.state(HOST) for _ in cases], [want for _, want in cases])
+
+    def test_unload_names_every_model_on_the_gpu(self):
+        rows = {"data": [{"id": name, "status": {"value": status}} for name, status in (
+            ("a", "loaded"), ("b", "unloaded"), ("c", "loading"))]}
+        ok = (200, [b"{}"])
+        self.answers = [(200, rows), ok, ok]
+        self.assertTrue(basalt.unload(HOST))
+        self.assertEqual(self.asked, [{"model": "a"}, {"model": "c"}])
+        self.answers = [(200, rows), error(409, "busy"), ok]
+        self.assertFalse(basalt.unload(HOST))
+        self.answers = [(200, {"data": []})]
+        self.assertTrue(basalt.unload(HOST))
+        self.answers = [(503, {})]
+        self.assertFalse(basalt.unload(HOST))
+
     def test_models_are_listed_then_remembered(self):
         def row(name, status):
             return {"id": name, "status": {"value": status}}

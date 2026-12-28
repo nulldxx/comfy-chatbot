@@ -319,7 +319,7 @@ def _run_generation_core(job_id, channel, cancel_event, request, retry_event=Non
 
     Runs the generation_pipeline stages around _submit_and_poll, emitting progress on
     ``channel`` and honouring ``cancel_event``, and returns the list of ``/images/...``
-    URLs. If Basalt has the GPU, ComfyUI is started first (gpu_engine). It
+    URLs. If Basalt has the GPU, it is unloaded first (gpu_engine). It
     brackets the auto-purge counters, but does NOT set terminal job status or close the
     channel — the caller owns the job lifecycle. Raises JobCancelled on cancellation and
     other exceptions on failure.

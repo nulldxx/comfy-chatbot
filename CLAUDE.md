@@ -706,12 +706,15 @@ table on each side. See `ADR/workflow-kind-table.md`.
 
 `/llm`, `/llm-chat` and the non-Grok side of `/sequence`, `/video-sequence` and `/video-story`
 ask Basalt, an OpenAI-style LLM server on the ComfyUI host (`BASALT_PORT`, 8080). See
-`ADR/basalt-llm.md`.
+`ADR/basalt-llm.md` and `ADR/engines-side-by-side.md`.
 
-- **Basalt and ComfyUI never run together**: ComfyTray stops one when it starts the other.
-  `gpu_engine.py` switches automatically. `llm_session` starts Basalt but refuses while
+- **Basalt and ComfyUI both stay running, but only one has models loaded.** `gpu_engine.py`
+  hands the GPU over by unloading. `llm_session` unloads ComfyUI (`/free`) but refuses while
   ComfyUI has work (its `/queue`, or `busy_job_on` in our job table). `ensure_comfy`, called by
-  `_run_generation_core`, starts ComfyUI if Basalt has the GPU, after LLM requests in flight.
+  `_run_generation_core`, unloads Basalt after the LLM requests in flight. An engine that is down
+  is started, and one that won't unload in `ENGINE_UNLOAD_TIMEOUT` is stopped, via ComfyTray.
+- Judge ComfyUI's memory by `vram_free`, never `torch_*`: those miss DynamicVRAM. Ask the tray
+  before probing a Basalt that may be stopped, which takes the whole probe timeout.
 - Anything else that needs ComfyUI up outside `_run_generation_core` must call `ensure_comfy`,
   and any LLM request must go through `ask_basalt` (`generation_service.py`).
 - Only catalogue hosts are switched. Tests that use made-up hosts therefore make no probes.
@@ -816,8 +819,8 @@ card per catalogue server and can start or stop ComfyUI remotely. See
   server list — `/api/servers` and both new routes share it, so the panel and `/server`
   can never disagree about which servers exist.
 - **Basalt too**: each card has a Basalt line and Start/Stop where the tray knows it
-  (`engine: "basalt"` on `/api/server-power`). Starting it is refused with **409** while
-  ComfyUI has work.
+  (`engine: "basalt"` on `/api/server-power`). Starting it unloads ComfyUI first, and is
+  refused with **409** while ComfyUI has work.
 - **Also a superset of `/server`**: each row has a *Use this server* button setting
   `state.currentServer`, so you can see a box is up and switch to it in one place.
 - **Reaching the tray from another machine needs an inbound firewall rule** the tray's

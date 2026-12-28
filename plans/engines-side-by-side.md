@@ -100,9 +100,9 @@ note to `ADR/basalt-llm.md`, and update CLAUDE.md's "Local LLMs" and "Server sta
 
 ## Rollout
 
-Either half is safe alone: with the old tray, the app frees memory and the tray still swaps engines.
-Install the tray release on mordor, then deploy the app with `push-to-portainer`, confirming before
-the Portainer step.
+Deploy the app first: it works with either tray. An older app with the new tray would find both
+engines up and unload neither. Confirm before the Portainer step, then install the tray release on
+mordor.
 
 Separate quick win: Basalt loads `qwen4` at start-up and then swaps to `gemma4-heretic`. Listing the
 default model first in mordor's `basalt_config.json` should avoid that wasted load.

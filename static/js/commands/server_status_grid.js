@@ -172,12 +172,11 @@ export function renderServerStatusGrid(bubble, deps) {
 
     // Power buttons exist only where a tray answered — an unmanaged server
     // cannot be driven from here, and offering a dead button would lie.
-    // Only one engine runs at a time: the tray stops the other when it starts one.
     const powerButton = (engine, status) => {
       const btn = document.createElement('button');
       btn.className = 'sel-btn';
       btn.textContent = `${status.running ? '■ Stop' : '▶ Start'} ${ENGINE_NAMES[engine]}`;
-      if (!status.running) btn.title = `Stops ${ENGINE_NAMES[engine === 'comfy' ? 'basalt' : 'comfy']} if it is running`;
+      if (!status.running && engine === 'basalt') btn.title = 'Unloads ComfyUI\'s models to make room';
       btn.addEventListener('click', () => {
         btn.disabled = true;
         power(server, engine, status.running ? 'stop' : 'start');

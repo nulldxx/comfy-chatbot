@@ -273,3 +273,7 @@ BASALT_DEFAULT_MODEL = os.environ.get('BASALT_DEFAULT_MODEL', 'gemma4')
 # loading a model.
 BASALT_START_TIMEOUT = float(os.environ.get('BASALT_START_TIMEOUT', '180'))
 COMFY_START_TIMEOUT = float(os.environ.get('COMFY_START_TIMEOUT', '180'))
+# Handing the GPU over: how long an engine gets to unload its models before it is stopped
+# instead, and how much of the card must be free for ComfyUI to count as unloaded.
+ENGINE_UNLOAD_TIMEOUT = float(os.environ.get('ENGINE_UNLOAD_TIMEOUT', '20'))
+GPU_FREE_FRACTION = float(os.environ.get('GPU_FREE_FRACTION', '0.8'))

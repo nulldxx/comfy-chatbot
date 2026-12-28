@@ -38,8 +38,8 @@ MAX_PROBE_WORKERS = 16
 
 TRAY_ACTIONS = ("start", "stop")
 
-# engine -> its prefix in the tray's API. The tray runs one engine at a time: starting
-# either stops the other (see gpu_engine.py).
+# engine -> its prefix in the tray's API. Both can run at once, but only one can have the GPU
+# (see gpu_engine.py). A ComfyTray from before that stops one when it starts the other.
 TRAY_ENGINES = {"comfy": "/api", "basalt": "/api/basalt"}
 
 

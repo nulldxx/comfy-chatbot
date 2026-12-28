@@ -22,6 +22,7 @@ from comfy_chatbot.ComfyServer import JobCancelled
 log = logging.getLogger("comfy_chatbot.app")
 
 CONNECT_TIMEOUT = 5
+UNLOAD_TIMEOUT = 30
 # Longest silence allowed mid-request. Streams send a keep-alive every 10s, but a request
 # for a model Basalt hasn't checked yet can wait a minute before the first byte.
 READ_TIMEOUT = 120
@@ -39,19 +40,46 @@ class _ContextFull(BasaltError):
     pass
 
 
-def is_up(host, timeout=None):
-    """Whether Basalt is taking requests, with or without a model loaded.
-
-    It answers 503 while it is still reading its configuration.
+def state(host, timeout=None):
+    """"loaded", "loading" or "idle" (no model until the next request), or None if Basalt
+    isn't taking requests. It answers 503 while it is still reading its configuration.
     """
     timeout = config.SERVER_PROBE_TIMEOUT if timeout is None else timeout
     try:
         response = requests.get(f"http://{host}:{config.BASALT_PORT}/health", timeout=timeout)
         data = response.json()
     except (requests.exceptions.RequestException, ValueError):
+        return None
+    if (response.status_code != 200 or not isinstance(data, dict)
+            or data.get("service") != "basalt"):
+        return None
+    if data.get("loading") or data.get("swap"):
+        return "loading"
+    return "loaded" if data.get("loaded") or data.get("loaded_models") else "idle"
+
+
+def is_up(host):
+    """Whether Basalt is taking requests, with or without a model loaded."""
+    return state(host) is not None
+
+
+def unload(host):
+    """Free the GPU: unload every model, leaving Basalt up to reload one on request.
+
+    Returns whether nothing is loaded any more. False means a request or a load is under
+    way, or Basalt didn't answer, so try again.
+    """
+    base = f"http://{host}:{config.BASALT_PORT}"
+    try:
+        response = requests.get(f"{base}/v1/models", timeout=config.SERVER_PROBE_TIMEOUT)
+        response.raise_for_status()
+        held = [row["id"] for row in response.json()["data"]
+                if (row.get("status") or {}).get("value") in ("loaded", "loading")]
+        # A list, so that one busy model doesn't keep the others loaded.
+        return all([requests.post(f"{base}/v1/unload", json={"model": name},
+                                  timeout=UNLOAD_TIMEOUT).status_code == 200 for name in held])
+    except (requests.exceptions.RequestException, ValueError, KeyError, TypeError, AttributeError):
         return False
-    return (response.status_code == 200 and isinstance(data, dict)
-            and data.get("service") == "basalt")
 
 
 # ---------------------------------------------------------------------------
