@@ -28,12 +28,13 @@ def _recording_name(data):
 @bp.route("/api/video-story", methods=["POST"])
 @login_required
 def api_video_story():
-    """Ask Grok for a /video-story: `count` consecutive clip prompts, each picking up
+    """Ask an LLM for a /video-story: `count` consecutive clip prompts, each picking up
     where the previous clip's last frame leaves off, sized to `clip_seconds`.
 
-    ``llm: {model}`` asks a Basalt model on the host of ``server`` instead (picked with /llm).
+    ``llm: {model}`` names the Basalt model to ask, on the host of ``server``; without it
+    Basalt's default is used. The model "grok" is Grok, which is deprecated.
 
-    Text only — nothing is generated. Runs as a background job (two Grok attempts can
+    Text only — nothing is generated. Runs as a background job (two attempts can
     outlast the gunicorn worker timeout); the terminal "done" event carries `items`.
     """
     data = request.get_json(force=True) or {}

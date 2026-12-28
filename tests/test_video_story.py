@@ -142,7 +142,8 @@ class TestVideoStoryEndpoint(unittest.TestCase):
         items = [{"description": "d", "soundscape": "s", "music": "N/A"}]
         with patch.object(generation_service, "start_background_job", side_effect=fake_start), \
                 patch.object(grok, "generate_video_story", return_value=items) as gen:
-            r = self._post({"prompt": "a story", "count": 3, "clip_seconds": 4})
+            r = self._post({"prompt": "a story", "count": 3, "clip_seconds": 4,
+                            "llm": {"model": "grok"}})
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.get_json(), {"job_id": "job-1"})
             result = captured["fn"](lambda msg: None, "job-1")
@@ -180,7 +181,7 @@ class TestVideoStoryEndpoint(unittest.TestCase):
             with patch.object(generation_service, "start_background_job",
                               return_value="job-1") as start, \
                     patch.object(grok, "generate_video_story") as gen:
-                r = self._post({"prompt": "a damn story", "count": 3})
+                r = self._post({"prompt": "a damn story", "count": 3, "llm": {"model": "grok"}})
         finally:
             profanity.configure("")
         self.assertEqual(r.status_code, 400)

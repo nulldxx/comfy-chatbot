@@ -389,7 +389,8 @@ def ask_basalt(job_id, server_address, model, messages, emit, on_progress=None):
 
 def local_llm(job_id, llm, server_address, emit):
     """A grok.LocalLlm that asks ``llm`` ({model}, from routes.parsers.parse_sequence_llm)
-    as a step of an existing job. None for no ``llm``, meaning Grok.
+    as a step of an existing job. A ``model`` of None is Basalt's default. None for no
+    ``llm``, meaning Grok.
 
     The model's own progress is dropped, so the job's "Asking <model>…" status stays up.
     The reply may use all the context there is, so the generators' token limits, which are
@@ -403,7 +404,8 @@ def local_llm(job_id, llm, server_address, emit):
             {"role": "system", "content": system}, {"role": "user", "content": user},
         ], emit, on_progress=lambda message: None)
 
-    return LocalLlm(llm["model"], ask)
+    name = llm["model"] or basalt.expected_default(gpu_engine.host_of(server_address))
+    return LocalLlm(name, ask)
 
 
 def _start_llm_job(server_address, model, messages, question):
@@ -885,7 +887,7 @@ def apply_sequence_replacements(text, replacements):
 # ---------------------------------------------------------------------------
 #
 # A sequence *run* drives the whole loop server-side in one job: expand the
-# master prompt via Grok, then generate each image sequentially on this thread
+# master prompt via an LLM, then generate each image sequentially on this thread
 # via _run_generation_core, appending every finished image to the recording
 # chat file. Because the loop and the persistence live on the server, a run
 # keeps going — and stays recoverable via /chats — after the browser
@@ -1114,7 +1116,7 @@ class _StepRunner:
 
 def run_sequence_run(job_id, master, count, replacements, video, gen_settings, auto=None,
                      llm=None):
-    """Expand ``master`` via Grok (or ``llm``, see local_llm), then render every shot on this thread.
+    """Expand ``master`` via ``llm`` (see local_llm; None = Grok), then render every shot on this thread.
 
     Each shot is up to three ComfyUI stages: generate the still; face-detail it in
     place when ``auto["face"]`` is set (/face-detail-auto); then, for a /video-sequence

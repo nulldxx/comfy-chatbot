@@ -5,7 +5,7 @@ import {
   videoStoryNext, shouldAutoStoryNext,
   normalizeCharacterSheet,
 } from './utils.js';
-import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings, activeWorkflow, sequenceLlmPayload } from './state.js';
+import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings, activeWorkflow, sequenceLlmPayload, pickedBasaltModel } from './state.js';
 import {
   messagesEl, inputEl, sendBtn, slashAcEl,
   scrollBottom, addMessage,
@@ -130,7 +130,7 @@ function updateHeaderStatus() {
   // t2i workflow name would be actively misleading about what a prompt will do.
   // An open /llm-chat takes plain messages ahead of either.
   const chatting = !!state.llmChat;
-  const wf  = chatting ? (state.sequenceLlm || 'LLM')
+  const wf  = chatting ? (pickedBasaltModel() || 'LLM')
     : state.t2vMode ? (activeWorkflow('text2video') || 'text2video')
       : activeWorkflow('generation');
   const mode = chatting ? '  ·  💬 chat' : state.t2vMode ? '  ·  🎬 t2v' : '';
@@ -1267,7 +1267,7 @@ function sendMessage() {
 function runSequenceRunJob(master, count, opts = {}) {
   const video = !!opts.video;
   return new Promise(resolve => {
-    const { statusBubble, cancelBtn } = addRunHeader(`Asking ${escapeHtml(state.sequenceLlm || 'Grok')} for ${count} ${video ? 'shot' : 'prompt'}(s)…`);
+    const { statusBubble, cancelBtn } = addRunHeader(`Asking ${escapeHtml(state.sequenceLlm || 'the LLM')} for ${count} ${video ? 'shot' : 'prompt'}(s)…`);
 
     flushRecordSave().then(() => api('/api/sequence-run', {
       json: {

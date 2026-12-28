@@ -746,15 +746,20 @@ everything said so far, until `/quit`. See `ADR/llm-chat.md`.
 
 ### Choosing the LLM (bare `/llm`)
 
-`/llm` with no arguments opens a picker of Grok and the Basalt models (`renderLlmPicker`).
-Grok only writes sequence and story prompts: with it picked, `/llm <prompt>` runs Basalt's
-default model (the loaded one, else the first). See `ADR/llm-picker.md` and
+`/llm` with no arguments opens a picker of the Basalt models (`renderLlmPicker`). The default
+everywhere is Gemma 4: `BASALT_DEFAULT_MODEL` (`gemma4`), a name or the start of one, else the
+loaded model, else the first. See `ADR/deprecate-grok.md`, `ADR/llm-picker.md` and
 `ADR/sequence-llm.md`.
+
+- **Grok is deprecated.** It is listed last, asks for confirmation, and only writes sequence and
+  story prompts; `/llm` then uses Basalt's default (`pickedBasaltModel()`). It must be named
+  (`"grok"`): nothing picked always means Basalt, in saved chats and on the wire.
 
 - `GET /api/llm-models` returns `{models, default, running}` and **never starts Basalt**. While
   it is down the list is the last one seen, from `.basalt-models.json` in the workflow folder.
-- `state.sequenceLlm` (null = Grok) is per chat and reset by `newChat`. Requests carry it
-  as `llm: {model}` (`sequenceLlmPayload`), parsed by `parse_sequence_llm`.
+- `state.sequenceLlm` (null = Basalt's default) is per chat and reset by `newChat`. Requests carry it
+  as `llm: {model}` (`sequenceLlmPayload`), parsed by `parse_sequence_llm`, which returns
+  `{model: None}` for the default and `None` for Grok.
 - Generators in `grok.py` take `llm=` (a `LocalLlm`, from
   `generation_service.local_llm`). **It never falls back to Grok.** A new generator should
   pass `llm` to `_ask_with_fallback`.
@@ -1110,7 +1115,7 @@ written:
 
 Raw markdown for either is at the same path with `/raw/` in place of `/blob/`.
 
-- **Per-image `videoMeta` is `{ description, soundscape, music }`.** Grok
+- **Per-image `videoMeta` is `{ description, soundscape, music }`.** The LLM
   (`generate_video_prompt_sequence`) writes a short description of **what happens next**
   — action, reaction, `(S1) says: <d>[English] …</d>` — and a soundscape per shot. The
   description deliberately does **not** restate appearance, setting, lighting or style:
@@ -1133,7 +1138,7 @@ Raw markdown for either is at the same path with `/raw/` in place of `/blob/`.
 
 ### Continuous video stories (`/video-story`, `story.js`)
 
-`/video-story <prompt>` asks Grok (`grok.generate_video_story`, `POST /api/video-story`,
+`/video-story <prompt>` asks the LLM (`grok.generate_video_story`, `POST /api/video-story`,
 a background job) for `/iterations` clips (5 if unset) of one continuous story, each
 starting from the previous clip's last frame and sized to `videoClipSeconds(
 currentVideoSettings)`. No stills — the user brings the opening image. See

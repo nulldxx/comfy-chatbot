@@ -7,11 +7,11 @@ grok-prompt-gen script: one Grok call that returns a JSON array of prompts.
 It uses `requests` (already a project dependency) against the OpenAI-compatible
 x.ai chat-completions API, so no extra packages are needed.
 
-Each generator can be given a LocalLlm to ask instead of Grok (picked with /llm); the
-instructions and the reply parsing are the same. See ADR/sequence-llm.md.
+Grok is deprecated. Unless a chat has picked it, each generator is given a LocalLlm to ask
+instead; the instructions and the reply parsing are the same. See ADR/deprecate-grok.md.
 
 Grok is configured entirely via environment variables (see docker-compose.yml):
-    XAI_API_KEY   — Grok API key (required for /sequence to work)
+    XAI_API_KEY   — Grok API key (only needed if Grok is picked with /llm)
     GROK_MODEL    — model name (default: grok-4-1-fast-non-reasoning)
     GROK_BASE_URL — API base URL (default: https://api.x.ai/v1)
 """

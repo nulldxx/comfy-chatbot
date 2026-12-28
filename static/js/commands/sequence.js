@@ -36,8 +36,8 @@ export const sequenceCommands = [
     usage: '/sequence <master prompt>',
     summary: 'generate a prompt sequence from a master prompt',
     args: ' ',
-    help: 'ask Grok (or the model picked with <code>/llm</code>) to expand a master prompt into a sequence of prompts, then generate an image for each one after another',
-    notes: 'count comes from <code>/iterations</code> (or 15 if iterations is 1) &nbsp;·&nbsp; Grok needs <code>XAI_API_KEY</code> set on the server',
+    help: 'ask the LLM picked with <code>/llm</code> to expand a master prompt into a sequence of prompts, then generate an image for each one after another',
+    notes: 'count comes from <code>/iterations</code> (or 15 if iterations is 1) &nbsp;·&nbsp; a Basalt model writes the prompts, so ComfyUI must be idle when it starts',
     run({ raw, deps }) {
       const master = expandAliases(raw.slice('/sequence'.length).trim(), state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);
@@ -73,7 +73,7 @@ export const sequenceCommands = [
       const count = state.iterations === 1 ? 15 : state.iterations;
       state.iterationsFromSequence = true;
       sendBtn.disabled = true;
-      // Server-driven like /sequence, but Grok also returns per-shot action/audio,
+      // Server-driven like /sequence, but the LLM also returns per-shot action/audio,
       // stored as videoMeta against each still so it can later become a video.
       return (async () => {
         await deps.runSequenceRunJob(master, count, { video: true });
@@ -86,7 +86,7 @@ export const sequenceCommands = [
     usage: '/video-story <prompt>',
     summary: 'one continuous story as /iterations video clips — editable table, ⏭ chains them',
     args: ' ',
-    help: 'Grok (or the model picked with <code>/llm</code>) writes one continuous story as <code>/iterations</code> video clips (5 if unset), each picking up where the last clip ends and sized to the <code>/video-settings</code> length; shows an editable table — click a row to make it the current shot, ➕/🗑 under the table insert a blank shot after it or delete it, 📋 on a row copies it for the metadata editor\'s Clone button, and ⏭ on a video cuts its last frame and starts the next shot',
+    help: 'the LLM picked with <code>/llm</code> writes one continuous story as <code>/iterations</code> video clips (5 if unset), each picking up where the last clip ends and sized to the <code>/video-settings</code> length; shows an editable table — click a row to make it the current shot, ➕/🗑 under the table insert a blank shot after it or delete it, 📋 on a row copies it for the metadata editor\'s Clone button, and ⏭ on a video cuts its last frame and starts the next shot',
     run({ raw }) {
       const master = expandAliases(raw.slice('/video-story'.length).trim(), state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);

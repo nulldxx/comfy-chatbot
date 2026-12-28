@@ -1,5 +1,7 @@
 # ADR: a local model in place of Grok
 
+> Grok is no longer the default: see `ADR/deprecate-grok.md`. Nothing picked now means Basalt.
+
 > The local model now runs in Basalt: see `ADR/basalt-llm.md`. The shared instructions, the lack of
 > a fallback to Grok and the profanity rule still hold.
 

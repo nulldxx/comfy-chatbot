@@ -3,7 +3,7 @@ import { jest } from '@jest/globals';
 
 installFakeDom();
 const { makeCommandHandler } = await import('../../static/js/commands.js');
-const { state, sequenceLlmPayload } = await import('../../static/js/state.js');
+const { state, sequenceLlmPayload, pickedBasaltModel } = await import('../../static/js/state.js');
 const { messagesEl } = await import('../../static/js/dom.js');
 const { registry } = await import('../../static/js/commands/index.js');
 const { createRegistry } = await import('../../static/js/commands/registry.js');
@@ -404,21 +404,21 @@ describe('the /llm picker', () => {
     delete globalThis.fetch;
   });
 
-  test('offers Grok and the models on the chat\'s server, marking current and default', async () => {
-    reply({ models: ['a<b', 'qwen:7b'], default: 'qwen:7b', running: true });
+  test('lists the default first and Grok last', async () => {
+    reply({ models: ['a<b', 'gemma4-x'], default: 'gemma4-x', running: true });
     state.currentServer = { name: 'box', address: 'box:1', os: 'unix' };
     const { buttons } = await open();
     expect(globalThis.fetch.mock.calls[0][0])
       .toBe('/api/llm-models?server=box%3A1');
     expect(buttons).toHaveLength(3);
-    expect(buttons[0].innerHTML).toMatch(/^Grok.*✓/);
+    expect(buttons[0].innerHTML).toMatch(/^gemma4-x.*\(default\).*✓/);
     expect(buttons[1].innerHTML).toBe('a&lt;b');
-    expect(buttons[2].innerHTML).toContain('(default)');
+    expect(buttons[2].innerHTML).toMatch(/^Grok.*deprecated/);
     expect(buttons[2].innerHTML).not.toContain('✓');
   });
 
-  test('picks a local model, then Grok again', async () => {
-    reply({ models: ['qwen:7b'], default: 'qwen:7b', running: true });
+  test('picks a model, then the default again', async () => {
+    reply({ models: ['gemma4-x', 'qwen:7b'], default: 'gemma4-x', running: true });
     const first = await open();
     first.buttons[1].click();
     expect(state.sequenceLlm).toBe('qwen:7b');
@@ -431,13 +431,35 @@ describe('the /llm picker', () => {
     second.buttons[0].click();
     expect(state.sequenceLlm).toBeNull();
     expect(sequenceLlmPayload()).toEqual({});
+    expect(second.bubble.innerHTML).toContain('gemma4-x');
   });
 
-  test('still offers Grok, and the current model, when they cannot be listed', async () => {
+  test('switches to Grok only once confirmed', async () => {
+    reply({ models: ['gemma4-x'], default: 'gemma4-x', running: true });
+    const { bubble, buttons } = await open();
+    buttons[1].click();
+    expect(state.sequenceLlm).toBeNull();
+    expect(bubble.innerHTML).toContain('Switch this chat to Grok?');
+
+    await bubble.querySelector('.llm-basalt').children[1].click();
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(state.sequenceLlm).toBeNull();
+
+    bubble.querySelector('.sel-list').children[1].click();
+    bubble.querySelector('.llm-basalt').children[0].click();
+    expect(state.sequenceLlm).toBe('grok');
+    expect(sequenceLlmPayload()).toEqual({ llm: { model: 'grok' } });
+    expect(pickedBasaltModel()).toBeNull();
+
+    const again = await open();
+    expect(again.buttons[1].innerHTML).toMatch(/^Grok.*✓/);
+  });
+
+  test('still offers the default, the current model and Grok when they cannot be listed', async () => {
     reply({ error: 'box is <down>' }, 502);
     state.sequenceLlm = 'old:1';
     const { bubble, buttons } = await open();
-    expect(buttons).toHaveLength(2);
+    expect(buttons).toHaveLength(3);
     expect(buttons[1].innerHTML).toMatch(/old:1.*not listed.*✓/);
     expect(bubble.children.at(-1).innerHTML).toContain('box is &lt;down&gt;');
     buttons[0].click();
@@ -478,10 +500,13 @@ describe('the /llm picker', () => {
     const { handleSlashCommand } = makeHandler();
     await handleSlashCommand('/llm hello');
     await handleSlashCommand('/video-story a lake');
+    state.sequenceLlm = 'grok';
+    await handleSlashCommand('/llm hello');
     const bodies = globalThis.fetch.mock.calls.map(([, init]) => JSON.parse(init.body));
     delete globalThis.fetch;
     expect(bodies[0].model).toBe('m:1');
     expect(bodies[1].llm.model).toBe('m:1');
+    expect(bodies[2].model).toBeUndefined();      // Grok never answers /llm
   });
 });
 

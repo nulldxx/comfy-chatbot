@@ -3,7 +3,7 @@
 
 import { addMessage, clearBubble, scrollBottom, sendBtn } from '../dom.js';
 import { escapeHtml, expandAliases, isVideoUrl } from '../utils.js';
-import { state } from '../state.js';
+import { GROK, pickedBasaltModel, state } from '../state.js';
 import { copyText } from '../mediamenu.js';
 import { api, cancelJob, streamJob } from '../api.js';
 
@@ -43,7 +43,7 @@ function changed() {
 // event. Resolves once the answer, failure or cancellation is on screen.
 function runLlmJob(url, body, onDone = () => {}) {
   const bubble = addMessage('bot', `
-    <div class="status-text">Asking ${escapeHtml(state.sequenceLlm || 'the LLM')}…</div>
+    <div class="status-text">Asking ${escapeHtml(pickedBasaltModel() || 'the LLM')}…</div>
     <div class="progress-bar-wrap"><div class="progress-bar"></div></div>
   `);
   const status = bubble.querySelector('.status-text');
@@ -63,7 +63,7 @@ function runLlmJob(url, body, onDone = () => {}) {
   return api(url, {
     json: {
       ...body,
-      ...(state.sequenceLlm ? { model: state.sequenceLlm } : {}),
+      ...(pickedBasaltModel() ? { model: pickedBasaltModel() } : {}),
       ...(state.currentServer ? { server: state.currentServer.address, server_os: state.currentServer.os } : {}),
     },
     fallback: 'Could not start the LLM',
@@ -116,8 +116,8 @@ const NOTE_STYLE = 'color:var(--g-700);font-size:0.85em';
 const START_POLL_MS = 3000;
 const START_MAX_MS = 180000;
 
-// Bare /llm: choose this chat's LLM, Grok or a Basalt model on its server's host. Grok only
-// writes sequence and story prompts, so with it picked /llm runs Basalt's default model.
+// Bare /llm: choose this chat's LLM, a Basalt model on its server's host. Grok is deprecated: it
+// is listed last, asks for confirmation, and only writes sequence and story prompts.
 // Opening this never starts Basalt, which would stop ComfyUI: while it is down the list is
 // the one it gave last time, with a button to start it.
 function renderLlmPicker(deps) {
@@ -125,14 +125,33 @@ function renderLlmPicker(deps) {
   const current = state.sequenceLlm;
   let picked = false;               // a poll must not redraw over the confirmation
 
-  const pick = model => {
+  const pick = (model, label) => {
     picked = true;
     state.sequenceLlm = model;
     deps.updateHeaderStatus();        // names the model while an /llm-chat is open
     clearBubble(bubble);
-    bubble.insertAdjacentHTML('afterbegin', model
-      ? `LLM set to <strong style="color:var(--neon)">${escapeHtml(model)}</strong>, for <code>/llm</code> and for sequence and story prompts.`
-      : 'Sequence and story prompts are now written by <strong style="color:var(--neon)">Grok</strong>. <code>/llm</code> uses Basalt\'s default model.');
+    bubble.insertAdjacentHTML('afterbegin', model === GROK
+      ? 'Sequence and story prompts are now written by <strong style="color:var(--neon)">Grok</strong>. <code>/llm</code> uses Basalt\'s default model.'
+      : `LLM set to <strong style="color:var(--neon)">${escapeHtml(label)}</strong>, for <code>/llm</code> and for sequence and story prompts.`);
+  };
+
+  const confirmGrok = () => {
+    picked = true;
+    clearBubble(bubble);
+    bubble.insertAdjacentHTML('afterbegin', '<strong>Switch this chat to Grok?</strong> It is deprecated, and it sends your sequence and story prompts to x.ai. Basalt keeps them on your own network.');
+    const row = document.createElement('div');
+    row.className = 'llm-basalt';
+    const add = (label, onClick) => {
+      const btn = document.createElement('button');
+      btn.className = 'sel-btn';
+      btn.textContent = label;
+      btn.addEventListener('click', onClick);
+      row.appendChild(btn);
+    };
+    add('Switch to Grok', () => pick(GROK, 'Grok'));
+    add('Cancel', () => { picked = false; return open(); });
+    bubble.appendChild(row);
+    scrollBottom();
   };
 
   const show = ({ models, default: preset, running }, { error = '', starting = false } = {}) => {
@@ -140,19 +159,22 @@ function renderLlmPicker(deps) {
     bubble.insertAdjacentHTML('afterbegin', '<strong>Select an LLM:</strong>');
     const list = document.createElement('div');
     list.className = 'sel-list';
-    const add = (model, label, note) => {
-      const isCur = model === current;
+    const chosen = current === preset ? null : current;
+    const add = (model, label, note, onClick = () => pick(model, label)) => {
+      const isCur = model === chosen;
       const btn = document.createElement('button');
       btn.className = 'sel-btn' + (isCur ? ' current' : '');
       btn.innerHTML = escapeHtml(label)
         + (note ? ` <span style="${NOTE_STYLE}">${note}</span>` : '')
         + (isCur ? ' <span style="color:var(--neon)">✓</span>' : '');
-      btn.addEventListener('click', () => pick(model));
+      btn.addEventListener('click', onClick);
       list.appendChild(btn);
     };
-    add(null, 'Grok', '(sequence &amp; story prompts only)');
-    models.forEach(m => add(m, m, m === preset ? '(default)' : ''));
-    if (current && !models.includes(current)) add(current, current, '(not listed)');
+    add(null, preset || 'Basalt\'s default model', preset ? '(default)' : '');
+    models.filter(m => m !== preset).forEach(m => add(m, m));
+    if (chosen && chosen !== GROK && !models.includes(chosen)) add(chosen, chosen, '(not listed)');
+    add(GROK, 'Grok', '(deprecated — sequence &amp; story prompts only)',
+      chosen === GROK ? undefined : confirmGrok);
     bubble.appendChild(list);
 
     if (!running && !error) {
@@ -199,18 +221,19 @@ function renderLlmPicker(deps) {
       .then(poll, failed);
   };
 
-  return load().then(data => show(data),
+  const open = () => load().then(data => show(data),
     err => show({ models: [], default: null }, { error: err.message }));
+  return open();
 }
 
 export const llmCommands = [
   {
     name: '/llm',
     usage: '/llm [[-image] <prompt>]',
-    summary: 'pick the LLM (Grok or a Basalt model), or ask Basalt a question',
+    summary: 'pick the LLM, or ask it a question',
     args: ' ',
-    help: 'on its own, pick this chat\'s LLM: Grok or a Basalt model. With a prompt, ask the Basalt model and show its answer as text; <code>-image</code> shows it the last image from this session',
-    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; the LLM picked also writes the prompts of <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code>, which is all Grok does: with Grok picked, questions go to Basalt\'s default model &nbsp;·&nbsp; if a Basalt model fails, the run stops rather than falling back to Grok &nbsp;·&nbsp; Basalt and ComfyUI take turns with the GPU: asking the LLM stops an idle ComfyUI, and the next image starts it again. While ComfyUI is working, the LLM is refused',
+    help: 'on its own, pick this chat\'s LLM from Basalt\'s models. With a prompt, ask it and show its answer as text; <code>-image</code> shows it the last image from this session',
+    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; the LLM picked also writes the prompts of <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code> &nbsp;·&nbsp; Grok is deprecated: it can still write those prompts, but picking it asks for confirmation, and it never answers <code>/llm</code> &nbsp;·&nbsp; Basalt and ComfyUI take turns with the GPU: asking the LLM stops an idle ComfyUI, and the next image starts it again. While ComfyUI is working, the LLM is refused',
     run({ raw, deps }) {
       const text = raw.trim().slice('/llm'.length).trim();
       if (!text) {
@@ -256,7 +279,7 @@ export const llmCommands = [
       }
       state.llmChat = { system, messages: [] };
       deps.updateHeaderStatus();
-      addMessage('bot', `Chat started with <b>${escapeHtml(state.sequenceLlm || 'the LLM')}</b>. Plain messages now go to it; <code>/quit</code> ends the chat.`);
+      addMessage('bot', `Chat started with <b>${escapeHtml(pickedBasaltModel() || 'the LLM')}</b>. Plain messages now go to it; <code>/quit</code> ends the chat.`);
       changed();
     },
   },

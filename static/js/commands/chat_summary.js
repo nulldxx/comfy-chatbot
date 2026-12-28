@@ -1,6 +1,6 @@
 // The /chat-summary bubble.
 
-import { state, DEFAULT_DENOISE, activeWorkflow } from '../state.js';
+import { GROK, state, DEFAULT_DENOISE, activeWorkflow } from '../state.js';
 import { WORKFLOW_TYPES } from '../workflow_types.js';
 import {
   escapeHtml, fmtDuration, videoOptsPayload, VIDEO_OPTIMIZATIONS, normalizeVideoMeta,
@@ -138,9 +138,9 @@ export function showChatSummary() {
 
   rows.push({
     label: 'LLM',
-    value: state.sequenceLlm
-      ? `<code>${escapeHtml(state.sequenceLlm)}</code> <span style="color:var(--g-700)">— also used by /llm</span>`
-      : 'Grok <span style="color:var(--g-700)">— writes sequence &amp; story prompts</span>',
+    value: state.sequenceLlm === GROK
+      ? 'Grok <span style="color:var(--warn)">— deprecated; writes sequence &amp; story prompts only</span>'
+      : `${state.sequenceLlm ? `<code>${escapeHtml(state.sequenceLlm)}</code>` : 'Basalt\'s default model'} <span style="color:var(--g-700)">— for /llm and sequence &amp; story prompts</span>`,
   });
 
   if (state.llmChat) {

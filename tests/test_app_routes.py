@@ -1554,7 +1554,7 @@ class TestSequenceRunRoute(_AppFixture):
         profanity.configure("damn,blast")
         try:
             resp = self.client.post("/api/sequence-run", json={
-                "prompt": "a damn cat", "recordingName": "r",
+                "prompt": "a damn cat", "recordingName": "r", "llm": {"model": "grok"},
             })
         finally:
             profanity.configure("")

@@ -11,7 +11,8 @@ API, and ComfyTray can start and stop it. It needs the whole GPU, so ComfyTray s
 ## Decision
 
 - **Basalt replaces the ComfyUI route.** The `llm` workflow kind, `/llm-workflow` and the
-  pipeline's LLM fields are gone. Grok is unchanged, for sequences and stories only.
+  pipeline's LLM fields are gone. Grok stays, for sequences and stories only
+  (since deprecated: `ADR/deprecate-grok.md`).
 - **It is found on the ComfyUI server's host**, at `BASALT_PORT` (8080), as the tray is.
 - **The GPU is switched automatically** (`gpu_engine.py`), under one lock per host:
   - an LLM request starts Basalt if it isn't answering. It is refused if ComfyUI has anything

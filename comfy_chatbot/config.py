@@ -237,7 +237,7 @@ VIDEO_OPTIMIZATIONS = ("turbo", "accel8fl", "accel8ref", "cache", "sage", "sol",
 # empty (the default) disables it. Only the master prompt of /sequence,
 # /video-sequence and /video-story is checked — and only for a Grok run,
 # since those are the commands that send a user's words off the appliance to a
-# third-party LLM; a local model picked with /llm keeps them here. Parsing and matching live
+# third-party LLM; a Basalt model, the default, keeps them here. Parsing and matching live
 # in profanity.py.
 PROFANITY_FILTER = os.environ.get('PROFANITY_FILTER', '')
 
@@ -267,6 +267,8 @@ SERVER_POWER_TIMEOUT = float(os.environ.get('SERVER_POWER_TIMEOUT', '15'))
 # Basalt, the LLM server behind /llm. Like the tray, it is looked for on the ComfyUI host,
 # and it is ComfyTray that starts it. See basalt.py and gpu_engine.py.
 BASALT_PORT = int(os.environ.get('BASALT_PORT', '8080'))
+# The model used when a chat hasn't picked one: a name, or the start of one.
+BASALT_DEFAULT_MODEL = os.environ.get('BASALT_DEFAULT_MODEL', 'gemma4')
 # How long a job waits for an engine to answer after asking for it. Neither includes
 # loading a model.
 BASALT_START_TIMEOUT = float(os.environ.get('BASALT_START_TIMEOUT', '180'))

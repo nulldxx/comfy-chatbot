@@ -326,14 +326,18 @@ def parse_chat_messages(data):
 
 
 def parse_sequence_llm(data):
-    """The /llm model choice in ``data["llm"]``: {model}, or None for Grok."""
+    """The /llm model choice in ``data["llm"]``: {model}, or None for Grok.
+
+    Grok is deprecated and has to be named. With nothing picked the model is None, meaning
+    Basalt's default, so a request that says nothing never leaves the box.
+    """
     block = data.get("llm")
     if block is None:
-        return None
+        return {"model": None}
     if not isinstance(block, dict):
         raise ApiError("llm must be an object")
     model = parse_llm_model(block.get("model"))
-    if model is None or model.lower() == "grok":
+    if model is not None and model.lower() == "grok":
         return None
     return {"model": model}
 

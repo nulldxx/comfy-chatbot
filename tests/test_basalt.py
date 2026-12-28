@@ -88,6 +88,21 @@ class HealthAndModelTests(_Fixture):
         self.assertEqual(basalt.list_models(HOST),
                          {"models": ["a", "b"], "default": "a", "running": False})
 
+    def test_the_default_is_gemma_even_when_another_is_loaded(self):
+        def default(*names, wanted="gemma4", loaded=()):
+            with patch.object(config, "BASALT_DEFAULT_MODEL", wanted):
+                return basalt._default_model(list(names), loaded)
+        self.assertEqual(default("qwen4", "gemma4-heretic", loaded=["qwen4"]), "gemma4-heretic")
+        self.assertEqual(default("gemma4-heretic", "gemma4"), "gemma4")
+        self.assertEqual(default("a", "b", loaded=["b"]), "b")
+        self.assertEqual(default("a", "b", wanted="", loaded=["b"]), "b")
+        self.assertIsNone(default())
+
+    def test_the_expected_default_needs_no_connection(self):
+        self.assertEqual(basalt.expected_default(HOST), config.BASALT_DEFAULT_MODEL)
+        basalt._remember(HOST, ["qwen4", "gemma4-heretic"])
+        self.assertEqual(basalt.expected_default(HOST), "gemma4-heretic")
+
     def test_down_and_never_seen(self):
         (self.dir / ".basalt-models.json").write_text("{")
         with patch.object(config, "BASALT_PORT", 1):

@@ -85,9 +85,23 @@ def _remember(host, models):
             log.warning("Could not remember Basalt's models: %s", e)
 
 
+def _default_model(models, loaded=()):
+    """The model that answers when none is picked: BASALT_DEFAULT_MODEL, exactly or as the
+    start of a name, else a loaded one, else the first."""
+    wanted = config.BASALT_DEFAULT_MODEL
+    if wanted in models:
+        return wanted
+    matches = [name for name in models if wanted and name.startswith(wanted)]
+    return next(iter(matches or loaded or models), None)
+
+
+def expected_default(host):
+    """The default model's likely name, from memory, for messages shown before Basalt is up."""
+    return _default_model(_remembered().get(host) or []) or config.BASALT_DEFAULT_MODEL
+
+
 def list_models(host):
-    """{models, default, running}. ``default`` answers when no model is picked: the loaded
-    one, else the first. While Basalt is down these are the models it had last time."""
+    """{models, default, running}. While Basalt is down these are the models it had last time."""
     try:
         response = requests.get(f"http://{host}:{config.BASALT_PORT}/v1/models",
                                 timeout=config.SERVER_PROBE_TIMEOUT)
@@ -96,12 +110,12 @@ def list_models(host):
                 for row in response.json()["data"]]
     except (requests.exceptions.RequestException, ValueError, KeyError, TypeError, AttributeError):
         models = _remembered().get(host) or []
-        return {"models": models, "default": models[0] if models else None, "running": False}
+        return {"models": models, "default": _default_model(models), "running": False}
     models = [name for name, status in rows if status != "failed"]
     if models:
         _remember(host, models)
     loaded = [name for name, status in rows if status in ("loaded", "loading")]
-    return {"models": models, "default": next(iter(loaded or models), None), "running": True}
+    return {"models": models, "default": _default_model(models, loaded), "running": True}
 
 
 # ---------------------------------------------------------------------------

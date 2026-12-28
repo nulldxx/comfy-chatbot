@@ -1,5 +1,7 @@
 # ADR: a bare `/llm` picks the LLM
 
+> Grok is now listed last and asks for confirmation: see `ADR/deprecate-grok.md`.
+
 > The models are now Basalt's, and are remembered while it is down: see `ADR/basalt-llm.md`.
 > Grok's place in the picker is unchanged.
 

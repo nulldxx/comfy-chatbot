@@ -1,5 +1,5 @@
-"""Tests for the LLM picked with /llm: a Basalt model writing the prompts Grok otherwise
-would. See ADR/sequence-llm.md and ADR/basalt-llm.md."""
+"""Tests for who writes sequence and story prompts: a Basalt model, or Grok if it is named.
+See ADR/deprecate-grok.md and ADR/sequence-llm.md."""
 
 import json
 import threading
@@ -56,7 +56,7 @@ class LocalGeneratorTests(unittest.TestCase):
 class RunTests(unittest.TestCase):
     """run_sequence_run with a Basalt model."""
 
-    def _run(self, answer):
+    def _run(self, answer, model="qwen:7b"):
         job_id = "seq-llm"
         channel = gs._JobChannel()
         gs.jobs[job_id] = {"channel": channel, "cancel": threading.Event(),
@@ -68,7 +68,7 @@ class RunTests(unittest.TestCase):
                 patch.object(gs, "_run_generation_core", return_value=["/images/a.png"]) as run, \
                 patch.object(gs, "append_session_image"), \
                 patch.object(grok, "_chat") as chat:
-            gs.run_sequence_run(job_id, "x", 1, [], True, settings, llm={"model": "qwen:7b"})
+            gs.run_sequence_run(job_id, "x", 1, [], True, settings, llm={"model": model})
         chat.assert_not_called()
         self.run_core = run
         return ask, [json.loads(m) for m in channel.snapshot()], gs.jobs[job_id]["status"]
@@ -85,6 +85,13 @@ class RunTests(unittest.TestCase):
         self.assertEqual(events[0]["message"], "Asking qwen:7b for 1 shot(s)…")
         # The model's own progress stays out of the run's status line.
         self.assertEqual(events[1]["type"], "prompts")
+
+    def test_with_nothing_picked_basalts_default_writes_them(self):
+        with patch.object(gs.basalt, "expected_default", return_value="gemma4-x"):
+            ask, events, status = self._run([GOOD], model=None)
+        self.assertEqual(status, "done")
+        self.assertIsNone(ask.call_args.args[2])
+        self.assertEqual(events[0]["message"], "Asking gemma4-x for 1 shot(s)…")
 
     def test_cancel_and_failure(self):
         self.assertEqual(self._run(gs.JobCancelled())[2], "cancelled")
@@ -113,10 +120,12 @@ class RouteTests(unittest.TestCase):
         _, start = self._sequence(llm={"model": "Qwen3.8-27B", "workflow": "qwen"})
         self.assertEqual(start.call_args.kwargs["llm"], {"model": "Qwen3.8-27B"})
 
-    def test_grok_is_the_default(self):
-        for body in ({}, {"llm": None}, {"llm": {}}, {"llm": {"model": "Grok"}}):
+    def test_basalts_default_is_used_unless_grok_is_named(self):
+        for body in ({}, {"llm": None}, {"llm": {}}, {"llm": {"model": ""}}):
             _, start = self._sequence(**body)
-            self.assertIsNone(start.call_args.kwargs["llm"])
+            self.assertEqual(start.call_args.kwargs["llm"], {"model": None})
+        _, start = self._sequence(llm={"model": "Grok"})
+        self.assertIsNone(start.call_args.kwargs["llm"])
 
     def test_bad_choices_are_400(self):
         for llm in ("qwen", {"model": 3}, {"model": "a\nb"}, {"model": "x" * 201}):
@@ -129,14 +138,15 @@ class RouteTests(unittest.TestCase):
         # PROFANITY_FILTER only guards a Grok run.
         profanity.configure("pets")
         self.addCleanup(profanity.configure, "")
-        resp, start = self._sequence(llm={"model": "m"})
-        self.assertEqual(resp.status_code, 200)
-        start.assert_called_once()
+        for body in ({}, {"llm": {"model": "m"}}):
+            resp, start = self._sequence(**body)
+            self.assertEqual(resp.status_code, 200)
+            start.assert_called_once()
 
     def test_word_filter_still_blocks_a_grok_run(self):
         profanity.configure("pets")
         self.addCleanup(profanity.configure, "")
-        resp, start = self._sequence()
+        resp, start = self._sequence(llm={"model": "grok"})
         self.assertEqual(resp.status_code, 400)
         self.assertIn("pets", resp.get_json()["error"])
         start.assert_not_called()

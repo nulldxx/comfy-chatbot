@@ -207,7 +207,8 @@ export const SETTINGS = [
   setting('iterations', 'iterations', () => 1),
 
   // Picked with a bare /llm: the Basalt model that writes /sequence, /video-sequence and
-  // /video-story prompts, and answers /llm. null = Grok (and, for /llm, Basalt's default).
+  // /video-story prompts, and answers /llm. null = Basalt's default. GROK is deprecated and
+  // writes only the prompts, leaving /llm to Basalt's default.
   setting('sequenceLlm', 'sequenceLlm', nothing, { absent: 'reset' }),
 
   // Replacements and override prompts
@@ -374,7 +375,15 @@ export function activeWorkflow(kind) {
   return state[workflowType(kind).field] || DEFAULT_WORKFLOWS[kind];
 }
 
-// The part of a sequence or story request that picks who writes the prompts. Empty = Grok.
+export const GROK = 'grok';
+
+// The Basalt model this chat picked, or null for Basalt's default. /llm never asks Grok.
+export function pickedBasaltModel() {
+  return state.sequenceLlm === GROK ? null : state.sequenceLlm;
+}
+
+// The part of a sequence or story request that picks who writes the prompts. Empty = Basalt's
+// default model.
 export function sequenceLlmPayload() {
   if (!state.sequenceLlm) return {};
   return { llm: { model: state.sequenceLlm } };
