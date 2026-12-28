@@ -92,9 +92,6 @@ WORKFLOW_KINDS = {kind.key: kind for kind in (
     _workflow_kind("image2video", "image2video", _env_default('COMFY_IMAGE2VIDEO_WORKFLOW')),
     # Video from <PROMPT> alone: no <INPUT_IMAGE>. Used by /t2v.
     _workflow_kind("text2video", "text2video", _env_default('COMFY_TEXT2VIDEO_WORKFLOW')),
-    # A text reply from <PROMPT>, read from the template's one text output node. Used
-    # by /llm. An <INPUT_IMAGE> loader is allowed and bypassed while no image is sent.
-    _workflow_kind("llm", "LLM", _env_default('COMFY_LLM_WORKFLOW')),
 )}
 
 
@@ -266,3 +263,11 @@ SERVER_PROBE_TIMEOUT = float(os.environ.get('SERVER_PROBE_TIMEOUT', '2.5'))
 # Start/stop. Matches ComfyTray's own 15s socket timeout (ApiServer.SocketTimeout),
 # so we never wait past the point it would answer. Well inside gunicorn's 120s.
 SERVER_POWER_TIMEOUT = float(os.environ.get('SERVER_POWER_TIMEOUT', '15'))
+
+# Basalt, the LLM server behind /llm. Like the tray, it is looked for on the ComfyUI host,
+# and it is ComfyTray that starts it. See basalt.py and gpu_engine.py.
+BASALT_PORT = int(os.environ.get('BASALT_PORT', '8080'))
+# How long a job waits for an engine to answer after asking for it. Neither includes
+# loading a model.
+BASALT_START_TIMEOUT = float(os.environ.get('BASALT_START_TIMEOUT', '180'))
+COMFY_START_TIMEOUT = float(os.environ.get('COMFY_START_TIMEOUT', '180'))

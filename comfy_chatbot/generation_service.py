@@ -1,5 +1,4 @@
 import os
-import random
 import re
 import json
 import time
@@ -8,20 +7,19 @@ import threading
 from pathlib import Path
 from datetime import datetime
 from functools import partial
-from types import SimpleNamespace
 from dataclasses import replace
 
 import requests
 from werkzeug.utils import secure_filename
 
+from comfy_chatbot import basalt, gpu_engine
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
 from comfy_chatbot.comfy_progress import ProgressListener, node_titles_for, node_weights_for
 from comfy_chatbot.catalogue import parse_loras_from_prompt, resolve_workflow_path, server_auto_purge_enabled
 from comfy_chatbot.generation_pipeline import (GenerationRequest, ReferenceSet, VideoSpec,
-                                 build_mapping, upload_inputs, edit_graph, collect_outputs,
-                                 collect_text)
+                                 build_mapping, upload_inputs, edit_graph, collect_outputs)
 from comfy_chatbot.persistence import append_session_image, append_session_note, rename_session
 from comfy_chatbot.prompt_builders import apply_replacements, build_video_prompt, derive_face_detail_prompt
 from comfy_chatbot.seed_store import forget as forget_seed
@@ -316,13 +314,12 @@ def _submit_and_poll(job_id, channel, cancel_event, retry_event, request, server
             listener.stop()
 
 
-def _run_generation_core(job_id, channel, cancel_event, request, retry_event=None,
-                         collect=None):
+def _run_generation_core(job_id, channel, cancel_event, request, retry_event=None):
     """Run one GenerationRequest; shared by every job kind.
 
     Runs the generation_pipeline stages around _submit_and_poll, emitting progress on
     ``channel`` and honouring ``cancel_event``, and returns the list of ``/images/...``
-    URLs — or ``collect(prompt_data)``, for a workflow whose result isn't files. It
+    URLs. If Basalt has the GPU, ComfyUI is started first (gpu_engine). It
     brackets the auto-purge counters, but does NOT set terminal job status or close the
     channel — the caller owns the job lifecycle. Raises JobCancelled on cancellation and
     other exceptions on failure.
@@ -339,6 +336,8 @@ def _run_generation_core(job_id, channel, cancel_event, request, retry_event=Non
             request.workflow_dir or WORKFLOW_KINDS["generation"].directory, request.workflow_name)
         send("progress", message=f"Loading workflow: {workflow_path.name}")
         template = workflow_path.read_text()
+        gpu_engine.ensure_comfy(request.server_address, cancel_event,
+                                lambda message: send("progress", message=message))
         server = ComfyServer(request.server_address)
 
         mapping = build_mapping(request, template, send)
@@ -352,74 +351,89 @@ def _run_generation_core(job_id, channel, cancel_event, request, retry_event=Non
 
         prompt_data = _submit_and_poll(job_id, channel, cancel_event, retry_event,
                                        request, server, workflow, send)
-        if collect is not None:
-            return collect(prompt_data)
         return collect_outputs(server, prompt_data, request, job_id, IMAGES_DIR, seed, send)
     finally:
         purge_generation_finished(request.server_address)
 
 
-def llm_request(prompt, server_address, server_os, workflow_name, **fields):
-    """The GenerationRequest for asking an llm/ workflow something."""
-    return GenerationRequest(
-        prompt, [], server_address, server_os, workflow_name,
-        workflow_dir=WORKFLOW_KINDS["llm"].directory,
-        input_image_optional=True,
-        # LLM nodes commonly take a 32-bit seed; the pipeline's own are 64-bit.
-        seed=random.randrange(2**31), **fields)
+# ---------------------------------------------------------------------------
+# LLM requests (Basalt)
+# ---------------------------------------------------------------------------
+
+def busy_job_on(host, exclude=None):
+    """The summary of an unfinished ComfyUI job on ``host``, other than ``exclude``."""
+    with jobs_lock:
+        return next((job.get("summary") or job["kind"] for job_id, job in jobs.items()
+                     if job_id != exclude and job.get("server")
+                     and job.get("status") not in TERMINAL_STATUSES
+                     and gpu_engine.host_of(job["server"]) == host), None)
 
 
-def local_llm(job_id, llm, server_address, server_os):
-    """A grok.LocalLlm that runs ``llm`` ({model, workflow}, from
-    routes.parsers.parse_sequence_llm) in ComfyUI as a step of an existing job.
+def ask_basalt(job_id, server_address, model, messages, emit, on_progress=None):
+    """Basalt's reply to ``messages``, as a step of an existing job.
 
-    Cancelling the job interrupts it. The workflow's own progress lines are dropped, so
-    the job's "Asking <model>…" status stays up. None for no ``llm``, meaning Grok.
+    It runs on the ComfyUI server's host and is started if necessary. ``model`` None means
+    its default. ``emit`` gets the engine's start-up messages, ``on_progress`` (default:
+    the same) the model's.
+    """
+    with jobs_lock:
+        cancel_event = jobs[job_id]["cancel"]
+    host = gpu_engine.host_of(server_address)
+    with gpu_engine.llm_session(host, lambda h: busy_job_on(h, exclude=job_id),
+                                cancel_event, emit):
+        model = model or basalt.list_models(host)["default"]
+        if not model:
+            raise basalt.BasaltError(f"Basalt on {host} has no usable models")
+        return basalt.chat(host, model, messages, cancel_event, on_progress or emit)
+
+
+def local_llm(job_id, llm, server_address, emit):
+    """A grok.LocalLlm that asks ``llm`` ({model}, from routes.parsers.parse_sequence_llm)
+    as a step of an existing job. None for no ``llm``, meaning Grok.
+
+    The model's own progress is dropped, so the job's "Asking <model>…" status stays up.
+    The reply may use all the context there is, so the generators' token limits, which are
+    set for Grok and leave no room for thinking, aren't passed on.
     """
     if llm is None:
         return None
-    with jobs_lock:
-        cancel_event = jobs[job_id]["cancel"]
-        jobs[job_id]["server"] = server_address         # for /api/cancel
-    quiet = SimpleNamespace(send=lambda encoded: None)
 
-    def ask(system, user, max_tokens):
-        return _run_generation_core(job_id, quiet, cancel_event, llm_request(
-            user, server_address, server_os, llm["workflow"],
-            llm_model=llm["model"], llm_system_prompt=system, llm_min_tokens=max_tokens,
-        ), collect=collect_text)
+    def ask(system, user, _max_tokens):
+        return ask_basalt(job_id, server_address, llm["model"], [
+            {"role": "system", "content": system}, {"role": "user", "content": user},
+        ], emit, on_progress=lambda message: None)
 
     return LocalLlm(llm["model"], ask)
 
 
-def start_llm_chat_turn(messages, system, llm_model, server_address, server_os, workflow_name):
-    """Ask an llm/ workflow for the next turn of a conversation; return the job_id.
+def _start_llm_job(server_address, model, messages, question):
+    """Ask for the reply to ``messages`` as a tracked job; return the job_id.
 
-    ``messages`` are the user and assistant turns so far, ending with the new question.
-    The "done" event carries ``messages``, everything this turn added to the conversation,
-    which the client appends as it is. Today that is one reply. A turn that uses tools
-    would loop here and return the calls and their results as well.
+    The "done" event carries ``text``, and ``messages``, everything this added to the
+    conversation. Today that is one reply. A turn that uses tools would loop here and
+    return the calls and their results as well.
     """
-    question = messages[-1]["content"]
-    conversation = ([{"role": "system", "content": system}] if system else []) + messages
-
-    def turn(_emit, job_id):
-        with jobs_lock:
-            channel = jobs[job_id]["channel"]
-            cancel_event = jobs[job_id]["cancel"]
-            jobs[job_id]["server"] = server_address         # for /api/cancel
-        text = _run_generation_core(job_id, channel, cancel_event, llm_request(
-            question, server_address, server_os, workflow_name,
-            llm_model=llm_model, llm_messages=conversation), collect=collect_text)
+    def turn(emit, job_id):
+        text = ask_basalt(job_id, server_address, model, messages, emit)
         return {"text": text, "messages": [{"role": "assistant", "content": text}]}
 
-    return start_background_job(turn, kind="text",
-                                summary=_build_summary(workflow_name, question, "text"))
+    return start_background_job(turn, kind="text", summary=_build_summary(None, question, "text"))
+
+
+def start_llm_question_job(prompt, image, model, server_address):
+    """Ask one question, optionally about an image file (/llm)."""
+    return _start_llm_job(server_address, model, [basalt.user_message(prompt, image)], prompt)
+
+
+def start_llm_chat_turn(messages, system, model, server_address):
+    """Ask for the next turn of a conversation (/llm-chat). ``messages`` are the user and
+    assistant turns so far, ending with the new question."""
+    conversation = ([{"role": "system", "content": system}] if system else []) + messages
+    return _start_llm_job(server_address, model, conversation, messages[-1]["content"])
 
 
 def run_generation(job_id, request):
-    """Run one generation as its own tracked job. A "text" job's done event carries
-    ``text`` rather than ``images``.
+    """Run one generation as its own tracked job.
 
     Thin wrapper over _run_generation_core: reads the job's channel/cancel from the
     record, runs the core pipeline, and owns the terminal lifecycle (mark
@@ -429,23 +443,15 @@ def run_generation(job_id, request):
         channel = jobs[job_id]["channel"]
         cancel_event = jobs[job_id]["cancel"]
         jobs[job_id]["status"] = "running"
-        is_text = jobs[job_id].get("kind") == "text"
 
     def send(msg_type, **kwargs2):
         channel.send(json.dumps({"type": msg_type, **kwargs2}))
 
     try:
-        if is_text:
-            text = _run_generation_core(job_id, channel, cancel_event, request,
-                                        collect=collect_text)
-            with jobs_lock:
-                _mark_terminal_locked(job_id, "done")
-            send("done", text=text)
-        else:
-            image_urls = _run_generation_core(job_id, channel, cancel_event, request)
-            with jobs_lock:
-                _mark_terminal_locked(job_id, "done", images=image_urls, assets=image_urls)
-            send("done", images=image_urls)
+        image_urls = _run_generation_core(job_id, channel, cancel_event, request)
+        with jobs_lock:
+            _mark_terminal_locked(job_id, "done", images=image_urls, assets=image_urls)
+        send("done", images=image_urls)
     except JobCancelled:
         with jobs_lock:
             _mark_terminal_locked(job_id, "cancelled")
@@ -458,14 +464,13 @@ def run_generation(job_id, request):
         channel.close()
 
 
-def start_generation_job(request, kind=None):
+def start_generation_job(request):
     """Create a tracked job and spawn its generation thread; return the job_id.
 
     The /jobs view classifies the job as a video when any video setting is present.
-    ``kind="text"`` is for a workflow that answers in text (/llm).
     """
     job_id = str(uuid.uuid4())
-    kind = kind or ("video" if request.video.is_set() else "image")
+    kind = "video" if request.video.is_set() else "image"
     summary = _build_summary(request.workflow_name, request.prompt, kind)
     with jobs_lock:
         jobs[job_id] = {
@@ -1129,7 +1134,8 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
     try:
         run.check_cancel()
 
-        local = local_llm(job_id, llm, run.server, run.server_os)
+        local = local_llm(job_id, llm, run.server,
+                          lambda message: send("progress", message=message))
         send("progress", message=f"Asking {local.name if local else 'Grok'} for {count} {'shot' if video else 'prompt'}(s)…")
 
         if video:

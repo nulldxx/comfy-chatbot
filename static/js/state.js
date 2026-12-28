@@ -206,8 +206,8 @@ export const SETTINGS = [
   setting('currentVideoSteps', 'videoSteps', nothing),
   setting('iterations', 'iterations', () => 1),
 
-  // Picked with a bare /llm: the local model that writes /sequence, /video-sequence and
-  // /video-story prompts, and answers /llm. null = Grok (and, for /llm, the workflow's own).
+  // Picked with a bare /llm: the Basalt model that writes /sequence, /video-sequence and
+  // /video-story prompts, and answers /llm. null = Grok (and, for /llm, Basalt's default).
   setting('sequenceLlm', 'sequenceLlm', nothing, { absent: 'reset' }),
 
   // Replacements and override prompts
@@ -377,6 +377,5 @@ export function activeWorkflow(kind) {
 // The part of a sequence or story request that picks who writes the prompts. Empty = Grok.
 export function sequenceLlmPayload() {
   if (!state.sequenceLlm) return {};
-  const workflow = activeWorkflow('llm');
-  return { llm: { model: state.sequenceLlm, ...(workflow ? { workflow } : {}) } };
+  return { llm: { model: state.sequenceLlm } };
 }

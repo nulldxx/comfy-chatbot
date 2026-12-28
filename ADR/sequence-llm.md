@@ -1,5 +1,8 @@
 # ADR: a local model in place of Grok
 
+> The local model now runs in Basalt: see `ADR/basalt-llm.md`. The shared instructions, the lack of
+> a fallback to Grok and the profanity rule still hold.
+
 > The `/sequence-llm` command this introduced is gone: a bare `/llm` picks the model
 > instead. See `ADR/llm-picker.md`. The rest still holds.
 

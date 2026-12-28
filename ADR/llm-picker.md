@@ -1,5 +1,8 @@
 # ADR: a bare `/llm` picks the LLM
 
+> The models are now Basalt's, and are remembered while it is down: see `ADR/basalt-llm.md`.
+> Grok's place in the picker is unchanged.
+
 ## Context
 
 `/sequence-llm <model>` chose between Grok and a local model, but the model's exact name had

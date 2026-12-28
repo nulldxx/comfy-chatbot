@@ -3,17 +3,17 @@
 import json
 from functools import partial
 
-import requests
 from flask import Blueprint, jsonify, request
 
+from comfy_chatbot import basalt
 from comfy_chatbot import catalogue
 from comfy_chatbot import config
 from comfy_chatbot import generation_service
+from comfy_chatbot import gpu_engine
 from comfy_chatbot import server_status
 from comfy_chatbot.ComfyServer import ComfyServer
 from comfy_chatbot.routes import parsers
 from comfy_chatbot.routes.decorators import login_required
-from comfy_chatbot.services.errors import ApiError
 
 bp = Blueprint("servers", __name__)
 
@@ -53,7 +53,9 @@ def api_server_status():
 @bp.route("/api/server-power", methods=["POST"])
 @login_required
 def api_server_power():
-    """Start or stop ComfyUI on a catalogue server via its ComfyTray.
+    """Start or stop ComfyUI, or Basalt (``engine: "basalt"``), on a catalogue server
+    via its ComfyTray. Starting one stops the other; starting Basalt is refused with 409
+    while ComfyUI has work.
 
     The requested server must be one the catalogue names. Unlike /api/purge,
     which forwards to whatever address it is given, this route can *spawn a
@@ -69,6 +71,10 @@ def api_server_power():
     if action not in server_status.TRAY_ACTIONS:
         return jsonify({"error": "Action must be 'start' or 'stop'"}), 400
 
+    engine = data.get("engine") or "comfy"
+    if engine not in ("comfy", "basalt"):
+        return jsonify({"error": "Engine must be 'comfy' or 'basalt'"}), 400
+
     address = (data.get("server") or "").strip()
     entry = next((e for e in catalogue.server_catalogue_with_default()
                   if f"{e.get('host')}:{e.get('port')}" == address), None)
@@ -76,10 +82,15 @@ def api_server_power():
         return jsonify({"error": f"Unknown server: {address or '(none)'}"}), 404
 
     try:
-        status = server_status.tray_power(entry["host"], action)
-    except server_status.TrayError as e:
+        if engine == "basalt" and action == "start":
+            status = gpu_engine.request_basalt(entry["host"], generation_service.busy_job_on)
+        else:
+            status = server_status.tray_power(entry["host"], action, engine=engine)
+    except gpu_engine.EngineBusy as e:
+        return jsonify({"error": str(e)}), 409
+    except (gpu_engine.EngineError, server_status.TrayError) as e:
         return jsonify({"error": str(e)}), 502
-    return jsonify({"server": address, "action": action, "tray": status})
+    return jsonify({"server": address, "action": action, "engine": engine, "tray": status})
 
 
 @bp.route("/api/server-auto-purge", methods=["POST"])
@@ -172,19 +183,13 @@ for _kind in config.WORKFLOW_KINDS.values():
 @bp.route("/api/llm-models")
 @login_required
 def api_llm_models():
-    """The local models /llm can offer: {models, default}.
+    """The Basalt models /llm can offer on the chat's server: {models, default, running}.
 
-    They are the choices the LLM workflow's node declares for its ``model`` input on the
-    chat's server. ``default`` is the one the template names.
+    Never starts Basalt, since that stops ComfyUI. While it is down these are the models
+    it had last time, and ``running`` is false.
     """
-    workflow_name = parsers.pick_workflow("llm", request.args.get("workflow"))
-    class_type, default = catalogue.llm_model_node(workflow_name)
     address, _ = parsers.server_target(request.args)
-    try:
-        models = ComfyServer(address).get_input_choices(class_type, "model")
-    except (requests.exceptions.RequestException, ValueError) as e:
-        raise ApiError(f"Could not get the list of models from {address}", 502) from e
-    return jsonify({"models": models, "default": default})
+    return jsonify(basalt.list_models(gpu_engine.host_of(address)))
 
 
 @bp.route("/api/workflow-variants/<kind>/<path:name>")

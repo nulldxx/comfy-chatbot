@@ -1,0 +1,166 @@
+"""Tests for basalt.py against a stand-in Basalt on a local port."""
+
+import json
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from comfy_chatbot import basalt, config
+from comfy_chatbot.ComfyServer import JobCancelled
+
+HOST = "127.0.0.1"
+
+
+def delta(finish=None, usage=None, **fields):
+    event = {"choices": [{"index": 0, "delta": fields, "finish_reason": finish}]}
+    return {**event, **({"usage": {"completion_tokens": usage}} if usage is not None else {})}
+
+
+def stream(*events):
+    return 200, [b": keep-alive\n\n", *(b"data: " + json.dumps(e).encode() + b"\n\n" for e in events),
+                 b"data: [DONE]\n\n"]
+
+
+def reply(text):
+    return stream(delta(role="assistant", content=""), delta(content=text), delta("stop", 5))
+
+
+def error(status, message):
+    return status, [json.dumps({"error": {"message": message}}).encode()]
+
+
+class _Fixture(unittest.TestCase):
+    def setUp(self):
+        test = self
+        self.answers, self.asked = [], []
+
+        class Handler(BaseHTTPRequestHandler):
+            def _send(self, status, chunks):
+                self.send_response(status)
+                self.end_headers()
+                for chunk in chunks:
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+
+            def do_GET(self):
+                status, body = test.answers.pop(0)
+                self._send(status, [json.dumps(body).encode()])
+
+            def do_POST(self):
+                test.asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self._send(*test.answers.pop(0))
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = ThreadingHTTPServer((HOST, 0), Handler)
+        thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        for p in (patch.object(config, "BASALT_PORT", self.server.server_port),
+                  patch.object(config, "COMFY_WORKFLOW_DIR", self.dir)):
+            p.start()
+            self.addCleanup(p.stop)
+
+
+class HealthAndModelTests(_Fixture):
+    def test_up_means_past_reading_its_configuration(self):
+        self.answers = [(200, {"service": "basalt", "loaded": False}),
+                        (503, {"service": "basalt", "status": "starting"}),
+                        (200, {"service": "something else"}), (200, ["x"])]
+        self.assertEqual([basalt.is_up(HOST) for _ in range(4)], [True, False, False, False])
+
+    def test_models_are_listed_then_remembered(self):
+        def row(name, status):
+            return {"id": name, "status": {"value": status}}
+        self.answers = [(200, {"data": [row("a", "unloaded"), row("b", "loaded"), row("c", "failed")]}),
+                        (500, {})]
+        self.assertEqual(basalt.list_models(HOST),
+                         {"models": ["a", "b"], "default": "b", "running": True})
+        self.assertEqual(basalt.list_models(HOST),
+                         {"models": ["a", "b"], "default": "a", "running": False})
+
+    def test_down_and_never_seen(self):
+        (self.dir / ".basalt-models.json").write_text("{")
+        with patch.object(config, "BASALT_PORT", 1):
+            self.assertEqual(basalt.list_models(HOST),
+                             {"models": [], "default": None, "running": False})
+
+
+class ChatTests(_Fixture):
+    TURNS = [{"role": "system", "content": "s"},
+             {"role": "user", "content": "1"}, {"role": "assistant", "content": "a1"},
+             {"role": "user", "content": "2"}, {"role": "assistant", "content": "a2"},
+             {"role": "user", "content": "3"}]
+
+    def _chat(self, *answers, messages=None, cancel=None, progress=None):
+        self.answers = list(answers)
+        return basalt.chat(HOST, "m", messages or self.TURNS, cancel or threading.Event(),
+                           (progress if progress is not None else []).append)
+
+    def test_collects_the_answer_without_the_thinking(self):
+        progress = []
+        text = self._chat(stream(delta(role="assistant", content=""), delta(reasoning_content="hm"),
+                                 delta(reasoning_content="m"), delta(content=" Hé"),
+                                 delta(content="llo\n"), delta("stop", 9)), progress=progress)
+        self.assertEqual(text, "Héllo")
+        self.assertEqual(progress, ["Thinking…", "Writing the answer…"])
+        self.assertEqual(self.asked, [{"model": "m", "messages": self.TURNS, "stream": True,
+                                       "max_tokens": 0}])
+
+    def test_errors(self):
+        for answer, message in (
+                (error(404, "x"), "no model called m. Pick one with /llm"),
+                (error(400, "started without image input"), "without image input"),
+                (stream({"error": {"message": "load failed"}}), "load failed"),
+                (stream(delta("stop", 0)), "m returned no text"),
+                ((502, [b"<html>"]), "HTTP 502"),
+                ((200, [b"data: {}\n\n"]), "closed the connection")):
+            with self.assertRaisesRegex(basalt.BasaltError, message):
+                self._chat(answer)
+            self.assertEqual(len(self.asked), 1)
+            self.asked.clear()
+        with patch.object(config, "BASALT_PORT", 1), \
+                self.assertRaisesRegex(basalt.BasaltError, "Lost contact"):
+            self._chat()
+
+    def test_cancel_is_noticed_on_a_keep_alive(self):
+        cancel = threading.Event()
+        cancel.set()
+        with self.assertRaises(JobCancelled):
+            self._chat(reply("never"), cancel=cancel)
+
+    def test_an_overlong_conversation_forgets_its_oldest_turns(self):
+        full = error(400, "the prompt is longer than the context")
+        self.assertEqual(self._chat(full, full, reply("ok")), "ok")
+        sent = [[m["content"] for m in body["messages"]] for body in self.asked]
+        self.assertEqual(sent, [["s", "1", "a1", "2", "a2", "3"], ["s", "2", "a2", "3"], ["s", "3"]])
+
+    def test_a_reply_squeezed_by_the_context_is_asked_again(self):
+        self.assertEqual(self._chat(stream(delta(content="Hel"), delta("length", 3)), reply("Hello")),
+                         "Hello")
+        # A long reply that hit the end is kept: dropping turns wouldn't help it.
+        self.assertEqual(self._chat(stream(delta(content="long"), delta("length", 9000))), "long")
+
+    def test_a_question_too_long_by_itself_fails(self):
+        with self.assertRaisesRegex(basalt.BasaltError, "context"):
+            self._chat(error(400, "over the context"), messages=self.TURNS[-1:])
+
+    def test_an_image_travels_inline(self):
+        image = self.dir / "a.webp"
+        image.write_bytes(b"abc")
+        content = basalt.user_message("what?", image)["content"]
+        self.assertEqual(content[0]["image_url"]["url"], "data:image/webp;base64,YWJj")
+        self.assertEqual(content[1]["text"], "what?")
+
+
+if __name__ == "__main__":
+    unittest.main()

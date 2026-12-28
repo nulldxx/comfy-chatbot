@@ -1,11 +1,9 @@
-// /llm: ask a language model running in ComfyUI (ADR/llm-command.md), or, bare, pick
-// the model (ADR/llm-picker.md).
-// /llm-chat: a conversation with one, until /quit. See ADR/llm-chat.md.
+// /llm: ask a language model running in Basalt, or, bare, pick the model.
+// /llm-chat: a conversation with one, until /quit. See ADR/basalt-llm.md, ADR/llm-chat.md.
 
 import { addMessage, clearBubble, scrollBottom, sendBtn } from '../dom.js';
 import { escapeHtml, expandAliases, isVideoUrl } from '../utils.js';
-import { state, activeWorkflow } from '../state.js';
-import { applyProgressTick } from '../progress.js';
+import { state } from '../state.js';
 import { copyText } from '../mediamenu.js';
 import { api, cancelJob, streamJob } from '../api.js';
 
@@ -47,11 +45,8 @@ function runLlmJob(url, body, onDone = () => {}) {
   const bubble = addMessage('bot', `
     <div class="status-text">Asking ${escapeHtml(state.sequenceLlm || 'the LLM')}…</div>
     <div class="progress-bar-wrap"><div class="progress-bar"></div></div>
-    <div class="progress-caption"></div>
   `);
   const status = bubble.querySelector('.status-text');
-  const barWrap = bubble.querySelector('.progress-bar-wrap');
-  const caption = bubble.querySelector('.progress-caption');
   const cancelBtn = document.createElement('button');
   cancelBtn.className = 'cancel-btn';
   cancelBtn.title = 'Cancel this job';
@@ -65,11 +60,9 @@ function runLlmJob(url, body, onDone = () => {}) {
     bubble.insertAdjacentHTML('afterbegin', html);
   };
 
-  const workflow = activeWorkflow('llm');
   return api(url, {
     json: {
       ...body,
-      ...(workflow ? { workflow } : {}),
       ...(state.sequenceLlm ? { model: state.sequenceLlm } : {}),
       ...(state.currentServer ? { server: state.currentServer.address, server_os: state.currentServer.os } : {}),
     },
@@ -84,7 +77,6 @@ function runLlmJob(url, body, onDone = () => {}) {
       });
       streamJob(jobId, {
         progress: msg => { status.textContent = msg.message; },
-        tick: msg => applyProgressTick(barWrap, caption, msg),
         done: msg => {
           cancelBtn.remove();
           renderLlmReply(bubble, msg.text);
@@ -120,22 +112,30 @@ export function sendLlmChat(text) {
 
 const NOTE_STYLE = 'color:var(--g-700);font-size:0.85em';
 
-// Bare /llm: choose this chat's LLM, Grok or a model on its ComfyUI server. Grok only
-// writes sequence and story prompts, so with it picked /llm runs the workflow's own model.
+// After Start Basalt: how often, and for how long, to look for its models.
+const START_POLL_MS = 3000;
+const START_MAX_MS = 180000;
+
+// Bare /llm: choose this chat's LLM, Grok or a Basalt model on its server's host. Grok only
+// writes sequence and story prompts, so with it picked /llm runs Basalt's default model.
+// Opening this never starts Basalt, which would stop ComfyUI: while it is down the list is
+// the one it gave last time, with a button to start it.
 function renderLlmPicker(deps) {
   const bubble = addMessage('bot', '<div class="status-text">Loading models…</div>');
   const current = state.sequenceLlm;
+  let picked = false;               // a poll must not redraw over the confirmation
 
   const pick = model => {
+    picked = true;
     state.sequenceLlm = model;
     deps.updateHeaderStatus();        // names the model while an /llm-chat is open
     clearBubble(bubble);
     bubble.insertAdjacentHTML('afterbegin', model
       ? `LLM set to <strong style="color:var(--neon)">${escapeHtml(model)}</strong>, for <code>/llm</code> and for sequence and story prompts.`
-      : 'Sequence and story prompts are now written by <strong style="color:var(--neon)">Grok</strong>. <code>/llm</code> uses its workflow\'s own model.');
+      : 'Sequence and story prompts are now written by <strong style="color:var(--neon)">Grok</strong>. <code>/llm</code> uses Basalt\'s default model.');
   };
 
-  const show = ({ models, default: preset }, error = '') => {
+  const show = ({ models, default: preset, running }, { error = '', starting = false } = {}) => {
     clearBubble(bubble);
     bubble.insertAdjacentHTML('afterbegin', '<strong>Select an LLM:</strong>');
     const list = document.createElement('div');
@@ -151,33 +151,66 @@ function renderLlmPicker(deps) {
       list.appendChild(btn);
     };
     add(null, 'Grok', '(sequence &amp; story prompts only)');
-    models.forEach(m => add(m, m, m === preset ? '(workflow default)' : ''));
+    models.forEach(m => add(m, m, m === preset ? '(default)' : ''));
     if (current && !models.includes(current)) add(current, current, '(not listed)');
     bubble.appendChild(list);
-    if (error || !models.length) {
+
+    if (!running && !error) {
+      const row = document.createElement('div');
+      row.className = 'llm-basalt';
+      const note = document.createElement('span');
+      note.style.cssText = NOTE_STYLE;
+      note.textContent = starting ? 'Starting Basalt…'
+        : models.length ? 'Basalt isn\'t running, so this is its last known list.'
+          : 'Basalt isn\'t running, and its models haven\'t been seen yet.';
+      row.appendChild(note);
+      if (!starting) {
+        const btn = document.createElement('button');
+        btn.className = 'sel-btn';
+        btn.textContent = '▶ Start Basalt (stops ComfyUI)';
+        btn.addEventListener('click', () => start({ models, default: preset, running }));
+        row.appendChild(btn);
+      }
+      bubble.appendChild(row);
+    }
+    if (error || (running && !models.length)) {
       const why = document.createElement('div');
-      why.innerHTML = `<span style="color:var(--danger)">⚠ ${escapeHtml(error || 'No local models found on this server.')}</span>`;
+      why.innerHTML = `<span style="color:var(--danger)">⚠ ${escapeHtml(error || 'Basalt has no usable models.')}</span>`;
       bubble.appendChild(why);
     }
     scrollBottom();
   };
 
-  const query = new URLSearchParams();
-  const workflow = activeWorkflow('llm');
-  if (workflow) query.set('workflow', workflow);
-  if (state.currentServer) query.set('server', state.currentServer.address);
-  return api(`/api/llm-models?${query}`, { fallback: 'Could not list the local models' })
-    .then(data => show(data), err => show({ models: [], default: null }, err.message));
+  const address = state.currentServer ? state.currentServer.address : DEFAULT_SERVER;
+  const load = () => api(`/api/llm-models?${new URLSearchParams({ server: address })}`,
+    { fallback: 'Could not list the models' });
+
+  const start = known => {
+    show(known, { starting: true });
+    const deadline = Date.now() + START_MAX_MS;
+    const failed = err => { if (!picked) show(known, { error: err.message }); };
+    const poll = () => load().then(data => {
+      if (picked) return;
+      if (data.running) show(data);
+      else if (Date.now() < deadline) setTimeout(poll, START_POLL_MS);
+      else show(known, { error: 'Basalt hasn\'t come up. /server-status shows what it is doing.' });
+    }).catch(failed);
+    return api('/api/server-power', { json: { server: address, engine: 'basalt', action: 'start' } })
+      .then(poll, failed);
+  };
+
+  return load().then(data => show(data),
+    err => show({ models: [], default: null }, { error: err.message }));
 }
 
 export const llmCommands = [
   {
     name: '/llm',
     usage: '/llm [[-image] <prompt>]',
-    summary: 'pick the LLM (Grok or a local model), or ask the local one a question',
+    summary: 'pick the LLM (Grok or a Basalt model), or ask Basalt a question',
     args: ' ',
-    help: 'on its own, pick this chat\'s LLM: Grok or a model on the ComfyUI server. With a prompt, ask a language model running in ComfyUI and show its answer as text; <code>-image</code> shows it the last image from this session',
-    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; the LLM picked also writes the prompts of <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code>, which is all Grok does: with Grok picked, questions go to the workflow\'s own model &nbsp;·&nbsp; if a local model fails, the run stops rather than falling back to Grok &nbsp;·&nbsp; pick the workflow with <code>/llm-workflow</code>',
+    help: 'on its own, pick this chat\'s LLM: Grok or a Basalt model. With a prompt, ask the Basalt model and show its answer as text; <code>-image</code> shows it the last image from this session',
+    notes: 'each question stands alone — use <code>/llm-chat</code> for a conversation &nbsp;·&nbsp; the LLM picked also writes the prompts of <code>/sequence</code>, <code>/video-sequence</code> and <code>/video-story</code>, which is all Grok does: with Grok picked, questions go to Basalt\'s default model &nbsp;·&nbsp; if a Basalt model fails, the run stops rather than falling back to Grok &nbsp;·&nbsp; Basalt and ComfyUI take turns with the GPU: asking the LLM stops an idle ComfyUI, and the next image starts it again. While ComfyUI is working, the LLM is refused',
     run({ raw, deps }) {
       const text = raw.trim().slice('/llm'.length).trim();
       if (!text) {
@@ -211,19 +244,19 @@ export const llmCommands = [
     usage: '/llm-chat [system prompt]',
     summary: 'chat with a language model that remembers the conversation; /quit ends it',
     args: ' ',
-    help: 'start a conversation with a language model running in ComfyUI — plain messages go to it, and it remembers them, until <code>/quit</code>; the system prompt applies throughout (without one, the workflow\'s own is used)',
-    notes: 'slash commands still work, and <code>#macro</code> steps still generate images &nbsp;·&nbsp; same model and workflow as <code>/llm</code> &nbsp;·&nbsp; saved with the chat &nbsp;·&nbsp; when the conversation outgrows the model\'s context, the oldest turns are forgotten',
+    help: 'start a conversation with a Basalt model — plain messages go to it, and it remembers them, until <code>/quit</code>; the system prompt applies throughout',
+    notes: 'slash commands still work, and <code>#macro</code> steps still generate images &nbsp;·&nbsp; same model as <code>/llm</code> &nbsp;·&nbsp; saved with the chat &nbsp;·&nbsp; when the conversation outgrows the model\'s context, the oldest turns are forgotten',
     run({ raw, deps }) {
       const system = expandAliases(raw.trim().slice('/llm-chat'.length).trim(), state.ALIASES);
       addMessage('user', escapeHtml(raw), raw);
       if (!system && state.llmChat) {
         addMessage('bot', `You are chatting with the LLM. System prompt: ${state.llmChat.system
-          ? `<code>${escapeHtml(state.llmChat.system)}</code>` : 'the workflow\'s own'}.<br><code>/quit</code> ends the chat; <code>/llm-chat &lt;system prompt&gt;</code> starts a new one.`);
+          ? `<code>${escapeHtml(state.llmChat.system)}</code>` : 'none'}.<br><code>/quit</code> ends the chat; <code>/llm-chat &lt;system prompt&gt;</code> starts a new one.`);
         return;
       }
       state.llmChat = { system, messages: [] };
       deps.updateHeaderStatus();
-      addMessage('bot', `${system ? 'Chat' : 'Chat, with the workflow\'s own system prompt,'} started with <b>${escapeHtml(state.sequenceLlm || 'the LLM')}</b>. Plain messages now go to it; <code>/quit</code> ends the chat.`);
+      addMessage('bot', `Chat started with <b>${escapeHtml(state.sequenceLlm || 'the LLM')}</b>. Plain messages now go to it; <code>/quit</code> ends the chat.`);
       changed();
     },
   },

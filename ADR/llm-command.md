@@ -1,5 +1,8 @@
 # ADR: `/llm`, a text reply from a ComfyUI workflow
 
+> Superseded by `ADR/basalt-llm.md`: `/llm` now asks Basalt, and the `llm` workflow kind is gone.
+> `-image`, plain-text replies and saving them with the chat are unchanged.
+
 ## Context
 
 `llm/llm_qwen4_local.json` runs a local LLM inside ComfyUI, but its prompt was hardcoded

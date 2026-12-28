@@ -1,5 +1,8 @@
 # ADR: keep the local LLM loaded between requests
 
+> Superseded by `ADR/basalt-llm.md`: the LLM no longer runs in ComfyUI. Basalt unloads its own
+> model when idle.
+
 ## Context
 
 Every `/llm` or local sequence request reloaded its model. The template's

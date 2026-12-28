@@ -1,5 +1,8 @@
 # ADR: `/llm-chat`, a conversation with the local LLM
 
+> The conversation now goes to Basalt rather than a ComfyUI node: see `ADR/basalt-llm.md`. The
+> client-held conversation, the stateless server and `/quit` still hold.
+
 ## Context
 
 `/llm` answers one question at a time. A conversation needs the earlier turns and one system

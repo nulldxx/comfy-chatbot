@@ -130,7 +130,7 @@ function updateHeaderStatus() {
   // t2i workflow name would be actively misleading about what a prompt will do.
   // An open /llm-chat takes plain messages ahead of either.
   const chatting = !!state.llmChat;
-  const wf  = chatting ? (state.sequenceLlm || activeWorkflow('llm') || 'llm')
+  const wf  = chatting ? (state.sequenceLlm || 'LLM')
     : state.t2vMode ? (activeWorkflow('text2video') || 'text2video')
       : activeWorkflow('generation');
   const mode = chatting ? '  ·  💬 chat' : state.t2vMode ? '  ·  🎬 t2v' : '';

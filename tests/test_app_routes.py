@@ -23,6 +23,7 @@ from comfy_chatbot import catalogue
 from comfy_chatbot import config
 import flask
 from comfy_chatbot import generation_service
+from comfy_chatbot import gpu_engine
 from comfy_chatbot.routes import parsers
 from comfy_chatbot.services.errors import ApiError
 from comfy_chatbot import profanity
@@ -520,7 +521,8 @@ class TestServerStatusEndpoints(_AppFixture):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["tray"], status)
         # Addressed by host, not by the pasted address: the tray is on its own port.
-        self.assertEqual(power.call_args[0], ("mordor", "start"))
+        self.assertEqual((power.call_args[0], power.call_args[1]),
+                         (("mordor", "start"), {"engine": "comfy"}))
 
     def test_power_stop_is_accepted(self):
         with self._with_catalogue(), \
@@ -531,6 +533,31 @@ class TestServerStatusEndpoints(_AppFixture):
                                     json={"server": "10.0.0.9:8188", "action": "stop"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(power.call_args[0], ("10.0.0.9", "stop"))
+
+    def test_basalt_starts_through_the_busy_check_and_stops_directly(self):
+        with self._with_catalogue(), \
+             patch.object(gpu_engine, "request_basalt", return_value={"running": True}) as start, \
+             patch.object(server_status, "tray_power", return_value={"running": False}) as power:
+            for action in ("start", "stop"):
+                resp = self.client.post("/api/server-power", json={
+                    "server": "mordor:8000", "engine": "basalt", "action": action})
+                self.assertEqual(resp.status_code, 200)
+        self.assertEqual(start.call_args[0][0], "mordor")
+        power.assert_called_once_with("mordor", "stop", engine="basalt")
+
+    def test_basalt_start_is_409_while_comfyui_works(self):
+        with self._with_catalogue(), \
+             patch.object(gpu_engine, "request_basalt",
+                          side_effect=gpu_engine.EngineBusy("rendering")):
+            resp = self.client.post("/api/server-power", json={
+                "server": "mordor:8000", "engine": "basalt", "action": "start"})
+        self.assertEqual((resp.status_code, resp.get_json()["error"]), (409, "rendering"))
+
+    def test_unknown_engine_is_400(self):
+        with self._with_catalogue():
+            resp = self.client.post("/api/server-power", json={
+                "server": "mordor:8000", "engine": "ollama", "action": "start"})
+        self.assertEqual(resp.status_code, 400)
 
     def test_bad_action_is_400(self):
         with self._with_catalogue(), \
@@ -1174,45 +1201,6 @@ class TestImage2VideoSettings(_AppFixture):
                   "last_frame": "/images/nope.png"},
         )
         self.assertEqual(resp.status_code, 404)
-
-
-class TestLlm(_AppFixture):
-    """/api/llm starts a text job from a prompt alone."""
-
-    def setUp(self):
-        super().setUp()
-        folder = Path(self.tmp) / "llm"
-        folder.mkdir()
-        (folder / "qwen.json").write_text("{}")
-        for p in (patch_workflow_dir("llm", folder),
-                  patch("comfy_chatbot.generation_service.start_generation_job", return_value="j")):
-            self._gen = p.start()
-            self.addCleanup(p.stop)
-
-    def test_starts_a_text_job_with_the_prompt_as_typed(self):
-        resp = self.client.post("/api/llm", json={
-            "prompt": "what is <lora:x:1>?", "server": "box:1"})
-        self.assertEqual(resp.get_json(), {"job_id": "j"})
-        (request,), kwargs = self._gen.call_args
-        self.assertEqual(kwargs, {"kind": "text"})
-        self.assertEqual((request.prompt, request.workflow_name, request.server_address),
-                         ("what is <lora:x:1>?", "qwen", "box:1"))
-        self.assertTrue(request.input_image_optional)
-        self.assertTrue(0 <= request.seed < 2**31)
-        self.assertIsNone(request.input_image)
-
-    def test_passes_on_an_image(self):
-        with patch("comfy_chatbot.routes.parsers.resolve_input_image",
-                   return_value=("a.png", Path("/g/a.png"))) as resolve:
-            resp = self.client.post("/api/llm", json={"prompt": "hi", "image": "/images/a.png"})
-        self.assertEqual(resp.status_code, 200)
-        resolve.assert_called_once_with("/images/a.png")
-        self.assertEqual(self._gen.call_args.args[0].input_image, Path("/g/a.png"))
-
-    def test_bad_requests(self):
-        for body in ({"prompt": "  "}, {"prompt": "hi", "workflow": "nope"}):
-            self.assertEqual(self.client.post("/api/llm", json=body).status_code, 400)
-        self._gen.assert_not_called()
 
 
 class TestText2Video(_AppFixture):

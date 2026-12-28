@@ -11,6 +11,9 @@ Two independent questions per server, because not every server has a tray:
   unmanaged server: a normal state, reported as ``reachable: False`` rather than
   an error, and the UI simply offers no start/stop for it.
 
+The tray also runs Basalt, the LLM server, and answers the same way about it under
+``/api/basalt``. A tray too old to know Basalt answers 404, which reads as unreachable.
+
 The tray's contract (ComfyTray ``ApiRoutes.cs``) is three routes returning one
 camelCase payload — ``{running, state, pid, port, uptimeSeconds, changed}`` —
 with ``pid``/``port``/``uptimeSeconds`` null while stopped, and a ``500``
@@ -34,6 +37,10 @@ from comfy_chatbot.config import COMFY_TRAY_PORT, SERVER_PROBE_TIMEOUT, SERVER_P
 MAX_PROBE_WORKERS = 16
 
 TRAY_ACTIONS = ("start", "stop")
+
+# engine -> its prefix in the tray's API. The tray runs one engine at a time: starting
+# either stops the other (see gpu_engine.py).
+TRAY_ENGINES = {"comfy": "/api", "basalt": "/api/basalt"}
 
 
 class TrayError(Exception):
@@ -88,6 +95,8 @@ def _normalise_status(data):
     return {
         "reachable": True,
         "running": bool(data.get("running")),
+        # "running" or "stopped", and for Basalt also "starting", "loading" or "idle".
+        "state": data.get("state"),
         "pid": data.get("pid"),
         "port": data.get("port"),
         "uptime_seconds": data.get("uptimeSeconds"),
@@ -97,19 +106,19 @@ def _normalise_status(data):
 
 
 def _unreachable(reason):
-    return {"reachable": False, "running": False, "pid": None, "port": None,
+    return {"reachable": False, "running": False, "state": None, "pid": None, "port": None,
             "uptime_seconds": None, "changed": False, "error": reason}
 
 
-def probe_tray(host, timeout=None):
-    """Ask the tray on ``host`` what ComfyUI is doing.
+def probe_tray(host, timeout=None, engine="comfy"):
+    """Ask the tray on ``host`` what ComfyUI (or Basalt) is doing.
 
     An unanswered probe is an unmanaged server, not a failure — the caller shows
     "no tray" and withholds the power buttons.
     """
     timeout = SERVER_PROBE_TIMEOUT if timeout is None else timeout
     try:
-        response = requests.get(f"http://{tray_address(host)}/api/status",
+        response = requests.get(f"http://{tray_address(host)}{TRAY_ENGINES[engine]}/status",
                                 timeout=timeout)
         response.raise_for_status()
         data = response.json()
@@ -123,8 +132,8 @@ def probe_tray(host, timeout=None):
     return _normalise_status(data)
 
 
-def tray_power(host, action, timeout=None):
-    """Start or stop ComfyUI on ``host`` through its tray.
+def tray_power(host, action, timeout=None, engine="comfy"):
+    """Start or stop ComfyUI (or Basalt) on ``host`` through its tray.
 
     Returns the tray's resulting status, whose ``changed`` says whether this call
     is what changed it — idempotent, so "it was already running" comes back as a
@@ -141,7 +150,7 @@ def tray_power(host, action, timeout=None):
     timeout = SERVER_POWER_TIMEOUT if timeout is None else timeout
     address = tray_address(host)
     try:
-        response = requests.post(f"http://{address}/api/{action}", timeout=timeout)
+        response = requests.post(f"http://{address}{TRAY_ENGINES[engine]}/{action}", timeout=timeout)
     except requests.exceptions.RequestException as e:
         raise TrayError(
             f"ComfyTray isn't answering on {address} ({_short_error(e)}) — "
@@ -165,7 +174,7 @@ def tray_power(host, action, timeout=None):
 
 
 def probe_one(entry, timeout=None):
-    """Both probes for one catalogue entry, merged onto a copy of the entry."""
+    """Every probe for one catalogue entry, merged onto a copy of the entry."""
     host = entry.get("host", "")
     port = entry.get("port")
     address = f"{host}:{port}"
@@ -178,6 +187,7 @@ def probe_one(entry, timeout=None):
         "auto_purge": entry.get("auto_purge", True) is not False,
         "comfy": probe_comfy(address, timeout),
         "tray": probe_tray(host, timeout),
+        "basalt": probe_tray(host, timeout, engine="basalt"),
     }
 
 

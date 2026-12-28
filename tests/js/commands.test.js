@@ -243,7 +243,7 @@ describe('/llm', () => {
     const bubble = await ask('/llm hello there', { type: 'done', text: '<b>hi</b>\nyou' });
     const [url, init] = globalThis.fetch.mock.calls[0];
     expect(url).toBe('/api/llm');
-    expect(JSON.parse(init.body)).toMatchObject({ prompt: 'hello there', workflow: 'default-llm' });
+    expect(JSON.parse(init.body)).toEqual({ prompt: 'hello there' });
     expect(bubble.querySelector('.llm-reply').innerHTML).toBe('&lt;b&gt;hi&lt;/b&gt;\nyou');
     expect(bubble.dataset.llmReply).toBe('<b>hi</b>\nyou');
   });
@@ -329,7 +329,7 @@ describe('/llm-chat', () => {
     await say('I am Ann', answer('Ahoy Ann'));
     expect(globalThis.fetch.mock.calls[0][0]).toBe('/api/llm-chat');
     expect(lastBody()).toMatchObject({
-      system: 'You are  a pirate', messages: [{ role: 'user', content: 'I am Ann' }], workflow: 'default-llm' });
+      system: 'You are  a pirate', messages: [{ role: 'user', content: 'I am Ann' }] });
     await say('who am I?', answer('Ann'));
     expect(lastBody().messages).toEqual([
       { role: 'user', content: 'I am Ann' },
@@ -405,24 +405,24 @@ describe('the /llm picker', () => {
   });
 
   test('offers Grok and the models on the chat\'s server, marking current and default', async () => {
-    reply({ models: ['a<b', 'qwen:7b'], default: 'qwen:7b' });
+    reply({ models: ['a<b', 'qwen:7b'], default: 'qwen:7b', running: true });
     state.currentServer = { name: 'box', address: 'box:1', os: 'unix' };
     const { buttons } = await open();
     expect(globalThis.fetch.mock.calls[0][0])
-      .toBe('/api/llm-models?workflow=default-llm&server=box%3A1');
+      .toBe('/api/llm-models?server=box%3A1');
     expect(buttons).toHaveLength(3);
     expect(buttons[0].innerHTML).toMatch(/^Grok.*✓/);
     expect(buttons[1].innerHTML).toBe('a&lt;b');
-    expect(buttons[2].innerHTML).toContain('(workflow default)');
+    expect(buttons[2].innerHTML).toContain('(default)');
     expect(buttons[2].innerHTML).not.toContain('✓');
   });
 
   test('picks a local model, then Grok again', async () => {
-    reply({ models: ['qwen:7b'], default: 'qwen:7b' });
+    reply({ models: ['qwen:7b'], default: 'qwen:7b', running: true });
     const first = await open();
     first.buttons[1].click();
     expect(state.sequenceLlm).toBe('qwen:7b');
-    expect(sequenceLlmPayload()).toEqual({ llm: { model: 'qwen:7b', workflow: 'default-llm' } });
+    expect(sequenceLlmPayload()).toEqual({ llm: { model: 'qwen:7b' } });
     expect(first.deps.updateHeaderStatus).toHaveBeenCalled();
     expect(first.bubble.innerHTML).toContain('LLM set to');
 
@@ -442,6 +442,33 @@ describe('the /llm picker', () => {
     expect(bubble.children.at(-1).innerHTML).toContain('box is &lt;down&gt;');
     buttons[0].click();
     expect(state.sequenceLlm).toBeNull();
+  });
+
+  test('with Basalt down, offers its last list and starts it only when asked', async () => {
+    reply({ models: ['old'], default: 'old', running: false });
+    const { bubble, buttons } = await open();
+    expect(buttons).toHaveLength(2);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    const row = bubble.querySelector('.llm-basalt');
+    expect(row.children[0].textContent).toContain('last known list');
+
+    reply({ models: ['new', 'old'], default: 'new', running: true });
+    row.children[1].click();
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    const [url, init] = globalThis.fetch.mock.calls[0];
+    expect(url).toBe('/api/server-power');
+    expect(JSON.parse(init.body)).toMatchObject({ engine: 'basalt', action: 'start' });
+    expect(bubble.querySelector('.sel-list').children).toHaveLength(3);
+  });
+
+  test('a refused start says why and keeps the list', async () => {
+    reply({ models: ['old'], default: 'old', running: false });
+    const { bubble } = await open();
+    reply({ error: 'ComfyUI is <busy>' }, 409);
+    bubble.querySelector('.llm-basalt').children[1].click();
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(bubble.children.at(-1).innerHTML).toContain('ComfyUI is &lt;busy&gt;');
+    expect(bubble.querySelector('.sel-list').children).toHaveLength(2);
   });
 
   test('/llm and /video-story send the model', async () => {

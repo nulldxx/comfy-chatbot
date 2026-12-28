@@ -1142,6 +1142,7 @@ body.privacy-mode :is(.img-wrap, .review-thumb, .composite-cell, .charsheet-thum
 /* An /llm answer, as the model wrote it. */
 .llm-reply { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 24px; }
 .llm-copy { margin-top: 8px; }
+.llm-basalt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 
 .dots { display: flex; align-items: center; gap: 4px; }
 .dots span {

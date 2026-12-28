@@ -686,7 +686,7 @@ survives the tab closing. See `ADR/server-side-batch-runs.md`.
 
 ### Workflow kinds (`config.WORKFLOW_KINDS`, `workflow_types.js`)
 
-The nine workflow families (generation, face-detail, upscale, …) are described by one
+The eight workflow families (generation, face-detail, upscale, …) are described by one
 table on each side. See `ADR/workflow-kind-table.md`.
 
 - **A new kind is one entry in each**: `config.WORKFLOW_KINDS` (key, error label,
@@ -702,25 +702,32 @@ table on each side. See `ADR/workflow-kind-table.md`.
   server default (`DEFAULT_WORKFLOWS` from the template).
 - Never rename a `sessionKey`: saved chats depend on it.
 
+### Local LLMs (Basalt: `basalt.py`, `gpu_engine.py`)
+
+`/llm`, `/llm-chat` and the non-Grok side of `/sequence`, `/video-sequence` and `/video-story`
+ask Basalt, an OpenAI-style LLM server on the ComfyUI host (`BASALT_PORT`, 8080). See
+`ADR/basalt-llm.md`.
+
+- **Basalt and ComfyUI never run together**: ComfyTray stops one when it starts the other.
+  `gpu_engine.py` switches automatically. `llm_session` starts Basalt but refuses while
+  ComfyUI has work (its `/queue`, or `busy_job_on` in our job table). `ensure_comfy`, called by
+  `_run_generation_core`, starts ComfyUI if Basalt has the GPU, after LLM requests in flight.
+- Anything else that needs ComfyUI up outside `_run_generation_core` must call `ensure_comfy`,
+  and any LLM request must go through `ask_basalt` (`generation_service.py`).
+- Only catalogue hosts are switched. Tests that use made-up hosts therefore make no probes.
+- `basalt.chat` streams, checks for cancel on every line, ignores thinking, sends
+  `max_tokens: 0` (all the context left) and drops the oldest turns when the context is full.
+- `/health` answering 200 means Basalt takes requests, not that a model is loaded. Requests
+  wait for the load.
+
 ### LLM replies (`/llm`, `commands/llm.js`)
 
-`/llm [-image] <prompt>` runs an `llm/` workflow in ComfyUI and shows its answer as plain text.
-Each question stands alone. See `ADR/llm-command.md`.
+`/llm [-image] <prompt>` shows the answer as plain text. Each question stands alone.
 
-- **Template**: `<PROMPT>` and **exactly one text output node** (`ShowText`); every text
-  output's contents are joined into the reply (`collect_text`, `generation_pipeline.py`).
-- **The `<INPUT_IMAGE>` loader stays wired in the template** and is bypassed at run time
-  while no image is sent (`GenerationRequest.input_image_optional`, through
-  `strip_reference_nodes`). `-image` (first or last word) sends the newest session image,
-  as `/i2i` uses, as `image` on `/api/llm`. A template with no `<INPUT_IMAGE>` then fails
-  the job.
-- It is an ordinary generation job with `kind="text"`, whose `done` event carries `text`
-  instead of `images`. `/jobs` doesn't list it.
-- **The LLM stays loaded between requests** (`keep_loaded: true` in the template). The
-  `LocalGGUFGenerate` node itself stops when another model loads or on `/free`, through
-  two hooks in its own source on the ComfyUI host. A host without them would keep the VRAM
-  held through image runs. See `ADR/llm-keep-loaded.md`.
-- The seed is 31-bit, as LLM nodes commonly reject the 64-bit ones `randomize_seeds` makes.
+- `-image` (first or last word) sends the newest session image, as `/i2i` uses, as `image` on
+  `/api/llm`. The model must have `vision` enabled in `basalt_config.json`.
+- It is a background job with `kind="text"`, whose `done` event carries `text`. `/jobs`
+  doesn't list it.
 - Saved with the chat as `{role: 'bot', images: [], text, llm: true}`, from
   `bubble.dataset.llmReply`.
 
@@ -733,29 +740,21 @@ everything said so far, until `/quit`. See `ADR/llm-chat.md`.
   like `videoStory`: saved with the session, reset by `newChat`, not a setting.
 - `POST /api/llm-chat` is stateless: each turn posts the whole conversation. The `done`
   event's `messages` are what the turn added, and the client appends them **uninterpreted**.
-  Tools belong in a loop in `start_llm_chat_turn` (`generation_service.py`), returning the
+  Tools belong in a loop in `_start_llm_job` (`generation_service.py`), returning the
   calls and results there too.
-- `GenerationRequest.llm_messages` becomes the node's `messages` input. A node that doesn't
-  declare it fails the job (`ComfyServer.node_has_input`), because ComfyUI would drop the
-  input silently and the model would forget the chat.
-- The node (`nulldxx/local-gguf-llm`) drops the oldest turns when the context is full.
 - A failed or cancelled turn is not added. Macro steps still generate images.
 
 ### Choosing the LLM (bare `/llm`)
 
-`/llm` with no arguments opens a picker of Grok and the local models (`renderLlmPicker`).
-A local model writes the prompts of `/sequence`, `/video-sequence` and `/video-story`, and
-answers `/llm`. Grok only writes those prompts: with it picked, `/llm <prompt>` runs the
-workflow's own model. See `ADR/llm-picker.md` and `ADR/sequence-llm.md`.
+`/llm` with no arguments opens a picker of Grok and the Basalt models (`renderLlmPicker`).
+Grok only writes sequence and story prompts: with it picked, `/llm <prompt>` runs Basalt's
+default model (the loaded one, else the first). See `ADR/llm-picker.md` and
+`ADR/sequence-llm.md`.
 
-- `GET /api/llm-models` lists the choices the workflow's node declares for its `model` input
-  on the chat's server (`ComfyServer.get_input_choices`), uncached. Grok is offered even
-  when that fails.
+- `GET /api/llm-models` returns `{models, default, running}` and **never starts Basalt**. While
+  it is down the list is the last one seen, from `.basalt-models.json` in the workflow folder.
 - `state.sequenceLlm` (null = Grok) is per chat and reset by `newChat`. Requests carry it
-  as `llm: {model, workflow}` (`sequenceLlmPayload`), parsed by `parse_sequence_llm`.
-- The model runs through the `/llm-workflow` on the chat's server.
-  `_apply_llm_overrides` (`generation_pipeline.py`) sets `model`, `system_prompt` and a
-  raised `max_tokens` on the node whose `prompt` input is the prompt.
+  as `llm: {model}` (`sequenceLlmPayload`), parsed by `parse_sequence_llm`.
 - Generators in `grok.py` take `llm=` (a `LocalLlm`, from
   `generation_service.local_llm`). **It never falls back to Grok.** A new generator should
   pass `llm` to `_ask_with_fallback`.
@@ -811,6 +810,9 @@ card per catalogue server and can start or stop ComfyUI remotely. See
 - **`server_catalogue_with_default()`** (`catalogue.py`) is now the single source of the
   server list — `/api/servers` and both new routes share it, so the panel and `/server`
   can never disagree about which servers exist.
+- **Basalt too**: each card has a Basalt line and Start/Stop where the tray knows it
+  (`engine: "basalt"` on `/api/server-power`). Starting it is refused with **409** while
+  ComfyUI has work.
 - **Also a superset of `/server`**: each row has a *Use this server* button setting
   `state.currentServer`, so you can see a box is up and switch to it in one place.
 - **Reaching the tray from another machine needs an inbound firewall rule** the tray's

@@ -301,7 +301,7 @@ def parse_sequence_request(data, llm):
 
 
 def parse_llm_model(value):
-    """A local model name as its workflow's node spells it, or None for "not picked"."""
+    """A Basalt model's name, or None for "not picked"."""
     if value is None or value == "":
         return None
     if not isinstance(value, str) or not value.strip() or len(value) > 200 or not value.isprintable():
@@ -326,7 +326,7 @@ def parse_chat_messages(data):
 
 
 def parse_sequence_llm(data):
-    """The /llm model choice in ``data["llm"]``: {model, workflow}, or None for Grok."""
+    """The /llm model choice in ``data["llm"]``: {model}, or None for Grok."""
     block = data.get("llm")
     if block is None:
         return None
@@ -335,7 +335,7 @@ def parse_sequence_llm(data):
     model = parse_llm_model(block.get("model"))
     if model is None or model.lower() == "grok":
         return None
-    return {"model": model, "workflow": pick_workflow("llm", block.get("workflow"))}
+    return {"model": model}
 
 
 def parse_gen_settings(data):

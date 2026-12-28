@@ -7,7 +7,6 @@ generation_service._run_generation_core runs the stages in order:
     edit_graph       fill, parse, prune, convert, model / resolution / steps / seed
     (submit and poll, in generation_service)
     collect_outputs  download, rename, record seeds, preserve mtime
-                     (or collect_text, for a workflow that answers in text)
 
 Each stage takes its ComfyUI server and ``send(msg_type, **fields)`` callback as
 arguments and touches no job state, so it can be tested without a server.
@@ -115,16 +114,10 @@ class GenerationRequest:
     track_seed: bool = False                # remember it for /getseed
     # Input and output files
     input_image: Path | None = None
-    input_image_optional: bool = False      # bypass the <INPUT_IMAGE> loader if unset
     cleanup_input_image: bool = False       # delete input_image once uploaded
     input_mask: Path | None = None          # always deleted once uploaded
     input_last_frame: Path | None = None
     preserve_mtime_from: str | None = None  # gallery file whose mtime the output takes
-    # Overrides for an llm/ workflow's model node (see _apply_llm_overrides)
-    llm_model: str | None = None            # None = the template's own
-    llm_system_prompt: str | None = None
-    llm_min_tokens: int | None = None       # raises max_tokens, never lowers it
-    llm_messages: list | None = None        # whole conversation; its last turn is `prompt`
     video: VideoSpec = field(default_factory=VideoSpec)
     references: ReferenceSet = field(default_factory=ReferenceSet)
 
@@ -298,17 +291,10 @@ def upload_inputs(request, template, mapping, server, send):
     """Upload the run's files, add their names to ``mapping`` and return an UploadPlan."""
     plan = UploadPlan()
     if request.input_image is not None:
-        if request.input_image_optional and "<INPUT_IMAGE>" not in template:
-            raise ValueError("This workflow can't take an image: it has no <INPUT_IMAGE>")
         # A drawn-hint composite is a single-use temp file; normal gallery source
         # images (cleanup_input_image=False) are left in place.
         mapping["INPUT_IMAGE"] = _upload_once(
             server, request.input_image, "source image", send, request.cleanup_input_image)
-    elif request.input_image_optional and "<INPUT_IMAGE>" in template:
-        # Bypassed like an unused reference slot: the loader is stripped after parsing.
-        sentinel = reference_sentinel("INPUT_IMAGE")
-        mapping["INPUT_IMAGE"] = sentinel
-        plan.ref_sentinels.add(sentinel)
     if request.input_mask is not None:
         mapping["INPUT_MASK"] = _upload_once(server, request.input_mask, "mask", send, True)
 
@@ -439,48 +425,6 @@ def _prune_graph(workflow, plan, disabled_optimizations, server, send):
     return workflow
 
 
-def _apply_llm_overrides(workflow, request, server, send):
-    """Set the model, system prompt, reply length and conversation on the node that takes
-    the prompt.
-
-    Only literal inputs the node already has are changed, apart from ``messages``, which
-    templates don't carry. A picked model or a conversation that has nowhere to go is an
-    error, rather than an answer from some other model or one that has forgotten the chat.
-    """
-    prompt_nodes = [node for node in workflow.values()
-                    if isinstance(node, dict)
-                    and (node.get("inputs") or {}).get("prompt") == request.prompt]
-    nodes = [node["inputs"] for node in prompt_nodes]
-
-    def has_text(inputs, key):
-        return isinstance(inputs.get(key), str)
-
-    if request.llm_model:
-        targets = [inputs for inputs in nodes if has_text(inputs, "model")]
-        if not targets:
-            raise ValueError("This LLM workflow has no model input next to its <PROMPT>, "
-                             f"so it can't run {request.llm_model}")
-        for inputs in targets:
-            inputs["model"] = request.llm_model
-        send("progress", message=f"Model: {request.llm_model}")
-    for inputs in nodes:
-        if request.llm_system_prompt and has_text(inputs, "system_prompt"):
-            inputs["system_prompt"] = request.llm_system_prompt
-        if request.llm_min_tokens and isinstance(inputs.get("max_tokens"), int):
-            inputs["max_tokens"] = max(inputs["max_tokens"], request.llm_min_tokens)
-
-    if request.llm_messages:
-        # ComfyUI drops inputs a node doesn't declare without a word, so ask first.
-        targets = [node for node in prompt_nodes
-                   if server.node_has_input(node.get("class_type", ""), "messages")]
-        if not targets:
-            raise ValueError("This LLM workflow's node can't hold a conversation: it has no "
-                             "messages input. If it is LocalGGUFGenerate, update "
-                             "local-gguf-llm on this server and restart ComfyUI.")
-        for node in targets:
-            node["inputs"]["messages"] = json.dumps(request.llm_messages)
-
-
 def _apply_overrides(workflow, request, model_variant, server, send):
     """Model, resolution, steps and seed, on an API-format graph. Mutates it."""
     # Alternate models: a loader may name several interchangeable checkpoints as a
@@ -491,9 +435,6 @@ def _apply_overrides(workflow, request, model_variant, server, send):
     chosen = select_model_variant(workflow, model_variant)
     if chosen and model_variant:
         send("progress", message=f"Model: {chosen[0]}")
-
-    if request.llm_model or request.llm_messages:
-        _apply_llm_overrides(workflow, request, server, send)
 
     if request.width and request.height:
         apply_resolution(workflow, request.width, request.height)
@@ -515,8 +456,8 @@ def _apply_overrides(workflow, request, model_variant, server, send):
 def edit_graph(template, mapping, plan, request, model_variant, server, send):
     """Turn a template into the graph to submit; return ``(workflow, seed)``.
 
-    ``server`` is only asked about node classes (single-track reference videos, LLM
-    conversations) and to convert a UI-format workflow. ``seed`` is None for a graph with no seed input.
+    ``server`` is only asked about node classes (single-track reference videos) and to
+    convert a UI-format workflow. ``seed`` is None for a graph with no seed input.
     The order matters: pruning, then conversion, then the overrides.
     """
     workflow = _parse_graph(template, mapping, send)
@@ -577,27 +518,3 @@ def collect_outputs(server, prompt_data, request, job_id, images_dir, seed, send
         _copy_mtime(images_dir, request.preserve_mtime_from, dest_paths)
 
     return [f"/images/{p.name}" for p in dest_paths]
-
-
-def collect_text(prompt_data):
-    """The answer of a finished text workflow: its text output nodes' contents.
-
-    Raises if the run failed (ComfyUI files a failed prompt with empty outputs, so
-    poll_status returns it like any other) or produced no text.
-    """
-    status = prompt_data.get("status") or {}
-    if status.get("status_str") == "error":
-        for name, detail in status.get("messages") or []:
-            if name == "execution_error":
-                raise ValueError(f"{detail.get('node_type', 'Workflow')} failed: "
-                                 f"{detail.get('exception_message', 'unknown error').strip()}")
-        raise ValueError("The workflow failed in ComfyUI")
-
-    parts = []
-    for output in (prompt_data.get("outputs") or {}).values():
-        text = output.get("text") or []
-        parts.extend([text] if isinstance(text, str) else [str(t) for t in text])
-    answer = "\n\n".join(p.strip() for p in parts if p.strip())
-    if not answer:
-        raise ValueError("The workflow returned no text")
-    return answer

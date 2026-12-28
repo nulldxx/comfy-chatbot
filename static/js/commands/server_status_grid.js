@@ -11,6 +11,8 @@ const SRV_DOWN  = 'var(--g-400)';
 
 const SRV_ERR   = 'var(--danger)';
 
+const ENGINE_NAMES = { comfy: 'ComfyUI', basalt: 'Basalt' };
+
 // How long to keep re-polling after a Start or Stop before giving up on the
 // state ever settling. ComfyTray's start returns as soon as the process is
 // spawned, so ComfyUI is not listening for some seconds afterwards; a cold
@@ -51,6 +53,16 @@ function srvTrayLine(tray, trayPort) {
   return `${srvDot(SRV_UP)}<span style="color:var(--g-300)">ComfyTray</span> <span style="color:${SRV_UP}">up</span> · ${state}${detail}`;
 }
 
+// The Basalt line, or '' where the tray doesn't know Basalt. "idle" means its model is
+// unloaded until the next request.
+function srvBasaltLine(basalt) {
+  if (!basalt || !basalt.reachable) return '';
+  const color = basalt.running ? SRV_UP : SRV_DOWN;
+  const word = basalt.state || (basalt.running ? 'running' : 'stopped');
+  return `<div class="srv-card-line">${srvDot(color)}<span style="color:var(--g-300)">Basalt (LLM)</span> ` +
+         `<span style="color:${color}">${escapeHtml(word)}</span></div>`;
+}
+
 export function renderServerStatusGrid(bubble, deps) {
   let refreshTimer = null;
   // address -> epoch ms at which we stop waiting for that server to settle.
@@ -68,6 +80,7 @@ export function renderServerStatusGrid(bubble, deps) {
   // is actually listening.
   function isSettled(server) {
     if (!server.tray.reachable) return true;
+    if (server.basalt && ['starting', 'loading'].includes(server.basalt.state)) return false;
     return server.comfy.reachable === !!server.tray.running;
   }
 
@@ -143,6 +156,7 @@ export function renderServerStatusGrid(bubble, deps) {
       </div>
       <div class="srv-card-line">${srvComfyLine(server.comfy)}</div>
       <div class="srv-card-line">${srvTrayLine(server.tray, trayPort)}</div>
+      ${srvBasaltLine(server.basalt)}
       <div class="srv-card-actions"></div>
     `;
 
@@ -158,17 +172,20 @@ export function renderServerStatusGrid(bubble, deps) {
 
     // Power buttons exist only where a tray answered — an unmanaged server
     // cannot be driven from here, and offering a dead button would lie.
-    if (server.tray.reachable) {
-      const action = server.tray.running ? 'stop' : 'start';
+    // Only one engine runs at a time: the tray stops the other when it starts one.
+    const powerButton = (engine, status) => {
       const btn = document.createElement('button');
       btn.className = 'sel-btn';
-      btn.textContent = server.tray.running ? '■ Stop ComfyUI' : '▶ Start ComfyUI';
+      btn.textContent = `${status.running ? '■ Stop' : '▶ Start'} ${ENGINE_NAMES[engine]}`;
+      if (!status.running) btn.title = `Stops ${ENGINE_NAMES[engine === 'comfy' ? 'basalt' : 'comfy']} if it is running`;
       btn.addEventListener('click', () => {
         btn.disabled = true;
-        power(server, action);
+        power(server, engine, status.running ? 'stop' : 'start');
       });
       actions.appendChild(btn);
-    }
+    };
+    if (server.tray.reachable) powerButton('comfy', server.tray);
+    if (server.basalt && server.basalt.reachable) powerButton('basalt', server.basalt);
 
     actions.appendChild(buildAutoPurgeToggle(server));
 
@@ -223,11 +240,12 @@ export function renderServerStatusGrid(bubble, deps) {
     return label;
   }
 
-  function power(server, action) {
+  function power(server, engine, action) {
+    const name = ENGINE_NAMES[engine];
     notes.set(server.address,
-      `<span style="color:var(--info)">${action === 'start' ? 'Starting' : 'Stopping'} ComfyUI…</span>`);
+      `<span style="color:var(--info)">${action === 'start' ? 'Starting' : 'Stopping'} ${name}…</span>`);
     api('/api/server-power', {
-      json: { server: server.address, action },
+      json: { server: server.address, engine, action },
     })
       .then(data => {
         const tray = (data && data.tray) || {};
@@ -237,10 +255,10 @@ export function renderServerStatusGrid(bubble, deps) {
           notes.set(server.address,
             `<span style="color:var(--g-400)">Already ${action === 'start' ? 'running' : 'stopped'}.</span>`);
         } else if (action === 'start') {
-          // The tray returns the moment the process is spawned; ComfyUI will not
+          // The tray returns the moment the process is spawned; the engine will not
           // answer for a while yet, so say so rather than look hung.
           notes.set(server.address,
-            '<span style="color:var(--info)">Started — waiting for ComfyUI to come up…</span>');
+            `<span style="color:var(--info)">Started — waiting for ${name} to come up…</span>`);
         } else {
           notes.set(server.address, '<span style="color:var(--info)">Stopping…</span>');
         }

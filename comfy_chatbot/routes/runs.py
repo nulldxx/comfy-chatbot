@@ -31,7 +31,7 @@ def api_video_story():
     """Ask Grok for a /video-story: `count` consecutive clip prompts, each picking up
     where the previous clip's last frame leaves off, sized to `clip_seconds`.
 
-    ``llm: {model, workflow}`` asks a local model on ``server`` instead (picked with /llm).
+    ``llm: {model}`` asks a Basalt model on the host of ``server`` instead (picked with /llm).
 
     Text only — nothing is generated. Runs as a background job (two Grok attempts can
     outlast the gunicorn worker timeout); the terminal "done" event carries `items`.
@@ -51,10 +51,10 @@ def api_video_story():
         raise ApiError(f"clip_seconds must be between {VIDEO_STORY_MIN_SECONDS:g} "
                        f"and {VIDEO_STORY_MAX_SECONDS:g}")
 
-    server_address, server_os = parsers.server_target(data)
+    server_address, _ = parsers.server_target(data)
 
     def job(emit, job_id):
-        local = generation_service.local_llm(job_id, llm, server_address, server_os)
+        local = generation_service.local_llm(job_id, llm, server_address, emit)
         emit(f"Asking {local.name if local else 'Grok'} for a {count}-clip story…")
         items = grok.generate_video_story(master, count, clip_seconds, llm=local)
         # /sequence-replacement applies here exactly as it does to /video-sequence

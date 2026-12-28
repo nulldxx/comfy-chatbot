@@ -97,7 +97,8 @@ class TestProbeTray(unittest.TestCase):
         with patch.object(server_status.requests, "get",
                           return_value=_FakeResponse(TRAY_RUNNING)) as get:
             result = server_status.probe_tray("mordor", timeout=1)
-        self.assertEqual(result, {"reachable": True, "running": True, "pid": 4312,
+        self.assertEqual(result, {"reachable": True, "running": True,
+                                  "state": "running", "pid": 4312,
                                   "port": 8000, "uptime_seconds": 8040.0,
                                   "changed": False, "error": None})
         self.assertTrue(get.call_args[0][0].endswith("/api/status"))
@@ -185,6 +186,18 @@ class TestTrayPower(unittest.TestCase):
             server_status.tray_power("mordor", "restart", timeout=1)
 
 
+class TestBasalt(unittest.TestCase):
+    def test_its_own_routes_and_states(self):
+        idle = dict(TRAY_RUNNING, state="idle")
+        with patch.object(server_status.requests, "get", return_value=_FakeResponse(idle)) as get:
+            result = server_status.probe_tray("mordor", timeout=1, engine="basalt")
+        self.assertTrue(get.call_args[0][0].endswith(":8765/api/basalt/status"))
+        self.assertEqual((result["running"], result["state"]), (True, "idle"))
+        with patch.object(server_status.requests, "post", return_value=_FakeResponse(idle)) as post:
+            server_status.tray_power("mordor", "start", timeout=1, engine="basalt")
+        self.assertTrue(post.call_args[0][0].endswith(":8765/api/basalt/start"))
+
+
 class TestProbeAll(unittest.TestCase):
     def test_one_result_per_entry_with_both_readings(self):
         entries = [
@@ -194,7 +207,7 @@ class TestProbeAll(unittest.TestCase):
         with patch.object(server_status, "probe_comfy",
                           side_effect=lambda a, t=None: {"reachable": True, "version": None, "error": None}), \
              patch.object(server_status, "probe_tray",
-                          side_effect=lambda h, t=None: server_status._unreachable("connection refused")):
+                          side_effect=lambda h, t=None, engine="comfy": server_status._unreachable("connection refused")):
             results = server_status.probe_all(entries, timeout=1)
 
         self.assertEqual([r["address"] for r in results],
@@ -233,7 +246,7 @@ class TestProbeAll(unittest.TestCase):
                    for i in range(3)]
         with patch.object(server_status, "probe_comfy", side_effect=slow_probe), \
              patch.object(server_status, "probe_tray",
-                          side_effect=lambda h, t=None: server_status._unreachable("x")):
+                          side_effect=lambda h, t=None, engine="comfy": server_status._unreachable("x")):
             start = time.monotonic()
             results = server_status.probe_all(entries, timeout=1)
         self.assertEqual(len(results), 3)

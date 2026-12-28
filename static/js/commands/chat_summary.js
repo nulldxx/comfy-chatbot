@@ -147,7 +147,7 @@ export function showChatSummary() {
     rows.push({
       label: 'LLM chat',
       value: `<span style="color:var(--neon)">open</span> · ${state.llmChat.messages.length} messages · system prompt: ${
-        state.llmChat.system ? `<code>${escapeHtml(state.llmChat.system)}</code>` : 'the workflow\'s own'}`,
+        state.llmChat.system ? `<code>${escapeHtml(state.llmChat.system)}</code>` : 'none'}`,
     });
   }
 

@@ -300,23 +300,19 @@ def api_text2video():
 @bp.route("/api/llm", methods=["POST"])
 @login_required
 def api_llm():
-    """Answer a prompt in text with an llm/ workflow. The "done" event carries ``text``.
+    """Answer a prompt in text. The "done" event carries ``text``.
 
     The prompt goes to the model as typed, LoRA tags and all. Nothing is written to the
-    gallery, so this doesn't need the output volume. ``model`` (picked with a bare /llm)
-    replaces the workflow's own. ``image``, an optional gallery image, fills the
-    template's <INPUT_IMAGE>.
+    gallery, so this doesn't need the output volume. ``model`` is the one picked with a
+    bare /llm; without it Basalt's default answers. ``image`` is an optional gallery image.
     """
     data = request.get_json(force=True)
     prompt = parsers.require_text(data, "prompt", "prompt is required")
     image_path = parsers.require_image(data)[1] if data.get("image") else None
-    workflow_name = parsers.pick_workflow("llm", data.get("workflow"))
-    server_address, server_os = parsers.server_target(data)
-    return jsonify({"job_id": generation_service.start_generation_job(
-        generation_service.llm_request(prompt, server_address, server_os, workflow_name,
-                                       input_image=image_path,
-                                       llm_model=parsers.parse_llm_model(data.get("model"))),
-        kind="text")})
+    model = parsers.parse_llm_model(data.get("model"))
+    server_address, _ = parsers.server_target(data)
+    return jsonify({"job_id": generation_service.start_llm_question_job(
+        prompt, image_path, model, server_address)})
 
 
 @bp.route("/api/llm-chat", methods=["POST"])
@@ -326,7 +322,7 @@ def api_llm_chat():
     what the turn added, and ``text``, the reply.
 
     The server keeps nothing between turns: ``messages`` is the whole conversation, ending
-    with the new question. ``system`` applies to all of it; empty means the workflow's own.
+    with the new question. ``system`` applies to all of it.
     """
     data = request.get_json(force=True)
     messages = parsers.parse_chat_messages(data)
@@ -334,10 +330,9 @@ def api_llm_chat():
     if not isinstance(system, str):
         raise ApiError("system must be text")
     model = parsers.parse_llm_model(data.get("model"))
-    workflow_name = parsers.pick_workflow("llm", data.get("workflow"))
-    server_address, server_os = parsers.server_target(data)
+    server_address, _ = parsers.server_target(data)
     return jsonify({"job_id": generation_service.start_llm_chat_turn(
-        messages, system.strip(), model, server_address, server_os, workflow_name)})
+        messages, system.strip(), model, server_address)})
 
 
 @bp.route("/api/inpaint", methods=["POST"])
