@@ -8,6 +8,10 @@ deleting it, so it stops reaching the chat when the prompt is copied.
 - **Right-click → Disable / Enable** on every node except the top-level `<prompt>`s
   (and the empty-space root menu, which has no node). Disabling a `<prompt>` would only
   ever mean "copy nothing", so it isn't offered.
+- **Space toggles the selected node** when the tree has focus (clicking a row gives it
+  that). While text or a name is being edited, Space types a space; on an enum's combo
+  box it opens the list. On a top-level `<prompt>` it only shows why it can't be
+  disabled. Holding the key toggles once.
 - **Stored as `disabled="true"`** on the element — the only attribute besides
   `<prompt name>`. Both validators changed together: `prompt_store._check_element`
   accepts it below the top level and only with the value `true`; `prompt_tree.js`

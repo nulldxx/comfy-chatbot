@@ -572,7 +572,8 @@ they like. See `ADR/prompt-tree-editor.md`.
   that adds nodes must go through it. A dangling link is valid and shows ⚠. The right
   drag is tracked by hand and swallows `contextmenu`, which fires on mousedown on
   Linux/macOS and after mouseup on Windows.
-- **Disable / Enable** (right-click, any node but a top-level `<prompt>`) sets
+- **Disable / Enable** (right-click, or Space on the selected row; any node but a
+  top-level `<prompt>`) sets
   `disabled="true"`. The node is kept and saved, but **Copy** and **Copy text** (and
   drag-to-chat text) leave it out; Cut, Duplicate and Copy all XML stay lossless. See
   `ADR/prompt-tree-disable-node.md`.

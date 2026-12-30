@@ -928,6 +928,10 @@ function wireEditor(ed) {
     if (e.key === 'Delete') { e.preventDefault(); remove(selectedUid); }
     else if (e.key === 'F2') { e.preventDefault(); startRename(ed, selectedUid); }
     else if (e.key === 'Enter') { e.preventDefault(); startTextEdit(ed, selectedUid); }
+    else if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      e.preventDefault();   // or the page scrolls
+      if (!e.repeat) toggleDisabled(selectedUid);
+    }
   });
 
   tree.addEventListener('dragstart', e => {
