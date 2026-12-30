@@ -357,11 +357,11 @@ export function resolveNode(roots, node) {
   return walk(node);
 }
 
-// How many enums outside `node`'s subtree point into it.
-export function countReferences(roots, node) {
+// How many enums outside the subtrees of `nodes` point into them.
+export function countReferences(roots, nodes) {
   const inside = new Set();
-  walkNodes([node], n => inside.add(n));
-  const ids = collectIds([node]);
+  walkNodes(nodes, n => inside.add(n));
+  const ids = collectIds(nodes);
   let count = 0;
   walkNodes(roots, n => {
     if (!inside.has(n) && isEnum(n) && (ids.has(n.enum) || ids.has(n.pick))) count++;
@@ -482,6 +482,23 @@ function listAt(roots, parentPath) {
 
 const isPrefix = (a, b) => a.length <= b.length && a.every((v, k) => b[k] === v);
 
+// Tree order: a node before its children, then by position.
+function comparePaths(a, b) {
+  for (let k = 0; k < Math.min(a.length, b.length); k++) {
+    if (a[k] !== b[k]) return a[k] - b[k];
+  }
+  return a.length - b.length;
+}
+
+// `paths` in tree order, without duplicates or any path below another in the list.
+export function outermostPaths(paths) {
+  const out = [];
+  for (const p of [...paths].sort(comparePaths)) {
+    if (!out.length || !isPrefix(out[out.length - 1], p)) out.push(p);
+  }
+  return out;
+}
+
 // Why `nodes` can't be placed as children of `parentPath`, or null if they can.
 export function placementError(roots, nodes, parentPath) {
   if (!parentPath.length) {
@@ -509,11 +526,15 @@ export function insertAt(roots, parentPath, index, nodes) {
   return out;
 }
 
-export function removeAt(roots, path) {
+// Remove the nodes at `paths`.
+export function removeNodes(roots, paths) {
   const out = cloneTree(roots);
-  const list = listAt(out, path.slice(0, -1));
-  if (!list || !list[path[path.length - 1]]) throw new Error('That node no longer exists');
-  list.splice(path[path.length - 1], 1);
+  // Last first, so the paths still to come stay valid.
+  for (const path of outermostPaths(paths).reverse()) {
+    const list = listAt(out, path.slice(0, -1));
+    if (!list || !list[path[path.length - 1]]) throw new Error('That node no longer exists');
+    list.splice(path[path.length - 1], 1);
+  }
   return out;
 }
 
@@ -579,42 +600,46 @@ export function setEnumPick(roots, path, childIndex) {
   return out;
 }
 
-// Why the node at `from` can't move to child `index` of `toParent`, or null.
-export function moveError(roots, from, toParent) {
-  const node = getAt(roots, from);
-  if (!node) return 'That node no longer exists';
-  if (isPrefix(from, toParent)) return "A node can't be moved inside itself";
-  return placementError(roots, [node], toParent);
+// Why the nodes at `froms` can't all move under `toParent`, or null.
+export function moveError(roots, froms, toParent) {
+  const paths = outermostPaths(froms);
+  const nodes = paths.map(p => getAt(roots, p));
+  if (!nodes.length || nodes.includes(null)) return 'That node no longer exists';
+  if (paths.some(p => isPrefix(p, toParent))) return "A node can't be moved inside itself";
+  return placementError(roots, nodes, toParent);
 }
 
-// Move the node at `from` so it becomes child `index` of `toParent`, where
-// `index` is counted in the tree BEFORE the move (as a drop indicator sees it).
-// Returns { roots, path } — the new tree and the moved node's new path.
-export function moveNode(roots, from, toParent, index) {
-  const err = moveError(roots, from, toParent);
+// Move the nodes at `froms` so they sit together, in tree order, from child `index`
+// of `toParent`, where `index` is counted in the tree BEFORE the move (as a drop
+// indicator sees it). Returns { roots, paths }: the new tree and the new paths.
+export function moveNodes(roots, froms, toParent, index) {
+  const err = moveError(roots, froms, toParent);
   if (err) throw new Error(err);
   const out = cloneTree(roots);
-  const fromList = listAt(out, from.slice(0, -1));
-  const fromIdx = from[from.length - 1];
+  const paths = outermostPaths(froms);
+  const nodes = paths.map(p => getAt(out, p));
   const targetList = listAt(out, toParent);
-  let at = index ?? targetList.length;
-  if (targetList === fromList && fromIdx < at) at--;
-  const [node] = fromList.splice(fromIdx, 1);
-  targetList.splice(Math.min(at, targetList.length), 0, node);
-  return { roots: out, path: pathOf(out, node) };
+  let at = Math.max(0, Math.min(index ?? targetList.length, targetList.length));
+  at -= nodes.filter(n => targetList.slice(0, at).includes(n)).length;
+  for (const p of [...paths].reverse()) listAt(out, p.slice(0, -1)).splice(p[p.length - 1], 1);
+  targetList.splice(at, 0, ...nodes);
+  return { roots: out, paths: nodes.map(n => pathOf(out, n)) };
 }
 
-// Like moveNode, but leaves the source in place and inserts a copy of it. A
-// copied prompt is renamed "… (copy)". Placement follows the same rules as a
-// move. Returns { roots, path } for the copy.
-export function copyNodeTo(roots, from, toParent, index) {
-  const err = moveError(roots, from, toParent);
+// Like moveNodes, but leaves the sources in place and inserts copies of them. A
+// copied prompt is renamed "… (copy)". Placement follows the same rules as a move.
+// Returns { roots, paths } for the copies.
+export function copyNodesTo(roots, froms, toParent, index) {
+  const err = moveError(roots, froms, toParent);
   if (err) throw new Error(err);
-  const copy = freshCopy(getAt(roots, from));
-  if (copy.tag === 'prompt') copy.name = `${copy.name} (copy)`;
+  const copies = outermostPaths(froms).map(p => freshCopy(getAt(roots, p)));
+  for (const c of copies) if (c.tag === 'prompt') c.name = `${c.name} (copy)`;
   const list = listAt(roots, toParent);
   const at = Math.max(0, Math.min(index ?? list.length, list.length));
-  return { roots: insertAt(roots, toParent, at, [copy]), path: [...toParent, at] };
+  return {
+    roots: insertAt(roots, toParent, at, copies),
+    paths: copies.map((_, k) => [...toParent, at + k]),
+  };
 }
 
 // Path of a node object by identity, or null.
@@ -652,13 +677,15 @@ export function setTextAt(roots, path, text) {
   return out;
 }
 
-// Disable or re-enable the node at `path`. Top-level prompts can't be disabled.
-export function setDisabledAt(roots, path, disabled) {
-  if (path.length < 2) throw new Error("A top-level prompt can't be disabled");
+// Disable or re-enable the nodes at `paths`. Top-level prompts can't be disabled.
+export function setDisabledAt(roots, paths, disabled) {
+  if (paths.some(p => p.length < 2)) throw new Error("A top-level prompt can't be disabled");
   const out = cloneTree(roots);
-  const node = getAt(out, path);
-  if (!node) throw new Error('That node no longer exists');
-  if (disabled) node.disabled = true; else delete node.disabled;
+  for (const path of paths) {
+    const node = getAt(out, path);
+    if (!node) throw new Error('That node no longer exists');
+    if (disabled) node.disabled = true; else delete node.disabled;
+  }
   return out;
 }
 

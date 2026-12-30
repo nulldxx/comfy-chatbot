@@ -9,7 +9,7 @@ Paste.
   Option on macOS, where Ctrl-click opens the context menu.
 - The modifier is read on each `dragover` (which sets `dropEffect`, hence the cursor)
   and again on `drop`, so it can be pressed or released mid-drag.
-- `copyNodeTo` in `prompt_tree.js` is the pure operation. It shares `moveError`, so a
+- `copyNodesTo` (then `copyNodeTo`) in `prompt_tree.js` is the pure operation. It shares `moveError`, so a
   copy is legal exactly where a move is: never inside itself or a text leaf, and
   `<prompt>` only at the top level.
 - The copy is lossless (disabled flags kept) and gets fresh uids. A copied prompt is

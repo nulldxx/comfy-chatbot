@@ -1829,6 +1829,12 @@ body.privacy-mode :is(.img-wrap, .review-thumb, .composite-cell, .charsheet-thum
 }
 .ptree-enum:focus { border-color: var(--neon); }
 .ptree-enum-warn { color: var(--warn); font-size: 0.78rem; }
+/* The label under the pointer while several nodes are dragged; off screen because
+   the browser only takes a picture of it. */
+.ptree-drag-badge {
+  position: fixed; top: -100px; left: 0; padding: 3px 10px; border-radius: 4px;
+  background: var(--neon); color: var(--g-950); font-family: var(--font-display); font-size: 0.85rem;
+}
 .ptree-right-dragging, .ptree-right-dragging * { cursor: grabbing !important; }
 .ptree-row.ptree-disabled .ptree-name,
 .ptree-row.ptree-disabled .ptree-tag,

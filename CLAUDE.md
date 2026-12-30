@@ -552,7 +552,7 @@ they like. See `ADR/prompt-tree-editor.md`.
 - **Drag & drop** uses HTML5 DnD: the top or bottom quarter of a row drops before or
   after it, the middle drops inside. The drag also carries `text/plain`, so a node
   dropped on the chat box inserts its text. **Ctrl-drag** (or Alt/Option) copies
-  instead (`copyNodeTo`), under the same placement rules; a copied prompt gets
+  instead (`copyNodesTo`), under the same placement rules; a copied prompt gets
   "(copy)". See `ADR/prompt-tree-ctrl-drag-copy.md`.
 - **The right-click menu shell is shared**: `openContextMenu` in `mediamenu.js` now
   serves both the media menu and the tree.
@@ -572,7 +572,11 @@ they like. See `ADR/prompt-tree-editor.md`.
   that adds nodes must go through it. A dangling link is valid and shows ⚠. The right
   drag is tracked by hand and swallows `contextmenu`, which fires on mousedown on
   Linux/macOS and after mouseup on Windows.
-- **Disable / Enable** (right-click, or Space on the selected row; any node but a
+- **Several nodes** (`ADR/prompt-tree-multi-select.md`): Ctrl-click adds to
+  `selectedUids`, and every action takes the whole selection. Change it only through
+  `setSelection`, get an action's targets from `groupOf(uid)`, and give the tree operations
+  (`moveNodes`, `copyNodesTo`, `removeNodes`, `setDisabledAt`) lists of paths.
+- **Disable / Enable** (right-click, or Space on the selection; any node but a
   top-level `<prompt>`) sets
   `disabled="true"`. The node is kept and saved, but **Copy** and **Copy text** (and
   drag-to-chat text) leave it out; Cut, Duplicate and Copy all XML stay lossless. See
