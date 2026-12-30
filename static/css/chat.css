@@ -1679,6 +1679,24 @@ body.privacy-mode :is(.img-wrap, .review-thumb, .composite-cell, .charsheet-thum
   font-size: 0.75rem;
 }
 .meta-table summary { cursor: pointer; color: var(--g-400); }
+
+/* An LLM's unusable reply, folded under the error it caused (llmReplyDetails). */
+.llm-reply { margin-top: 6px; }
+.llm-reply summary { cursor: pointer; color: var(--g-400); font-size: 0.8rem; }
+.llm-reply pre {
+  max-height: 24em;
+  margin: 4px 0 0;
+  padding: 6px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--g-950);
+  color: var(--g-200);
+  border-radius: 5px;
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+}
+
 .meta-copy {
   appearance: none;
   border: none;

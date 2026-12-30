@@ -104,6 +104,19 @@ class GenerateVideoPromptSequenceTests(unittest.TestCase):
         self.assertEqual(out[0]["prompt"], "a cat")
         self.assertEqual(mock_chat.call_count, 2)
 
+    def test_bad_replies_earn_a_third_try_but_api_errors_do_not(self):
+        good = '{"prompts": [{"prompt": "a cat"}]}'
+        with patch.object(grok, "GROK_MODEL", "primary"), \
+             patch.object(grok, "GROK_FALLBACK_MODEL", "fallback"):
+            with patch.object(grok, "_chat", side_effect=["no", "no", good]) as mock_chat:
+                generate_video_prompt_sequence("a cat", 1)
+            self.assertEqual([c.kwargs["model"] for c in mock_chat.call_args_list],
+                             ["primary", "fallback", "fallback"])
+            with patch.object(grok, "_chat", side_effect=GrokError("down")) as mock_chat:
+                with self.assertRaisesRegex(GrokError, "down"):
+                    generate_video_prompt_sequence("a cat", 1)
+            self.assertEqual(mock_chat.call_count, 2)
+
     def test_set_cancel_event_stops_before_calling_grok(self):
         import threading
         cancel = threading.Event()

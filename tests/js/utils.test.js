@@ -1,4 +1,4 @@
-import { escapeHtml, fuzzyScore, expandAliases, applyReplacements, upsertReplacement, deriveFaceDetailPrompt, isVideoUrl,
+import { escapeHtml, llmReplyDetails, fuzzyScore, expandAliases, applyReplacements, upsertReplacement, deriveFaceDetailPrompt, isVideoUrl,
          fmtDuration, clampVideo, recomputeVideo, DEFAULT_VIDEO_SETTINGS, buildVideoPrompt, i2vTooltip, reorderList,
          normalizeVideoMeta, videoPromptOpts, fl2vaInstruction, I2VA_INSTRUCTION, FL2VA_LANDING,
          formatFscheckResult, computeDiffBox, clampMenuPosition,
@@ -16,6 +16,14 @@ import { escapeHtml, fuzzyScore, expandAliases, applyReplacements, upsertReplace
          characterSheetPanelsPayload, parseVideoSettingsArgs, videoSettingsCommandLine,
          VIDEO_SETTINGS_USAGE, explicitWorkflowName, parseImageSettingsArgs, imageSettingsCommandLine,
          IMAGE_SETTINGS_RESET } from '../../static/js/utils.js';
+
+test('llmReplyDetails folds away the whole reply, escaped', () => {
+  const html = llmReplyDetails('{"prompts": ["<lora:x:1>"' + 'y'.repeat(5000));
+  expect(html).toMatch(/^<details class="llm-reply"><summary>/);
+  expect(html).toContain('&lt;lora:x:1&gt;"' + 'y'.repeat(5000));
+  expect(llmReplyDetails(undefined)).toBe('');
+  expect(llmReplyDetails('')).toBe('');
+});
 
 // ---------------------------------------------------------------------------
 // computeDiffBox — locates the changed (face) region for the super tile picker

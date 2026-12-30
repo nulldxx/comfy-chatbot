@@ -771,6 +771,10 @@ loaded model, else the first. See `ADR/deprecate-grok.md`, `ADR/llm-picker.md` a
 - Generators in `grok.py` take `llm=` (a `LocalLlm`, from
   `generation_service.local_llm`). **It never falls back to Grok.** A new generator should
   pass `llm` to `_ask_with_fallback`.
+- **An unusable reply is asked for again, up to 3 times in all** (`LLM_ATTEMPTS`). Parsers must
+  raise `BadReplyError(message, reply)` for that. The last reply goes out whole as `reply` on the
+  job's `error` event, and `llmReplyDetails` (`utils.js`) folds it under the error. See
+  `ADR/llm-reply-retries.md`.
 - **The profanity filter (`PROFANITY_FILTER`) guards only a Grok run**: the routes parse
   the choice first and `parse_sequence_request` checks the master prompt only when it is
   Grok (`llm=None`) — a local model never ships the prompt off the appliance.

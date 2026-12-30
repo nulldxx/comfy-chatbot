@@ -23,7 +23,7 @@ from comfy_chatbot.generation_pipeline import (GenerationRequest, ReferenceSet, 
 from comfy_chatbot.persistence import append_session_image, append_session_note, rename_session
 from comfy_chatbot.prompt_builders import apply_replacements, build_video_prompt, derive_face_detail_prompt
 from comfy_chatbot.seed_store import forget as forget_seed
-from comfy_chatbot.grok import (GrokError, LocalLlm, generate_prompt_sequence,
+from comfy_chatbot.grok import (BadReplyError, GrokError, LocalLlm, generate_prompt_sequence,
                                 generate_video_prompt_sequence)
 
 # In-memory job tracking. Each job record carries:
@@ -392,7 +392,8 @@ def local_llm(job_id, llm, server_address, emit):
     as a step of an existing job. A ``model`` of None is Basalt's default. None for no
     ``llm``, meaning Grok.
 
-    The model's own progress is dropped, so the job's "Asking <model>…" status stays up.
+    The model's own progress is dropped, so the job's "Asking <model>…" status stays up;
+    only a retry replaces it.
     The reply may use all the context there is, so the generators' token limits, which are
     set for Grok and leave no room for thinking, aren't passed on.
     """
@@ -405,7 +406,16 @@ def local_llm(job_id, llm, server_address, emit):
         ], emit, on_progress=lambda message: None)
 
     name = llm["model"] or basalt.expected_default(gpu_engine.host_of(server_address))
-    return LocalLlm(name, ask)
+    return LocalLlm(name, ask, notify=emit)
+
+
+def _error_event(error):
+    """The fields of the "error" event for an exception. An unusable LLM reply goes with
+    it in full, for the UI to fold out."""
+    event = {"message": str(error)}
+    if isinstance(error, BadReplyError):
+        event["reply"] = error.reply
+    return event
 
 
 def _start_llm_job(server_address, model, messages, question):
@@ -1099,11 +1109,11 @@ class _StepRunner:
                                 video_source={"kind": "i2v", "prompt": v_prompt, "image": still})
 
     def finish(self, status, error=None, **done_extra):
-        """Mark the job terminal and emit the matching SSE event."""
+        """Mark the job terminal and emit the matching SSE event. ``error`` is the exception."""
         extra = {"images": self.all_urls, "assets": self.all_urls, "failed": self.failed}
         with jobs_lock:
             if status == "error":
-                _mark_terminal_locked(self.job_id, status, error=error, **extra)
+                _mark_terminal_locked(self.job_id, status, error=str(error), **extra)
             else:
                 _mark_terminal_locked(self.job_id, status, **extra)
         if status == "done":
@@ -1111,7 +1121,7 @@ class _StepRunner:
         elif status == "cancelled":
             self.send("cancelled", message="Cancelled")
         else:
-            self.send("error", message=error)
+            self.send("error", **_error_event(error))
 
 
 def run_sequence_run(job_id, master, count, replacements, video, gen_settings, auto=None,
@@ -1213,9 +1223,9 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
         if run.cancel_event.is_set():
             run.finish("cancelled")
         else:
-            run.finish("error", error=str(e))
+            run.finish("error", error=e)
     except Exception as e:
-        run.finish("error", error=str(e))
+        run.finish("error", error=e)
     finally:
         run.channel.close()
         try:
@@ -1418,7 +1428,7 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
     except JobCancelled:
         run.finish("cancelled")
     except Exception as e:
-        run.finish("error", error=str(e))
+        run.finish("error", error=e)
     finally:
         run.channel.close()
 
@@ -1529,7 +1539,7 @@ def run_background_job(job_id, fn):
     except Exception as e:
         with jobs_lock:
             _mark_terminal_locked(job_id, "error", error=str(e))
-        send("error", message=str(e))
+        send("error", **_error_event(e))
     finally:
         channel.close()
 

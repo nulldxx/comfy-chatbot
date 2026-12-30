@@ -13,6 +13,13 @@ export function escapeHtml(s) {
     .replace(/>/g, '&gt;');
 }
 
+// A closed fold-out holding an LLM's unusable reply exactly as received, to go under the
+// error it caused. '' when there is no reply.
+export function llmReplyDetails(reply) {
+  if (!reply) return '';
+  return `<details class="llm-reply"><summary>Show the LLM's full reply</summary><pre>${escapeHtml(reply)}</pre></details>`;
+}
+
 // True for output URLs that are videos (rendered via <video> rather than <img>).
 // Mirrors VIDEO_EXTS in config.py. A query string / fragment is ignored.
 export function isVideoUrl(url) {

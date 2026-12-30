@@ -81,6 +81,17 @@ test.each([
   expect(source.closed).toBe(true);
 });
 
+test('an unusable LLM reply is folded under the error', () => {
+  const { statusBubble } = watch();
+  emit({ type: 'error', message: 'invalid JSON', reply: '{"prompts": [<b>' });
+  expect(statusBubble.innerHTML).toContain('<details class="llm-reply">');
+  expect(statusBubble.innerHTML).toContain('{"prompts": [&lt;b&gt;');
+
+  const other = watch();
+  emit({ type: 'error', message: 'model not found' });
+  expect(other.statusBubble.innerHTML).not.toContain('<details');
+});
+
 test('a dropped connection ends the run as failed', () => {
   const run = watch();
   source.onerror();

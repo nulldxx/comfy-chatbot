@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 from comfy_chatbot import generation_service as gs
 from comfy_chatbot import grok, image_store, profanity
 from comfy_chatbot.app import app
-from comfy_chatbot.grok import GrokError, LocalLlm
+from comfy_chatbot.grok import BadReplyError, LocalLlm
 
 GOOD = '{"prompts": [{"prompt": "a cat", "description": "leaps", "soundscape": "thud"}]}'
 STORY = '{"clips": [{"description": "a bird lands", "soundscape": "wind"}]}'
@@ -33,16 +33,32 @@ class LocalGeneratorTests(unittest.TestCase):
             self.assertGreater(max_tokens, 1024)
         self.chat.assert_not_called()
 
-    def test_retries_once_and_ignores_thinking(self):
-        ask = MagicMock(side_effect=["Sure!", "<think>{maybe}</think>\n```json\n" + GOOD + "\n```"])
-        out = grok.generate_video_prompt_sequence("x", 1, llm=LocalLlm("m", ask))
+    def test_third_try_can_succeed_and_thinking_is_ignored(self):
+        ask = MagicMock(side_effect=[
+            "Sure!", '{"prompts": [', "<think>{maybe}</think>\n```json\n" + GOOD + "\n```"])
+        notify = MagicMock()
+        out = grok.generate_video_prompt_sequence("x", 1, llm=LocalLlm("m", ask, notify))
         self.assertEqual(out[0]["prompt"], "a cat")
+        self.assertEqual([c.args[0] for c in notify.call_args_list], [
+            "m's reply wasn't usable — asking again (2/3)…",
+            "m's reply wasn't usable — asking again (3/3)…"])
+
+    def test_json_without_a_list_is_retried(self):
+        for generate, args, reply in (
+                (grok.generate_prompt_sequence, ("x", 1), '{"prompts": ["a cat"]}'),
+                (grok.generate_video_prompt_sequence, ("x", 1), GOOD),
+                (grok.generate_video_story, ("x", 1, 5), STORY)):
+            ask = MagicMock(side_effect=['{"prompts": null}', reply])
+            self.assertEqual(len(generate(*args, llm=LocalLlm("m", ask))), 1)
 
     def test_gives_up_naming_the_model_without_asking_grok(self):
-        ask = MagicMock(return_value="no")
-        with self.assertRaisesRegex(GrokError, "qwen:7b"):
+        last = '{"prompts": ["' + "z" * 1000
+        ask = MagicMock(side_effect=["no", "no", last + '"}'])
+        with self.assertRaisesRegex(BadReplyError, r"qwen:7b: .*invalid JSON.*after 3 attempts") as caught:
             grok.generate_prompt_sequence("x", 1, llm=LocalLlm("qwen:7b", ask))
-        self.assertEqual(ask.call_count, 2)
+        self.assertEqual(ask.call_count, 3)
+        self.assertEqual(caught.exception.reply, last + '"}')
+        self.assertNotIn("zzz", str(caught.exception))
         self.chat.assert_not_called()
 
     def test_a_failure_to_run_is_not_retried(self):
@@ -97,6 +113,16 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self._run(gs.JobCancelled())[2], "cancelled")
         _, events, status = self._run(ValueError("model not found"))
         self.assertEqual((status, events[-1]["message"]), ("error", "model not found"))
+        self.assertNotIn("reply", events[-1])
+
+    def test_an_unusable_reply_is_sent_in_full(self):
+        _, events, status = self._run(["no", "no", "bad " * 200])
+        self.assertEqual(status, "error")
+        self.assertEqual([e["message"] for e in events[1:3]], [
+            "qwen:7b's reply wasn't usable — asking again (2/3)…",
+            "qwen:7b's reply wasn't usable — asking again (3/3)…"])
+        self.assertEqual(events[-1]["reply"], "bad " * 200)
+        self.assertNotIn("bad bad", gs.jobs["seq-llm"]["error"])
 
 
 class RouteTests(unittest.TestCase):
@@ -151,8 +177,8 @@ class RouteTests(unittest.TestCase):
         self.assertIn("pets", resp.get_json()["error"])
         start.assert_not_called()
 
-    def test_video_story_runs_under_its_own_job(self):
-        with patch.object(gs, "ask_basalt", return_value=STORY) as ask, \
+    def _story(self, reply):
+        with patch.object(gs, "ask_basalt", return_value=reply) as ask, \
                 patch.object(grok, "_chat") as chat:
             job_id = self.client.post("/api/video-story", json={
                 "prompt": "a story", "count": 1, "server": "box:1",
@@ -165,6 +191,15 @@ class RouteTests(unittest.TestCase):
                 self.assertLess(index, 500)
                 threading.Event().wait(0.01)
         chat.assert_not_called()
+        return job_id, ask, events
+
+    def test_video_story_sends_an_unusable_reply(self):
+        _, ask, events = self._story("sorry")
+        self.assertEqual(ask.call_count, 3)
+        self.assertEqual((events[-1]["type"], events[-1]["reply"]), ("error", "sorry"))
+
+    def test_video_story_runs_under_its_own_job(self):
+        job_id, ask, events = self._story(STORY)
         self.assertEqual(ask.call_args.args[:3], (job_id, "box:1", "qwen:7b"))
         self.assertEqual(events[0]["message"], "Asking qwen:7b for a 1-clip story…")
         self.assertEqual(events[-1]["items"][0]["description"], "a bird lands")

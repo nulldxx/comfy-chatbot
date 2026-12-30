@@ -2,7 +2,7 @@
 
 import { addMessage, sendBtn, scrollBottom } from '../dom.js';
 import {
-  escapeHtml, expandAliases, videoStoryCount, videoClipSeconds, upsertReplacement,
+  escapeHtml, expandAliases, llmReplyDetails, videoStoryCount, videoClipSeconds, upsertReplacement,
 } from '../utils.js';
 import { state, sequenceLlmPayload } from '../state.js';
 import { renderVideoStoryTable, notifyVideoStoryChanged } from '../story.js';
@@ -114,7 +114,7 @@ export const sequenceCommands = [
               scrollBottom();
             },
             done: resolve,
-            error: msg => reject(new Error(msg.message || 'unknown error')),
+            error: msg => reject(Object.assign(new Error(msg.message || 'unknown error'), { reply: msg.reply })),
             lost: () => reject(new Error('Lost connection to the story job.')),
           });
         }))
@@ -131,7 +131,7 @@ export const sequenceCommands = [
           notifyVideoStoryChanged();
         })
         .catch(err => {
-          bubble.innerHTML = `<span style="color:var(--danger)">⚠ Video story failed: ${escapeHtml(err.message)}</span>`;
+          bubble.innerHTML = `<span style="color:var(--danger)">⚠ Video story failed: ${escapeHtml(err.message)}</span>${llmReplyDetails(err.reply)}`;
           scrollBottom();
         });
     },

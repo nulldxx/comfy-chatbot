@@ -8,7 +8,7 @@
 // collapses to the image and a "Done" timer. The bubble the run started in is only the
 // header (prompt-writing phase and terminal summary).
 
-import { escapeHtml, isVideoUrl, normalizeVideoMeta, runStagePrefix } from './utils.js';
+import { escapeHtml, isVideoUrl, llmReplyDetails, normalizeVideoMeta, runStagePrefix } from './utils.js';
 import { state } from './state.js';
 import { addMessage, scrollBottom } from './dom.js';
 import { appendChatImage } from './media.js';
@@ -162,10 +162,10 @@ function stop(run) {
   if (shell && shell.retryBtn && shell.retryBtn.parentNode) shell.retryBtn.remove();
 }
 
-// The run ended without completing; `html` replaces the header.
-function abandon(run, html, reason) {
+// The run ended without completing; `html` replaces the header, with `details` below it.
+function abandon(run, html, reason, details = '') {
   stop(run);
-  run.statusBubble.innerHTML = `<span style="color:var(--danger)">⚠ ${html}</span>`;
+  run.statusBubble.innerHTML = `<span style="color:var(--danger)">⚠ ${html}</span>${details}`;
   scrollBottom();
   if (run.onFail) run.onFail(reason);
 }
@@ -208,7 +208,7 @@ function onError(run, msg) {
     removeParts(run.shell, 'dotsEl', 'cancelBtn', 'retryBtn');
     run.shell = null;
   }
-  abandon(run, escapeHtml(msg.message), msg.message);
+  abandon(run, escapeHtml(msg.message), msg.message, llmReplyDetails(msg.reply));
 }
 
 function onLost(run) {

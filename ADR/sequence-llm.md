@@ -8,6 +8,8 @@
 > The `/sequence-llm` command this introduced is gone: a bare `/llm` picks the model
 > instead. See `ADR/llm-picker.md`. The rest still holds.
 
+> An unusable reply now gets three attempts, not two: see `ADR/llm-reply-retries.md`.
+
 ## Context
 
 `/sequence`, `/video-sequence` and `/video-story` could only ask Grok, which sends the

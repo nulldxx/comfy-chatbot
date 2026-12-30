@@ -49,12 +49,26 @@ class GrokError(Exception):
     """Raised when the Grok API is unavailable, or any model's reply is unusable."""
 
 
+class BadReplyError(GrokError):
+    """The model answered, but not with what was asked for. ``reply`` is its full answer."""
+
+    def __init__(self, message, reply):
+        super().__init__(message)
+        self.reply = reply or ""
+
+
+# How many times a model is asked before an unusable reply fails the job.
+LLM_ATTEMPTS = 3
+
+
 @dataclass(frozen=True)
 class LocalLlm:
-    """A model to ask in place of Grok. ``ask(system, user, max_tokens)`` returns its reply."""
+    """A model to ask in place of Grok. ``ask(system, user, max_tokens)`` returns its reply;
+    ``notify(message)`` is told when it has to be asked again."""
 
     name: str
     ask: Callable[[str, str, int], str]
+    notify: Callable[[str], None] = lambda message: None
 
 
 def grok_available():
@@ -254,31 +268,34 @@ Return ONLY valid JSON in exactly this structure:
 
 
 def _ask_local(llm, messages, max_tokens, parse, label):
-    """_ask_with_fallback for a LocalLlm: one more try if the reply isn't usable.
+    """_ask_with_fallback for a LocalLlm: up to LLM_ATTEMPTS tries at a usable reply.
 
     Never falls back to Grok, so a prompt meant to stay local does. A failure to run the
     model at all (or a cancel) is the caller's exception, and isn't retried.
     """
     system, user = (m["content"] for m in messages)
-    for attempt in (1, 2):
+    for attempt in range(1, LLM_ATTEMPTS + 1):
+        if attempt > 1:
+            llm.notify(f"{llm.name}'s reply wasn't usable — asking again ({attempt}/{LLM_ATTEMPTS})…")
         reply = _THINK_RE.sub("", llm.ask(system, user, max_tokens))
         try:
             return parse(reply)
-        except GrokError as e:
+        except BadReplyError as e:
             log.warning("Local model %s failed for %s (try %d): %s", llm.name, label, attempt, e)
             error = e
-    raise GrokError(f"{llm.name}: {error}")
+    raise BadReplyError(f"{llm.name}: {error} (after {LLM_ATTEMPTS} attempts)", error.reply)
 
 
 def _ask_with_fallback(messages, max_tokens, parse, label, cancel_event=None, session=None,
                        llm=None):
     """Send `messages` to the primary model and return parse(reply).
 
-    If the primary serves corrupt/unparseable output (grok-4-1-fast-non-reasoning has
-    been observed leaking <|eos|> tokens and returning broken JSON), retry once with the
-    fallback. The primary stays first choice so the app reverts to it automatically once
-    it's healthy again, without a config change or redeploy. `label` names the command
-    in the log. With ``llm`` (a LocalLlm) that model is asked instead.
+    If the primary fails or serves corrupt/unparseable output (grok-4-1-fast-non-reasoning
+    has been observed leaking <|eos|> tokens and returning broken JSON), try the fallback.
+    Bad replies, but not API errors, earn further tries up to LLM_ATTEMPTS. The primary
+    stays first choice so the app reverts to it automatically once it's healthy again,
+    without a config change or redeploy. `label` names the command in the log. With
+    ``llm`` (a LocalLlm) that model is asked instead.
     """
     if llm is not None:
         return _ask_local(llm, messages, max_tokens, parse, label)
@@ -288,9 +305,12 @@ def _ask_with_fallback(messages, max_tokens, parse, label, cancel_event=None, se
         models.append(GROK_FALLBACK_MODEL)
 
     last_error = None
-    for model in models:
+    for attempt in range(LLM_ATTEMPTS):
+        if attempt >= len(models) and not isinstance(last_error, BadReplyError):
+            break
         if cancel_event is not None and cancel_event.is_set():
             raise GrokError("Cancelled")
+        model = models[min(attempt, len(models) - 1)]
         try:
             content = _chat(messages, max_tokens=max_tokens, model=model, session=session)
             return parse(content)
@@ -298,7 +318,7 @@ def _ask_with_fallback(messages, max_tokens, parse, label, cancel_event=None, se
             last_error = e
             log.warning("Grok model %s failed for %s: %s", model, label, e)
 
-    raise last_error or GrokError("Grok is not configured — no model to try.")
+    raise last_error
 
 
 def _format_seconds(seconds):
@@ -372,28 +392,31 @@ Return ONLY valid JSON in exactly this structure, with the clips in story order:
 def _extract_json_object(content):
     """Reject leaked special tokens and return the parsed top-level JSON object.
 
-    Shared by _parse_prompts and _parse_video_prompts. Raises GrokError if the
-    response is corrupt, contains no JSON object, or is not valid JSON.
+    Shared by the reply parsers. Raises BadReplyError if the response is corrupt,
+    contains no JSON object, or is not valid JSON.
     """
+    content = content or ""
     # A leaked special token means the model corrupted its own output; the JSON
-    # may even parse but cannot be trusted, so reject it (triggers a fallback).
-    if _SPECIAL_TOKEN_RE.search(content or ""):
-        raise GrokError(
-            f"The model returned a corrupt response (leaked a special token) — "
-            f"model said: {(content or '').strip()[:300]}"
-        )
+    # may even parse but cannot be trusted, so reject it (triggers a retry).
+    if _SPECIAL_TOKEN_RE.search(content):
+        raise BadReplyError("The model returned a corrupt response (leaked a special token)", content)
 
     # Extract the JSON object even if the model wraps it in stray text.
     start = content.find("{")
     end = content.rfind("}") + 1
     if start == -1 or end <= start:
-        snippet = (content or "").strip()[:300] or "<empty response>"
-        raise GrokError(f"The model did not return JSON — model said: {snippet}")
+        raise BadReplyError("The model did not return JSON" if content.strip()
+                            else "The model returned an empty response", content)
 
     try:
         return json.loads(content[start:end])
     except json.JSONDecodeError as e:
-        raise GrokError(f"The model returned invalid JSON: {e} — model said: {content[start:end][:300]}") from e
+        raise BadReplyError(f"The model returned invalid JSON: {e}", content) from e
+
+
+def _reply_items(data, *keys):
+    """The first list found under ``keys`` in a parsed reply, else an empty one."""
+    return next((data[key] for key in keys if isinstance(data.get(key), list)), [])
 
 
 def _parse_video_prompts(content):
@@ -408,7 +431,7 @@ def _parse_video_prompts(content):
         return value.strip() if isinstance(value, str) else ""
 
     out = []
-    for item in data.get("prompts", []):
+    for item in _reply_items(data, "prompts"):
         if not isinstance(item, dict):
             continue
         prompt = text(item.get("prompt"))
@@ -422,7 +445,7 @@ def _parse_video_prompts(content):
         })
 
     if not out:
-        raise GrokError("The model returned no usable video prompts.")
+        raise BadReplyError("The model returned no usable video prompts", content)
 
     return out
 
@@ -438,11 +461,8 @@ def _parse_video_story(content):
     def text(value):
         return value.strip() if isinstance(value, str) else ""
 
-    items = data.get("clips")
-    if not isinstance(items, list):
-        items = data.get("prompts", [])
     out = []
-    for item in items if isinstance(items, list) else []:
+    for item in _reply_items(data, "clips", "prompts"):
         if not isinstance(item, dict):
             continue
         description = text(item.get("description"))
@@ -455,17 +475,17 @@ def _parse_video_story(content):
         })
 
     if not out:
-        raise GrokError("The model returned no usable story clips.")
+        raise BadReplyError("The model returned no usable story clips", content)
 
     return out
 
 
 def _parse_prompts(content):
-    """Extract the prompts list from a Grok JSON reply, or raise GrokError."""
+    """Extract the prompts list from a Grok JSON reply, or raise BadReplyError."""
     data = _extract_json_object(content)
 
-    prompts = [p.strip() for p in data.get("prompts", []) if isinstance(p, str) and p.strip()]
+    prompts = [p.strip() for p in _reply_items(data, "prompts") if isinstance(p, str) and p.strip()]
     if not prompts:
-        raise GrokError("The model returned no usable prompts.")
+        raise BadReplyError("The model returned no usable prompts", content)
 
     return prompts
