@@ -18,8 +18,12 @@ from comfy_chatbot.persistence import slugify
 from comfy_chatbot.routes import gallery
 from comfy_chatbot.routes.decorators import login_required
 from comfy_chatbot.services import auth_state, volumes
+from comfy_chatbot.services.errors import ApiError
 
 bp = Blueprint("archive", __name__)
+
+# Required by the one state-changing route that takes no login (api_host_unmount).
+UNMOUNT_HEADER = "X-Comfy-Unmount"
 
 
 def _next_archive_index(dest_dir: Path, prefix: str) -> int:
@@ -223,26 +227,30 @@ def api_host_mount():
 
 
 @bp.route("/api/host-unmount", methods=["POST"])
-@login_required
 def api_host_unmount():
-    """Tear down the host-facing archive mount and close the volume so it returns
-    to the unmounted-at-rest state (and /fscheck works again). Serialised with
-    archive_lock."""
-    if not config.ARCHIVE_VOLUME:
-        return jsonify({"error": "Archiving is not configured on the server."}), 503
+    """Take the archive off the host and close it, so it is unmounted at rest again.
 
-    with volumes.archive_lock:
-        try:
-            resp = volumes.agent_request({
-                "action": "host-unmount",
-                "target": "host",
-                "volume": config.ARCHIVE_VOLUME,
-            })
-        except RuntimeError as exc:
-            return jsonify({"error": str(exc)}), 502
-    if not resp.get("ok"):
-        return jsonify({"error": resp.get("error", "host-unmount failed")}), 502
-    return jsonify({"ok": True})
+    Deliberately needs no login, so `m -u` can run from cron: it can only lock the
+    archive, never open or read it. The header is there to stop a web page doing it:
+    a cross-site request can't carry a custom header without a CORS preflight, which
+    this app never grants. See ADR/passwordless-archive-unmount.md."""
+    if request.headers.get(UNMOUNT_HEADER) != "1":
+        raise ApiError(f"send the header '{UNMOUNT_HEADER}: 1' to unmount the archive", 403)
+    if not config.ARCHIVE_VOLUME:
+        raise ApiError("Archiving is not configured on the server.", 503)
+
+    # Non-blocking: never interrupt a copy or fsck, nor let anonymous requests queue
+    # up on worker threads behind one.
+    if not volumes.archive_lock.acquire(blocking=False):
+        raise ApiError("an archive operation is in progress; try again", 409)
+    try:
+        closed = volumes.close_archive()
+        archive_browse.note_closed()
+    except RuntimeError as exc:
+        raise ApiError(str(exc), 502) from exc
+    finally:
+        volumes.archive_lock.release()
+    return jsonify({"ok": True, "already": not closed})
 
 
 @bp.route("/api/host-status", methods=["GET"])

@@ -107,7 +107,8 @@ ROUTES = [
 ]
 
 # Reachable without a session. Everything else must redirect to /login.
-PUBLIC = {"/health", "/login"}
+# /api/host-unmount can only lock the archive; `m -u` calls it from cron.
+PUBLIC = {"/health", "/login", "/api/host-unmount"}
 
 
 class TestUrlMap(unittest.TestCase):

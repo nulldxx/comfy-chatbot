@@ -7,13 +7,16 @@ import tempfile
 import threading
 import unittest
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from comfy_chatbot import config
 from comfy_chatbot import archive_browse
+from comfy_chatbot import auth_store
 from comfy_chatbot import image_store as image_store_module
 from comfy_chatbot.app import app
+from comfy_chatbot.services import auth_state, volumes
 
 
 class FakeAgent:
@@ -31,6 +34,10 @@ class FakeAgent:
         # exclusive-mode guard): True emulates the host having the volume mounted
         # via `m`.
         self.host_mounted = False
+        # The container-side bind (/archive-explore), and a process that keeps the
+        # volume open whatever is unmounted (samba in its own namespace).
+        self.browse_bound = False
+        self.held_open = False
         self.requests = []
         self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._srv.bind(sock_path)
@@ -70,7 +77,16 @@ class FakeAgent:
                     resp["mountpoint"] = "/run/media/private/ben/secure"
                 elif action == "status":
                     resp["host_mounted"] = self.host_mounted
-                    resp["open"] = self.host_mounted
+                    resp["open"] = (self.host_mounted or self.browse_bound
+                                    or self.held_open)
+                elif action in ("unmount", "host-unmount"):
+                    if action == "host-unmount":
+                        self.host_mounted = False
+                    else:
+                        self.browse_bound = False
+                    if self.host_mounted or self.browse_bound or self.held_open:
+                        resp = {"ok": False, "error": "zuluCrypt-cli close failed: "
+                                                      "ERROR: could not close mapper"}
                 conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
 
     def stop(self):
@@ -349,14 +365,72 @@ class TestArchive(unittest.TestCase):
         self.assertEqual(req["volume"], "/host/archive.img")
         self.assertEqual(req["password"], "s3cret")
 
-    def test_host_unmount(self):
-        self._auth()
-        resp = self.client.post("/api/host-unmount")
+    # Unmounting takes no login, only this header (so `m -u` can run from cron).
+    UNMOUNT = {"X-Comfy-Unmount": "1"}
+
+    def _unmount(self):
+        return self.client.post("/api/host-unmount", headers=self.UNMOUNT)
+
+    def _actions(self):
+        return [r["action"] for r in self.agent.requests if r["action"] != "status"]
+
+    def test_host_unmount_needs_no_login(self):
+        self.agent.host_mounted = True
+        resp = self._unmount()
         self.assertEqual(resp.status_code, 200)
-        self.assertTrue(resp.get_json()["ok"])
-        req = self.agent.requests[-1]
-        self.assertEqual(req["action"], "host-unmount")
-        self.assertEqual(req["target"], "host")
+        self.assertEqual(resp.get_json(), {"ok": True, "already": False})
+        self.assertEqual(self._actions(), ["host-unmount"])
+        self.assertFalse(any("password" in r for r in self.agent.requests))
+
+    def test_host_unmount_without_the_header_is_refused(self):
+        self.agent.host_mounted = True
+        self._auth()   # a session is no substitute: that is what a web page would ride on
+        resp = self.client.post("/api/host-unmount")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(self.agent.requests, [])
+
+    def test_host_unmount_when_already_closed(self):
+        resp = self._unmount()
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json(), {"ok": True, "already": True})
+        self.assertEqual(self._actions(), [])
+
+    def test_host_unmount_refused_while_the_archive_is_busy(self):
+        self.agent.host_mounted = True
+        with volumes.archive_lock:
+            resp = self._unmount()
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(self.agent.requests, [])
+        self.assertFalse(volumes.archive_lock.locked())
+
+    def test_host_unmount_closes_a_browse_mount(self):
+        self.agent.browse_bound = True
+        self.assertEqual(self._unmount().status_code, 200)
+        self.assertEqual(self._actions(), ["unmount"])
+
+    def test_host_unmount_closes_a_browse_mount_under_the_host_one(self):
+        self.agent.host_mounted = self.agent.browse_bound = True
+        self.assertEqual(self._unmount().status_code, 200)
+        self.assertEqual(self._actions(), ["host-unmount", "unmount"])
+
+    def test_host_unmount_reports_a_volume_that_stays_open(self):
+        self.agent.host_mounted = self.agent.held_open = True
+        resp = self._unmount()
+        self.assertEqual(resp.status_code, 502)
+        # `m` matches on the agent's text to start its stale-mapper recovery.
+        self.assertIn("could not close mapper", resp.get_json()["error"])
+        self.assertFalse(volumes.archive_lock.locked())
+
+    def test_host_unmount_leaves_the_app_unlocked(self):
+        self.agent.host_mounted = True
+        epoch = auth_state.current_auth_epoch()
+        auth_store.set_session_password("livepass1")
+        self.addCleanup(auth_store.clear_session_password)
+        with patch.object(config, "OUTPUT_VOLUME", "/host/output.img"):
+            self.assertEqual(self._unmount().status_code, 200)
+        self.assertEqual({r["volume"] for r in self.agent.requests}, {"/host/archive.img"})
+        self.assertEqual(auth_store.current_password(), "livepass1")
+        self.assertEqual(auth_state.current_auth_epoch(), epoch)
 
     def test_host_status_reports_state(self):
         self._auth()

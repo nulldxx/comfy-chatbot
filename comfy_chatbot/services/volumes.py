@@ -64,6 +64,42 @@ def host_mount_active() -> bool:
     return bool(resp.get("host_mounted"))
 
 
+def _archive_status() -> dict:
+    resp = agent_request({"action": "status", "volume": config.ARCHIVE_VOLUME})
+    if not resp.get("ok"):
+        raise RuntimeError(resp.get("error", "archive status probe failed"))
+    return resp
+
+
+def close_archive() -> bool:
+    """Take the archive off the host and close it, however it came to be open.
+
+    The caller holds archive_lock. Needs no passphrase. Returns False if it was already
+    closed, True if this call closed it, and raises RuntimeError if it is still open
+    afterwards. That error carries the agent's own text, which `m` matches on to decide
+    whether to clean up a stale mapper."""
+    status = _archive_status()
+    if not status.get("open") and not status.get("host_mounted"):
+        return False
+
+    error = None
+    if status.get("host_mounted"):
+        resp = agent_request({"action": "host-unmount", "target": "host",
+                              "volume": config.ARCHIVE_VOLUME})
+        error = resp.get("error")
+        status = _archive_status()
+    # Still open: /archive-explore's bind may be holding it, on its own or underneath
+    # a host mount made while someone was browsing.
+    if status.get("open"):
+        resp = agent_request({"action": "unmount", "volume": config.ARCHIVE_VOLUME})
+        error = resp.get("error") or error
+        status = _archive_status()
+
+    if status.get("open") or status.get("host_mounted"):
+        raise RuntimeError(error or "the archive volume is still in use")
+    return True
+
+
 def output_already_mounted() -> bool:
     """True if the encrypted output volume's mount marker is visible here."""
     return bool(config.OUTPUT_VOLUME) and (config.IMAGES_DIR / config.OUTPUT_MARKER).exists()

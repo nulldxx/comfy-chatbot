@@ -891,7 +891,8 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 ## Development Guidelines
 
 ### Security Practices
-- All routes except `/health` and `/login` require authentication
+- All routes except `/health`, `/login` and `POST /api/host-unmount` (which can only lock
+  the archive) require authentication
 - Session-based authentication with configurable credentials
 - Non-root user execution in container
 - Secure session management with configurable secret key
@@ -1618,15 +1619,19 @@ corrupt it and lose data (the historic `m` bug).
 
 The host script `~/dot-files/scripts/m` (in the **dot-files** repo) is now a thin
 API client: it reads `APP_USERNAME`/`APP_PASSWORD` and the published port from
-`~/dot-files/docker-compose/comfy-chatbot.yml`, logs in for a session cookie, then
-calls:
+`~/dot-files/docker-compose/comfy-chatbot.yml`, logs in for a session cookie (to mount
+only; `m -u` needs no password), then calls:
 
 - `POST /api/host-mount` — under `archive_lock`, asks the agent (`host-mount`
   action) to bind the **single** archive mount onto the agent-configured
   `HOST_MOUNT_DIR` (`/run/media/private/ben/secure`, owned by `HOST_MOUNT_USER`).
   Returns `{ok, mountpoint}`. `m` then starts `samba` / `docker-snap-alt`.
 - `POST /api/host-unmount` — pops the host bind and closes the volume (back to
-  unmounted-at-rest, so `/fscheck` works). `m -u` stops the containers first.
+  unmounted-at-rest, so `/fscheck` works), including an `/archive-explore` mount. `m -u`
+  stops the containers first. **No login**, so cron can run it: it needs the header
+  `X-Comfy-Unmount: 1` instead, which a web page can't send cross-site. Already closed is
+  a 200 with `already: true`; a busy archive is a 409. The output volume and the session
+  are untouched. See `ADR/passwordless-archive-unmount.md`.
 - `GET /api/host-status` — reports `{configured, host_mounted, open}`.
 
 **Exclusive mode:** while the host mount is active, `/api/archive` and `/api/fscheck`
