@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, gpu_engine, grok, llm_chats
+from comfy_chatbot import basalt, gpu_engine, grok, llm_chats, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -553,10 +553,14 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
             if not model:
                 raise basalt.BasaltError(f"Basalt on {host} has no usable models")
 
+            web = (web_tools.WebTools(messages, cancel_event, emit)
+                   if settings["web"] and web_tools.available() else None)
+
             def ask(earlier_media):
-                return basalt.chat(host, model,
-                                   llm_chats.basalt_messages(system, messages, earlier_media),
-                                   cancel_event, emit, reply.add, reply.reset)
+                return basalt.chat(
+                    host, model,
+                    llm_chats.basalt_messages(system, messages, earlier_media, web=bool(web)),
+                    cancel_event, emit, reply.add, reply.reset, tools=web)
 
             stopped = False
             try:
@@ -573,7 +577,9 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
                     raise
             reply.flush()
 
-            answer = {"role": "assistant", "content": text, **({"stopped": True} if stopped else {})}
+            steps = {"web": web.steps} if web and web.steps else {}
+            answer = {"role": "assistant", "content": text, **steps,
+                      **({"stopped": True} if stopped else {})}
             _save_llm_turn(job_id, [question, answer], system, settings)
 
             with jobs_lock:
@@ -586,7 +592,7 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
                         cancel_event, reasoning_effort="none", max_tokens=40)) or title
                 except (basalt.BasaltError, JobCancelled) as e:
                     log.info("Could not ask for a chat title: %s", e)
-        return {"text": text, "stopped": stopped, "name": _name_llm_chat(job_id, title)}
+        return {"text": text, "stopped": stopped, **steps, "name": _name_llm_chat(job_id, title)}
 
     with _llm_turn_lock:
         if active_llm_turn(name):

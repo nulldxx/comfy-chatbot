@@ -49,7 +49,7 @@ async function ask(text) {
 
 test('a turn sends the question and settings, then takes the chat\'s new name', async () => {
   await ask('# hello');
-  expect(sent('/temp-1/turn')).toEqual([{ text: '# hello', attachments: [], system: 'S', model: 'g' }]);
+  expect(sent('/temp-1/turn')).toEqual([{ text: '# hello', attachments: [], system: 'S', model: 'g', web: false }]);
   expect(sendBtn.textContent).toBe('Stop');
   streams[0].say({ type: 'delta', text: 'Hi' });
   streams[0].say({ type: 'done', text: 'Hi Ann', stopped: false, name: 'greeting' });
@@ -95,7 +95,7 @@ test('opening a chat shows its messages and rejoins an answer', () => {
     messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }],
     active_turn: { job_id: 'j9', question: { role: 'user', content: 'c' } },
   });
-  expect(state.llmChat).toEqual({ system: 'P', model: null });
+  expect(state.llmChat).toEqual({ system: 'P', model: null, web: false });
   expect(state.currentServer.address).toBe('b:1');
   expect(bubbles()).toHaveLength(4);
   expect(streams[0].url).toBe('/api/progress/j9');
@@ -134,7 +134,7 @@ test('the settings are saved when the server changes, but not when the picker is
   chat.syncLlmHeader();
   await settle();
   expect(sent('/api/llm-chats/temp-1')).toEqual([
-    { system: 'S', model: 'g', server: 'b:1', server_os: 'unix', server_name: 'B' }]);
+    { system: 'S', model: 'g', web: false, server: 'b:1', server_os: 'unix', server_name: 'B' }]);
 });
 
 test('coming back to the page watches the answer afresh, without doubling its text', async () => {
@@ -195,4 +195,32 @@ test('a file can be changed before it is uploaded', async () => {
   chat.attachFiles([{ name: 'a.heic', type: 'image/heic' }], { prepare });
   await settle();
   expect(append).toHaveBeenCalledWith('file', { name: 'a.jpg' });
+});
+
+test('the web switch is saved and sent, and what was looked up is shown', async () => {
+  chat.syncLlmHeader();
+  globalThis.document.getElementById('llm-web').listeners.click[0]();
+  expect(sent('/api/llm-chats/temp-1')).toEqual([{ system: 'S', model: 'g', web: true }]);
+  await ask('news?');
+  expect(sent('/temp-1/turn')[0].web).toBe(true);
+  const web = [
+    { kind: 'search', query: 'news', results: ['https://a.com'] },
+    { kind: 'page', url: 'https://a.com', title: '<b>A</b>' },
+    { kind: 'page', url: 'javascript:x', title: '', error: 'no' }];
+  streams[0].say({ type: 'done', text: 'Hi', stopped: false, web });
+  const steps = () => bubbles()[1].children.find(c => c.className === 'llm-web-steps');
+  expect(steps().children[0].textContent).toBe('🌐 1 search, 2 pages');
+  const rows = steps().children[1].children;
+  expect(rows[1].children[0].textContent).toBe('<b>A</b>');
+  expect(rows[1].children[0].href).toBe('https://a.com');
+  expect(rows[2].children[0].href).toBeUndefined();
+  expect(rows[2].children[1].textContent).toBe(' — no');
+
+  chat.leaveLlmChat();
+  chat.showSavedLlmChat({
+    recordingName: 'saved', settings: { web: true },
+    messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b', web }],
+  });
+  expect(state.llmChat.web).toBe(true);
+  expect(steps()).toBeDefined();
 });

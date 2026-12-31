@@ -15,6 +15,7 @@ const REJOIN_TRIES = 30;
 
 const trayEl = document.getElementById('attach-tray');
 const modelEl = document.getElementById('llm-model');
+const webBtn = document.getElementById('llm-web');
 const instructionsBtn = document.getElementById('llm-instructions');
 const instructionsPanel = document.getElementById('llm-instructions-panel');
 const instructionsText = document.getElementById('llm-instructions-text');
@@ -51,7 +52,7 @@ export function leaveLlmChat() {
 // Draw a saved chat. The caller has already reset everything with newChat('llm').
 export function showSavedLlmChat(data) {
   const settings = data.settings || {};
-  state.llmChat = { system: data.system || '', model: settings.model || null };
+  state.llmChat = { system: data.system || '', model: settings.model || null, web: !!settings.web };
   state.currentServer = settings.server || null;
   state.recordingName = data.recordingName;
   modelsFrom = null;                    // so that the picker is drawn for this chat
@@ -61,7 +62,7 @@ export function showSavedLlmChat(data) {
       showQuestion(message);
       if (message.content) state.history.unshift(message.content);
     } else {
-      finishReply(showReply(), message.content, message.stopped);
+      finishReply(showReply(), message.content, message);
     }
   }
   if (data.active_turn) {
@@ -81,6 +82,7 @@ function settingsPayload() {
   return {
     system: state.llmChat.system,
     model: state.llmChat.model,
+    web: !!state.llmChat.web,
     ...(server ? { server: server.address, server_os: server.os, server_name: server.name } : {}),
   };
 }
@@ -113,6 +115,8 @@ function drawModels(models) {
 // Called whenever the header is redrawn, which includes a change of server.
 export function syncLlmHeader() {
   instructionsBtn.classList.toggle('active', !!state.llmChat.system);
+  webBtn.classList.toggle('active', !!state.llmChat.web);
+  webBtn.setAttribute('aria-pressed', !!state.llmChat.web);
   sendBtn.textContent = turn ? 'Stop' : 'Send';
   const address = state.currentServer ? state.currentServer.address : DEFAULT_SERVER;
   if (address === modelsFrom) return;
@@ -139,6 +143,11 @@ function toggleInstructions(open = instructionsPanel.hidden) {
 
 modelEl.addEventListener('change', () => {
   state.llmChat.model = modelEl.value || null;
+  saveLlmSettings();
+});
+webBtn.addEventListener('click', () => {
+  state.llmChat.web = !state.llmChat.web;
+  syncLlmHeader();
   saveLlmSettings();
 });
 instructionsBtn.addEventListener('click', () => toggleInstructions());
@@ -274,7 +283,44 @@ function showReply() {
   return { bubble, status, body };
 }
 
-function finishReply({ bubble, status, body }, text, stopped) {
+const count = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
+
+// What the model looked up for an answer, folded: `steps` as WebTools.steps on the server.
+function webSteps(steps) {
+  const details = document.createElement('details');
+  details.className = 'llm-web-steps';
+  const summary = document.createElement('summary');
+  const pages = steps.filter(step => step.kind === 'page');
+  summary.textContent = '🌐 ' + [
+    ...count(steps.length - pages.length, 'search', 'searches'),
+    ...count(pages.length, 'page', 'pages'),
+  ].join(', ');
+  const list = document.createElement('ul');
+  steps.forEach(step => {
+    const row = document.createElement('li');
+    const what = document.createElement(step.kind === 'page' ? 'a' : 'span');
+    what.textContent = step.kind === 'page' ? step.title || step.url : `“${step.query}”`;
+    if (step.kind === 'page' && /^https?:/i.test(step.url)) {
+      what.href = step.url;
+      what.title = step.url;
+      what.target = '_blank';
+      what.rel = 'noopener noreferrer';
+    }
+    row.appendChild(what);
+    if (step.error) {
+      const failed = document.createElement('span');
+      failed.className = 'llm-web-error';
+      failed.textContent = ` — ${step.error}`;
+      row.appendChild(failed);
+    }
+    list.appendChild(row);
+  });
+  details.append(summary, list);
+  return details;
+}
+
+// `stopped` and `web` are the saved answer's, or the "done" event's.
+function finishReply({ bubble, status, body }, text, { stopped, web }) {
   status.remove();
   renderMarkdown(body, text);
   addCodeCopyButtons(body);
@@ -284,6 +330,7 @@ function finishReply({ bubble, status, body }, text, stopped) {
     note.textContent = 'Stopped';
     bubble.appendChild(note);
   }
+  if (web && web.length) bubble.appendChild(webSteps(web));
   bubble.appendChild(copyButton(text, 'Copy this reply'));
 }
 
@@ -375,7 +422,7 @@ function watch(t, jobId) {
     done: msg => {
       if (t !== turn) return;
       if (msg.name) state.recordingName = msg.name;
-      following(() => finishReply(t.reply, msg.text, msg.stopped));
+      following(() => finishReply(t.reply, msg.text, msg));
       endTurn();
       document.dispatchEvent(new CustomEvent('chats-changed'));
     },
@@ -406,7 +453,7 @@ function rejoin(t, tries) {
       if (data.active_turn) {
         watch(t, data.active_turn.job_id);
       } else if (last && last.role === 'assistant' && data.messages.at(-2).content === t.question.content) {
-        finishReply(t.reply, last.content, last.stopped);
+        finishReply(t.reply, last.content, last);
         endTurn();
       } else {
         takeBack(t, 'The connection was lost and no answer was saved.');

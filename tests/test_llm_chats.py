@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from comfy_chatbot import basalt, gpu_engine, image_store, llm_chats, persistence
+from comfy_chatbot import basalt, config, gpu_engine, image_store, llm_chats, persistence, web_tools
 from comfy_chatbot import generation_service as gs
 from comfy_chatbot.app import app
 
@@ -49,7 +49,8 @@ class _Fixture(unittest.TestCase):
         return '"Greeting Ann"\n'
 
     def _basalt(self, _host, model, messages, cancel, on_progress=None, on_delta=None,
-                on_reset=None, **options):
+                on_reset=None, tools=None, **options):
+        self.tools = tools
         if options:
             return self.title(cancel)
         self.asked.append((model, messages))
@@ -101,7 +102,7 @@ class TurnTests(_Fixture):
                                            {"role": "assistant", "content": "Hello Ann"}])
         self.assertEqual((doc["kind"], doc["system"], doc["recordingName"]),
                          ("llm", "Be a pirate", "greeting-ann"))
-        self.assertEqual(doc["settings"], {"model": None, "server": {
+        self.assertEqual(doc["settings"], {"model": None, "web": False, "server": {
             "name": "Box", "address": "box:1", "os": None}})
         self.assertEqual(self.asked[0][0], "qwen4-unbound")
 
@@ -254,6 +255,65 @@ class AttachmentTests(_Fixture):
         self.assertEqual(preview["media"], 1)
         self.client.delete("/api/chats/greeting-ann?media=1")
         self.assertEqual([p.name for p in self.refs.iterdir()], ["b.mp4"])
+
+
+class WebTests(_Fixture):
+    STEP = {"kind": "search", "query": "cats", "results": ["https://a.com"]}
+
+    def setUp(self):
+        super().setUp()
+        for p in (patch.object(config, "SEARXNG_URL", "http://searxng"),
+                  patch.object(web_tools, "search", return_value=[
+                      {"title": "A", "url": "https://a.com", "snippet": ""}])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def looks_up(self, _messages, _cancel, on_delta):
+        self.tools.run("web_search", '{"query": "cats"}')
+        on_delta("Found")
+        return "Found"
+
+    def test_off_unless_switched_on_and_set_up(self):
+        self.ask(text="one")
+        self.assertIsNone(self.tools)
+        with patch.object(config, "SEARXNG_URL", ""):
+            self.ask(text="two", web=True)
+        self.assertIsNone(self.tools)
+        self.assertEqual([m[0]["role"] for _, m in self.asked], ["user", "user"])
+        resp = self.client.post(f"/api/llm-chats/{NAME}/turn", json={"text": "x", "web": "yes"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_what_was_looked_up_is_saved_but_not_sent_again(self):
+        self.answer = self.looks_up
+        job = self.ask(text="cats?", web=True, system="S")
+        done = self.finish(job)
+        self.assertEqual(done["web"], [self.STEP])
+        self.assertIn("Searching for “cats”…",
+                      [json.loads(e).get("message") for e in job["channel"].snapshot()])
+        doc = self.doc("greeting-ann")
+        self.assertTrue(doc["settings"]["web"])
+        self.assertEqual(doc["messages"][1], {"role": "assistant", "content": "Found", "web": [self.STEP]})
+        system = self.asked[0][1][0]["content"]
+        self.assertTrue(system.startswith("S\n\nToday is "))
+
+        self.ask("greeting-ann", text="more", web=True)
+        self.assertEqual(self.asked[1][1][2], {"role": "assistant", "content": "Found"})
+        self.assertIn("a.com", self.tools._known)       # but its pages can be opened again
+
+    def test_stopped_after_looking_something_up(self):
+        def answer(messages, cancel, on_delta):
+            self.looks_up(messages, cancel, on_delta)
+            raise gs.JobCancelled()
+        self.answer = answer
+        self.assertEqual(self.finish(self.ask(text="cats?", web=True))["web"], [self.STEP])
+        self.assertEqual(self.doc("cats")["messages"][1],
+                         {"role": "assistant", "content": "Found", "web": [self.STEP], "stopped": True})
+
+    def test_the_switch_is_hidden_without_a_search_service(self):
+        for page in ("/", "/chat"):
+            self.assertNotIn(" hidden>🌐", self.client.get(page).get_data(as_text=True))
+            with patch.object(config, "SEARXNG_URL", ""):
+                self.assertIn(" hidden>🌐", self.client.get(page).get_data(as_text=True))
 
 
 class ListTests(_Fixture):

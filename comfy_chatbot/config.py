@@ -286,6 +286,9 @@ BASALT_PORT = int(os.environ.get('BASALT_PORT', '8080'))
 BASALT_DEFAULT_MODEL = os.environ.get('BASALT_DEFAULT_MODEL', 'gemma4')
 # The same, for LLM chats. If the server doesn't have it they use the one above.
 BASALT_CHAT_MODEL = os.environ.get('BASALT_CHAT_MODEL', 'qwen4-unbound')
+# SearXNG, which searches the web for LLM chats that have it switched on. Empty hides the
+# switch. See web_tools.py.
+SEARXNG_URL = os.environ.get('SEARXNG_URL', '').rstrip('/')
 # How long a job waits for an engine to answer after asking for it. Neither includes
 # loading a model.
 BASALT_START_TIMEOUT = float(os.environ.get('BASALT_START_TIMEOUT', '180'))

@@ -28,6 +28,12 @@ UNLOAD_TIMEOUT = 30
 READ_TIMEOUT = 120
 # A reply cut off sooner than this ran out of context, so older turns are dropped.
 MIN_REPLY_TOKENS = 2048
+# How many times a model may use its tools before it has to answer.
+MAX_TOOL_ROUNDS = 6
+# tool_choice "none" alone doesn't do it: qwen4 then writes its next call out as the answer.
+LAST_ROUND_NOTE = ("\n\n[That was the last tool call allowed for this question. Answer now from "
+                   "what you have, and say what you could not find.]")
+DROPPED_RESULT = "[This result was dropped to make room.]"
 
 _models_lock = threading.Lock()
 
@@ -212,7 +218,8 @@ def _events(response, cancel_event):
 
 
 def _ask(host, model, messages, cancel_event, on_progress, on_delta, options):
-    """One request. Returns (text, ran_out), ran_out meaning the context left little room."""
+    """One request. Returns (message, ran_out): the assistant's message, whose tool_calls are
+    complete, and whether the context left it little room."""
     body = json.dumps({"model": model, "messages": messages, "stream": True,
                        "max_tokens": 0, **options})     # 0 = whatever the context leaves
     # http.client rather than requests, whose line iterator holds back short chunks.
@@ -232,7 +239,8 @@ def _ask(host, model, messages, cancel_event, on_progress, on_delta, options):
                 raise BasaltError(f"Basalt has no model called {model}. Pick one with /llm.")
             raise _error(detail, response.status)
 
-        parts, phase, finish, used = [], None, None, None
+        parts, thoughts, calls = [], [], {}
+        phase = finish = used = None
         for event in _events(response, cancel_event):
             used = (event.get("usage") or {}).get("completion_tokens", used)
             for choice in event.get("choices") or []:
@@ -243,6 +251,10 @@ def _ask(host, model, messages, cancel_event, on_progress, on_delta, options):
                 if now != phase:
                     phase = now
                     on_progress(now)
+                if delta.get("reasoning_content"):
+                    thoughts.append(delta["reasoning_content"])
+                for piece in delta.get("tool_calls") or []:
+                    _add_call_piece(calls, piece)
                 if delta.get("content"):
                     parts.append(delta["content"])
                     on_delta(delta["content"])
@@ -253,7 +265,22 @@ def _ask(host, model, messages, cancel_event, on_progress, on_delta, options):
     finally:
         connection.close()
     ran_out = finish == "length" and used is not None and used < MIN_REPLY_TOKENS
-    return "".join(parts).strip(), ran_out
+    message = {"role": "assistant", "content": "".join(parts).strip()}
+    if calls and finish != "length":            # a call that was cut off may still look whole
+        message["reasoning_content"] = "".join(thoughts)
+        message["tool_calls"] = [calls[index] for index in sorted(calls)]
+    return message, ran_out
+
+
+def _add_call_piece(calls, piece):
+    """Add a streamed piece of a tool call to ``calls``, by index. Only the first piece of a
+    call has its id and name; the arguments come a few characters at a time."""
+    call = calls.setdefault(piece.get("index", 0), {
+        "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+    function = piece.get("function") or {}
+    call["id"] = piece.get("id") or call["id"]
+    call["function"]["name"] = function.get("name") or call["function"]["name"]
+    call["function"]["arguments"] += function.get("arguments") or ""
 
 
 def _drop_oldest(messages, exchanges):
@@ -267,32 +294,65 @@ def _drop_oldest(messages, exchanges):
     return system + turns[questions[min(exchanges, len(questions) - 1)]:]
 
 
+def _drop_result(messages):
+    """``messages`` without the text of its oldest tool result, or None if only the newest
+    is left."""
+    results = [i for i, m in enumerate(messages) if m["role"] == "tool"][:-1]
+    oldest = next((i for i in results if messages[i]["content"] != DROPPED_RESULT), None)
+    if oldest is None:
+        return None
+    return [*messages[:oldest], {**messages[oldest], "content": DROPPED_RESULT}, *messages[oldest + 1:]]
+
+
+def _run_calls(message, tools, last):
+    """The messages to add for the tool calls in ``message``: itself and their results."""
+    results = [{"role": "tool", "tool_call_id": call["id"],
+                "content": tools.run(call["function"]["name"], call["function"]["arguments"])}
+               for call in message["tool_calls"]]
+    if last:
+        results[-1]["content"] += LAST_ROUND_NOTE
+    return [message, *results]
+
+
 def _ignore(*_args):
     pass
 
 
 def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ignore,
-         on_reset=_ignore, **options):
+         on_reset=_ignore, tools=None, **options):
     """The model's reply to ``messages`` (OpenAI-style turns, ending with a question).
 
     A conversation too long for the context loses its oldest turns until it fits.
     ``on_delta`` gets the reply piece by piece, and ``on_reset`` is called if it has to
     start again. ``options`` are further fields of the request.
+
+    ``tools`` has ``definitions``, offered to the model, and ``run(name, arguments)``, which
+    returns a call's result as text (web_tools.WebTools). What the model writes beside a call
+    is not part of the reply.
     """
-    drop = 1
+    drop, rounds = 1, 0
+    if tools:
+        options["tools"] = tools.definitions
     while True:
         try:
-            text, ran_out = _ask(host, model, messages, cancel_event, on_progress,
-                                 on_delta, options)
-            full = None
+            message, ran_out = _ask(host, model, messages, cancel_event, on_progress,
+                                    on_delta, options)
+            text, full = message["content"], None
         except _ContextFull as e:
-            text, ran_out, full = "", True, e
-        shorter = _drop_oldest(messages, drop) if ran_out else None
+            message, text, ran_out, full = {}, "", True, e
+        if message.get("tool_calls") and rounds < MAX_TOOL_ROUNDS and tools:
+            rounds += 1
+            on_reset()
+            messages = [*messages, *_run_calls(message, tools, rounds == MAX_TOOL_ROUNDS)]
+            if rounds == MAX_TOOL_ROUNDS:
+                options["tool_choice"] = "none"
+            continue
+        shorter = (_drop_oldest(messages, drop) or _drop_result(messages)) if ran_out else None
         if shorter is None:
             break
         messages, drop = shorter, drop * 2
         on_reset()
-        on_progress("The conversation is too long for the model: forgetting its oldest turns…")
+        on_progress("The conversation is too long for the model: forgetting the oldest parts…")
     if full is not None:
         raise full
     if not text:

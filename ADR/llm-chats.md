@@ -45,4 +45,5 @@ held by the browser, so an answer was lost when the tab closed.
 
 ## Not covered
 
-Sound (a dropped file gets a message), editing an earlier question, regenerating an answer, tools.
+Sound (a dropped file gets a message), editing an earlier question, regenerating an answer. (Web search came later:
+`ADR/llm-web-search.md`.)

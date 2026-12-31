@@ -1,0 +1,16 @@
+# SearXNG for the web search of LLM chats. Only the app reaches it, over the compose
+# network. The secret comes from SEARXNG_SECRET. See ADR/llm-web-search.md.
+use_default_settings: true
+
+general:
+  debug: false
+
+search:
+  # The app asks for JSON, which is off by default.
+  formats:
+    - html
+    - json
+
+server:
+  limiter: false
+  image_proxy: false

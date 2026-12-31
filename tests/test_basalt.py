@@ -219,5 +219,84 @@ class ChatTests(_Fixture):
         self.assertEqual(content[1]["text"], "what?")
 
 
+def call(index, name, *arguments):
+    """The stream of a tool call: its id and name, then its arguments in pieces."""
+    return [delta(tool_calls=[{"index": index, "id": f"c{index}", "type": "function",
+                               "function": {"name": name, "arguments": ""}}]),
+            *(delta(tool_calls=[{"index": index, "function": {"arguments": a}}]) for a in arguments)]
+
+
+class _Tools:
+    definitions = [{"type": "function", "function": {"name": "look"}}]
+
+    def __init__(self, run=None):
+        self.ran = []
+        self._run = run or (lambda: f"result {len(self.ran)}")
+
+    def run(self, name, arguments):
+        self.ran.append((name, arguments))
+        return self._run()
+
+
+class ToolTests(_Fixture):
+    ASK = [{"role": "user", "content": "q"}]
+    CALL = stream(delta(reasoning_content="hm"), *call(0, "look", '{"a"', ":1}"), delta("tool_calls", 9))
+
+    def _chat(self, *answers, tools=None, messages=None, cancel=None, seen=None):
+        self.answers = list(answers)
+        seen = [] if seen is None else seen
+        return basalt.chat(HOST, "m", messages or self.ASK, cancel or threading.Event(),
+                           on_delta=seen.append, on_reset=lambda: seen.append(None),
+                           tools=tools or _Tools())
+
+    def test_calls_are_run_and_their_results_sent_back(self):
+        tools, seen = _Tools(), []
+        text = self._chat(stream(delta(reasoning_content="h"), delta(reasoning_content="m"),
+                                 delta(content="Let me look."), *call(0, "look", '{"a"', ":1}"),
+                                 *call(1, "look", "{}"), delta("tool_calls", 9)),
+                          reply("Done"), tools=tools, seen=seen)
+        self.assertEqual((text, seen), ("Done", ["Let me look.", None, "Done"]))
+        self.assertEqual(tools.ran, [("look", '{"a":1}'), ("look", "{}")])
+        self.assertEqual(self.asked[0]["tools"], _Tools.definitions)
+        self.assertNotIn("tool_choice", self.asked[0])
+        self.assertEqual(self.asked[1]["messages"], [*self.ASK, {
+            "role": "assistant", "content": "Let me look.", "reasoning_content": "hm", "tool_calls": [
+                {"id": "c0", "type": "function", "function": {"name": "look", "arguments": '{"a":1}'}},
+                {"id": "c1", "type": "function", "function": {"name": "look", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c0", "content": "result 1"},
+            {"role": "tool", "tool_call_id": "c1", "content": "result 2"}])
+
+    def test_the_last_round_says_to_answer(self):
+        tools, rounds = _Tools(), basalt.MAX_TOOL_ROUNDS
+        self.assertEqual(self._chat(*[self.CALL] * rounds, reply("ok"), tools=tools), "ok")
+        self.assertEqual(len(tools.ran), rounds)
+        self.assertEqual([body.get("tool_choice") for body in self.asked], [None] * rounds + ["none"])
+        notes = [basalt.LAST_ROUND_NOTE in m["content"] for m in self.asked[-1]["messages"] if m["role"] == "tool"]
+        self.assertEqual(notes, [False] * (rounds - 1) + [True])
+
+    def test_a_call_cut_off_is_not_run(self):
+        tools = _Tools()
+        with self.assertRaisesRegex(basalt.BasaltError, "no text"):
+            self._chat(stream(*call(0, "look", "{}"), delta("length", 9000)), tools=tools)
+        self.assertEqual(tools.ran, [])
+
+    def test_a_full_context_loses_old_turns_then_old_results(self):
+        full = error(400, "over the context")
+        turns = [{"role": "user", "content": "1"}, {"role": "assistant", "content": "a"}, *self.ASK]
+        self.assertEqual(self._chat(self.CALL, self.CALL, full, full, reply("ok"), messages=turns), "ok")
+        sent = [[m["content"] for m in body["messages"]] for body in self.asked[2:]]
+        self.assertEqual(sent, [["1", "a", "q", "", "result 1", "", "result 2"],
+                                ["q", "", "result 1", "", "result 2"],
+                                ["q", "", basalt.DROPPED_RESULT, "", "result 2"]])
+        with self.assertRaisesRegex(basalt.BasaltError, "context"):
+            self._chat(self.CALL, full)
+
+    def test_cancel_while_a_tool_runs(self):
+        def run():
+            raise JobCancelled()
+        with self.assertRaises(JobCancelled):
+            self._chat(self.CALL, tools=_Tools(run))
+
+
 if __name__ == "__main__":
     unittest.main()

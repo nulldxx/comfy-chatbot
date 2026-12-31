@@ -60,6 +60,9 @@ services:
       - BASALT_DEFAULT_MODEL=qwen4-unbound
       # The same for LLM chats (the 💬 section of the sidebar).
       - BASALT_CHAT_MODEL=qwen4-unbound
+      # Web search in LLM chats (the 🌐 switch): the searxng service below. Leave blank to
+      # hide the switch.
+      - SEARXNG_URL=http://searxng:8080
 
       # Path inside the container where workflow templates live
       - COMFY_WORKFLOW_DIR=/app/workflows
@@ -149,3 +152,21 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+
+  # Searches the web for LLM chats (SEARXNG_URL above). No port is published: only the app
+  # needs it. Docker's log and the container's own disk aren't encrypted, so what was
+  # searched for goes to neither. See ADR/llm-web-search.md.
+  searxng:
+    image: searxng/searxng:latest
+    container_name: comfy-chatbot-searxng
+    restart: unless-stopped
+    environment:
+      # Any long random text, e.g. from `openssl rand -hex 32`.
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET}
+    volumes:
+      - ./packaging/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    tmpfs:
+      - /var/cache/searxng
+      - /tmp
+    logging:
+      driver: none

@@ -17,7 +17,7 @@
 }
 .chat-app #llm-controls { flex: 1; justify-content: center; margin: 0; }
 .chat-app #llm-model { height: 44px; font-size: 16px; text-overflow: ellipsis; }
-.chat-app #llm-instructions, .chat-app #sidebar-toggle, .chat-app #new-chat {
+.chat-app #llm-instructions, .chat-app #llm-web, .chat-app #sidebar-toggle, .chat-app #new-chat {
   width: 44px; height: 44px; padding: 0; flex: none;
   font-size: 1.1rem; text-align: center;
 }

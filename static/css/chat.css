@@ -2046,8 +2046,10 @@ body.llm-chat .image-only { display: none; }
   color: var(--g-200); padding: 7px 8px; font-size: 0.85rem; font-family: inherit;
   min-width: 0; max-width: 240px;
 }
-#llm-instructions { flex: none; }
-#llm-instructions.active { border-color: var(--neon); color: var(--neon); }
+#llm-instructions, #llm-web { flex: none; }
+#llm-web { filter: grayscale(1); }
+#llm-web.active { filter: none; }
+:is(#llm-instructions, #llm-web).active { border-color: var(--neon); color: var(--neon); }
 #llm-instructions-panel {
   flex-shrink: 0; position: relative; z-index: 2;
   padding: 12px 20px; background: var(--bg-elev); border-bottom: 1px solid var(--g-800);
@@ -2079,6 +2081,12 @@ body.llm-chat .image-only { display: none; }
 .llm-turn .msg-close { display: none; }
 .llm-turn.bot { width: 75%; }
 .llm-turn.bot .bubble { min-width: 0; }
+
+.llm-web-steps { margin-top: 8px; font-size: 0.85rem; color: var(--g-400); overflow-wrap: anywhere; }
+.llm-web-steps summary { cursor: pointer; }
+.llm-web-steps ul { padding-left: 1.5em; margin-top: 4px; }
+.llm-web-steps a { color: var(--neon); }
+.llm-web-error { color: var(--warn); }
 
 .llm-md { overflow-wrap: anywhere; }
 .llm-md > :first-child { margin-top: 0; }

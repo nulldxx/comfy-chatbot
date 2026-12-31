@@ -25,7 +25,7 @@ const REOPEN_WITHIN_MS = 30 * 60 * 1000;
 function clearChat() {
   leaveLlmChat();
   state.chatKind = 'llm';
-  state.llmChat = { system: '', model: null };
+  state.llmChat = { system: '', model: null, web: false };
   state.currentServer = null;
   state.recordingName = newTempSessionName();
   state.history.length = 0;

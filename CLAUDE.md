@@ -759,6 +759,19 @@ See `ADR/llm-chats.md`.
   libraries are in `static/js/vendor/`; don't edit them.
 - Sound isn't supported yet: `attachFiles` and `parse_attachments` refuse it.
 
+### Web search in LLM chats (🌐, `web_tools.py`)
+
+A per-chat switch, off by default, that gives the model `web_search` (SearXNG, `SEARXNG_URL`) and
+`read_page`. See `ADR/llm-web-search.md`.
+
+- `basalt.chat(tools=…)` runs the calls and asks again. `tool_choice: "none"` isn't enough to end
+  the rounds: the last result must also carry `LAST_ROUND_NOTE`, or qwen4 writes its call as text.
+- **`read_page` opens only addresses the chat already holds** (`WebTools._known`), and only public
+  ones. Don't loosen either: pages are untrusted, and the app can reach the home network.
+- Never log queries, addresses or page text. Search with POST.
+- `web` on a saved answer is what it looked up (`WebTools.steps`), drawn by `webSteps`
+  (`llm_chat.js`). It isn't sent back to the model.
+
 ### LLM chats on a phone (`/chat`, `chat_app.js`)
 
 A second page with only the LLM chats, to add to an iPhone's home screen. See

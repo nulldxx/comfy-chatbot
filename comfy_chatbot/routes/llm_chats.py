@@ -18,8 +18,8 @@ def api_llm_chat_turn(name):
     """Ask the next question: ``text`` and/or ``attachments`` ({kind, url, name}).
 
     The job streams the answer as "delta" events ("reset" means it starts again) and saves
-    both. "done" carries ``text``, ``name`` (the chat may have been given a title) and
-    ``stopped``. The other fields are as for PATCH, and apply to a new chat.
+    both. "done" carries ``text``, ``name`` (the chat may have been given a title),
+    ``stopped`` and, if the model used the web, ``web`` (WebTools.steps). The other fields are as for PATCH, and apply to a new chat.
     """
     name = parsers.parse_chat_name(name)
     data = parsers.json_object(request)
@@ -43,7 +43,8 @@ def api_llm_chat_turn(name):
 @login_required
 @requires_output_storage
 def api_llm_chat_settings(name):
-    """Save a chat's ``system`` prompt, ``model`` (null = the default) and server."""
+    """Save a chat's ``system`` prompt, ``model`` (null = the default), server and ``web``
+    (whether the model may search the web; false if absent)."""
     name = parsers.parse_chat_name(name)
     system, settings = parsers.parse_llm_chat_settings(parsers.json_object(request))
     llm_chats.update_settings(name, system=system, settings=settings)

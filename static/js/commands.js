@@ -31,7 +31,7 @@ export function makeCommandHandler(deps) {
     state.videoStory = null;
     document.dispatchEvent(new CustomEvent('video-story-changed'));
     state.characterSheet = null;
-    state.llmChat = kind === 'llm' ? { system: '', model: null } : null;
+    state.llmChat = kind === 'llm' ? { system: '', model: null, web: false } : null;
     notifyCharacterSheetChanged();
     state.fauxFullscreenEls.clear();
     document.body.style.overflow = '';
