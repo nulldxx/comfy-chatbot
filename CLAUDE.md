@@ -691,7 +691,7 @@ survives the tab closing. See `ADR/server-side-batch-runs.md`.
 
 ### Workflow kinds (`config.WORKFLOW_KINDS`, `workflow_types.js`)
 
-The eight workflow families (generation, face-detail, upscale, …) are described by one
+The nine workflow families (generation, face-detail, upscale, …) are described by one
 table on each side. See `ADR/workflow-kind-table.md`.
 
 - **A new kind is one entry in each**: `config.WORKFLOW_KINDS` (key, error label,
@@ -962,6 +962,9 @@ Workflows stored in `~/dot-files/comfyui/` (and mounted at `/app/workflows`) are
 | `<INPUT_IMAGE>` | Base64-encoded source image for img2img, face-detailer, and inpainting workflows |
 | `<INPUT_MASK>` | Base64-encoded B&W mask PNG for inpainting (white = area to repaint), uploaded separately via `/api/upload-mask` |
 | `<INPUT_LAST_FRAME>` | Source image for the optional end frame in first-frame/last-frame image2video. When no end frame is designated it falls back to `<INPUT_IMAGE>` and the guide is bypassed (see below) |
+| `<INPUT_VIDEO>` | Source video for a `vid-upscaler/` workflow |
+| `<UPSCALE_MODEL>` / `<UPSCALE_FORMAT>` | The upscaler node's model and format, in its own words. Set via `/video-upscale-settings` |
+| `<UPSCALE_CONTAINER>` | `webm` or `mp4`, for `SaveVideo`'s `format`. Always matches `<UPSCALE_FORMAT>`, or the result would be encoded twice |
 | `<REFERENCE_IMAGE_1>` | Reference image slot 1 — the **mandatory primary reference** (identity reference for the LTX 2.3 face-ID workflows, `LTXIdentityOverlapConditioning`; MiniMax H3 image 1) **with fallback**: when unset it falls back to `<INPUT_IMAGE>`, and if there's no source image either (e.g. text2video) the job **errors**. Set via the `/references` table (see the References section below) |
 | `<REFERENCE_IMAGE_2>` … `<REFERENCE_IMAGE_9>` | Reference image slots 2–9 (MiniMax H3 R2V). Optional — when unset the loader node is stripped and the consumer's input dropped, so an R2V graph can run on any subset of the extra images |
 | `<REFERENCE_VIDEO_1>` / `<REFERENCE_VIDEO_2>` / `<REFERENCE_VIDEO_3>` | Reference video slots 1–3 (MiniMax H3 R2V). Optional; stripped when unset. A gallery clip or an uploaded `/references-file/` URL. Each clip carries **two selectable tracks** — see the References section |
@@ -979,6 +982,7 @@ Workflows stored in `~/dot-files/comfyui/` (and mounted at `/app/workflows`) are
 | `<FPS>` | Video frames per second (int); image2video workflows. Set via `/video-settings` |
 | `<VIDEO_WIDTH>` | Video output width in px (int); image2video workflows. Set via `/video-settings`, kept distinct from the still-image resolution in `/image-settings` |
 | `<VIDEO_HEIGHT>` | Video output height in px (int); image2video workflows. Set via `/video-settings`, kept distinct from the still-image resolution in `/image-settings` |
+| `<UPSCALE_SHORT_SIDE>` / `<UPSCALE_QUALITY>` / `<UPSCALE_MIN_FPS>` | Short side in px, encoder quality and minimum frame rate for a video upscale. Set via `/video-upscale-settings` |
 | `<WIDTH>` / `<HEIGHT>` | Output size in px (int) for image2image edit graphs. Set per panel by `/character-sheet`; otherwise the source image at 1 MP, snapped to 32. Optional — a template without them is unaffected |
 
 ### LoRA handling detail
@@ -1253,6 +1257,29 @@ a video as soon as its still is ready; `/video-sequence-auto-reset` turns it off
   persists the video prompt as the user line.
 - `state.autoVideoSequence` restores **default-off** (like `t2vMode`), is in the
   `/settings-save` stack (guarded) and resets in `newChat`.
+
+### Video upscaling (`/video-upscale`)
+
+`/video-upscale` upscales the newest video in the chat with a `vid-upscaler/` workflow
+(the `TopazVideoUpscale` node from `nulldxx-comfy`) and adds the result, keeping the
+original. See `ADR/video-upscale.md`.
+
+- **`/video-upscale-settings`** (panel or flags) sets model, short side, quality, format and
+  minimum fps in `state.videoUpscale`. The wire uses short names (`rhea`, `webm`);
+  `VIDEO_UPSCALE_MODELS` / `_FORMATS` in `config.py` map them to the node's. The key lists
+  are repeated in `utils.js`.
+- **Upscale automatically** in `/video-settings` (`currentVideoSettings.autoUpscale`, flag
+  `-upscale`) **replaces** each new video. Default off, and unlike the other flags there,
+  **absent means off**.
+- The automatic pass is server-side: an `autoUpscale` block, parsed by
+  `parse_video_params`, so every route that renders video takes it. A single video goes
+  through `_auto_upscale` in `run_generation`; runs go through `_StepRunner.record_videos`,
+  as its own `run_stage`. Anything new that records videos in a run must use
+  `record_videos`.
+- **The original is deleted only once the upscale exists.** In a single job a failure or
+  cancel still ends in `done`, with `warning`, plus `stopped` for a cancel, which stops
+  `/video-story-auto`.
+- An upscale has no seed: `collect_outputs` passes on the source video's.
 
 ### Video optimisation toggles (`/video-settings`)
 

@@ -25,6 +25,7 @@ function makeHandler(overrides = {}) {
     updateHeaderStatus: jest.fn(),
     runBatchJob: jest.fn(() => Promise.resolve(true)),
     runUpscale: jest.fn(() => Promise.resolve(true)),
+    runVideoUpscale: jest.fn(() => Promise.resolve(true)),
     ...overrides,
   };
   return { deps, ...makeCommandHandler(deps) };
@@ -134,6 +135,32 @@ describe('command registry', () => {
   test('every /settings menu item is a registered command', () => {
     const missing = SETTINGS_MENU.flatMap(s => s.items).filter(i => !registry.get(i.cmd));
     expect(missing).toEqual([]);
+  });
+});
+
+describe('/video-upscale', () => {
+  test('takes the newest video, past later images', async () => {
+    const { handleSlashCommand, deps } = makeHandler();
+    state.sessionImages.push('/images/a.mp4', '/images/b.webm', '/images/c.png');
+    await expect(handleSlashCommand('/video-upscale')).resolves.toBe(true);
+    expect(deps.runVideoUpscale).toHaveBeenCalledWith('/images/b.webm');
+  });
+
+  test('says so when there is no video', () => {
+    const { handleSlashCommand, deps } = makeHandler();
+    state.sessionImages.push('/images/c.png');
+    handleSlashCommand('/video-upscale');
+    expect(lastReply()).toContain('No video from this session');
+    expect(deps.runVideoUpscale).not.toHaveBeenCalled();
+  });
+
+  test('settings flags change the state; a bad one does not', () => {
+    const { handleSlashCommand } = makeHandler();
+    handleSlashCommand('/video-upscale-settings -reset -model iris');
+    expect(state.videoUpscale.model).toBe('iris');
+    handleSlashCommand('/video-upscale-settings -model nyx -size x');
+    expect(state.videoUpscale.model).toBe('iris');
+    expect(lastReply()).toContain('nothing changed');
   });
 });
 

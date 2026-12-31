@@ -21,6 +21,7 @@ from comfy_chatbot.services import auth_state
 from tests.workflow_kinds import patch_workflow_dir
 
 SRC = {"image": "/images/src.png"}
+VID = {"video": "/images/src.mp4"}
 GONE = "/images/gone.png"
 BAD_DURATION = {"duration": "long"}
 BAD_REFS = {"references": {"images": [GONE]}}
@@ -92,6 +93,22 @@ CASES = [
     ("/api/upscale", {}, 400, "image is required"),
     ("/api/upscale", {**SRC, "workflow": "nope", "denoise": 2}, 400, "Unknown upscaler workflow: nope"),
     ("/api/upscale", {**SRC, "denoise": 2}, 400, "denoise must be between 0.0 and 1.0"),
+
+    ("/api/video-upscale", {}, 400, "video is required"),
+    ("/api/video-upscale", {"video": "/images/src.png"}, 400, "Source video must be a supported video type"),
+    ("/api/video-upscale", {"video": "/images/gone.mp4"}, 404, "Source video not found"),
+    ("/api/video-upscale", {**VID, "model": "x"}, 400, "model must be one of: rhea, proteus, iris, nyx, artemis"),
+    ("/api/video-upscale", {**VID, "model": []}, 400, "model must be one of: rhea, proteus, iris, nyx, artemis"),
+    ("/api/video-upscale", {**VID, "format": "avi"}, 400, "format must be one of: webm, mp4"),
+    ("/api/video-upscale", {**VID, "short_side": 9999}, 400, "short_side must be a number between 256 and 4320"),
+    ("/api/video-upscale", {**VID, "short_side": 721}, 400, "short_side must be even"),
+    ("/api/video-upscale", {**VID, "quality": 0}, 400, "quality must be a number between 1 and 51"),
+    ("/api/video-upscale", {**VID, "min_fps": "nan"}, 400, "min_fps must be a number between 0 and 120"),
+    ("/api/video-upscale", {**VID, "workflow": "nope"}, 400, "Unknown video upscaler workflow: nope"),
+    ("/api/image2video", {**SRC, "autoUpscale": 1}, 400, "autoUpscale must be an object"),
+    ("/api/image2video", {**SRC, "autoUpscale": {"quality": 99}}, 400, "quality must be a number between 1 and 51"),
+    ("/api/text2video", {"prompt": "p", "autoUpscale": {"workflow": "nope"}}, 400, "Unknown video upscaler workflow: nope"),
+    ("/api/sequence-run", {"prompt": "p", "recordingName": "r", "video": True, "autoVideo": {"autoUpscale": {"model": "x"}}}, 400, "model must be one of: rhea, proteus, iris, nyx, artemis"),
 
     ("/api/image2image", {}, 400, "image is required"),
     ("/api/image2image", {**SRC, "workflow": "nope"}, 400, "Unknown image2image workflow: nope"),
@@ -165,6 +182,7 @@ CASES += [("/api/batch-run", body, status, message) for body, status, message in
     (batch(T2V, settings={"video": {"steps": 0, **BAD_REFS}}), 400, "steps must be a positive integer"),
     (batch(T2V, settings={"video": BAD_REFS}), 404, "Reference file not found"),
     (batch(FACE, settings={"face": {"denoise": 2}}), 400, "denoise must be between 0.0 and 1.0"),
+    (batch(T2V, settings={"video": {"autoUpscale": {"format": "avi"}}}), 400, "format must be one of: webm, mp4"),
     (batch({**T2V, "workflow": "nope"}), 400, "Unknown text2video workflow: nope"),
     (batch({**I2V, "workflow": "nope"}), 400, "Unknown image2video workflow: nope"),
     (batch({**FACE, "workflow": "nope"}), 400, "Unknown face-detailer workflow: nope"),
@@ -182,6 +200,7 @@ VALID = [
     ("/api/generate", {"prompt": "p"}),
     ("/api/face-detail", {"prompt": "p", **SRC}),
     ("/api/upscale", SRC),
+    ("/api/video-upscale", VID),
     ("/api/image2image", SRC),
     ("/api/image2video", SRC),
     ("/api/text2video", {"prompt": "p"}),
@@ -205,6 +224,7 @@ class _Fixture(unittest.TestCase):
         images = self.tmp / "images"
         images.mkdir()
         (images / "src.png").write_bytes(b"x")
+        (images / "src.mp4").write_bytes(b"x")
         patches = [
             patch.object(config, "IMAGES_DIR", images),
             patch.object(image_store, "IMAGES_DIR", images),

@@ -1,7 +1,7 @@
 // Image-to-video, text-to-video, references and character sheet commands.
 
 import { addMessage } from '../dom.js';
-import { escapeHtml, upsertReplacement, buildI2vSteps } from '../utils.js';
+import { escapeHtml, upsertReplacement, buildI2vSteps, isVideoUrl } from '../utils.js';
 import { openCharacterSheet } from '../charsheet.js';
 import { state, activeWorkflow } from '../state.js';
 import { renderReferencesTable } from './references_table.js';
@@ -160,6 +160,27 @@ export const videoCommands = [
           + (i2vSteps.length ? ` Running the ${i2vSteps.length} before it.` : ''));
       }
       return deps.runBatchJob(i2vSteps);
+    },
+  },
+  {
+    name: '/video-upscale',
+    usage: '/video-upscale',
+    summary: 'upscale the most recent video',
+    args: '',
+    help: 'upscale the most recent video in this chat; the result is added below and the original is kept',
+    notes: 'set the size, model and format with <code>/video-upscale-settings</code> &nbsp;·&nbsp; to upscale every new video, tick <em>Upscale automatically</em> in <code>/video-settings</code>',
+    run({ raw, parts, deps }) {
+      addMessage('user', escapeHtml(raw), raw);
+      if (parts.length > 1) {
+        addMessage('bot', '<span style="color:var(--danger)">⚠ <code>/video-upscale</code> takes no arguments — see <code>/video-upscale-settings</code></span>');
+        return;
+      }
+      const video = state.sessionImages.findLast(isVideoUrl);
+      if (!video) {
+        addMessage('bot', 'No video from this session to upscale — generate one first.');
+        return;
+      }
+      return deps.runVideoUpscale(video);
     },
   },
 ];

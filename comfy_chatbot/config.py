@@ -92,7 +92,22 @@ WORKFLOW_KINDS = {kind.key: kind for kind in (
     _workflow_kind("image2video", "image2video", _env_default('COMFY_IMAGE2VIDEO_WORKFLOW')),
     # Video from <PROMPT> alone: no <INPUT_IMAGE>. Used by /t2v.
     _workflow_kind("text2video", "text2video", _env_default('COMFY_TEXT2VIDEO_WORKFLOW')),
+    # Upscales <INPUT_VIDEO> with the <UPSCALE_*> settings; no prompt.
+    _workflow_kind("vid-upscaler", "video upscaler", _env_default('COMFY_VID_UPSCALER_WORKFLOW')),
 )}
+
+# /video-upscale-settings. The app's names for the TopazVideoUpscale node's choices, which
+# go into <UPSCALE_MODEL> and <UPSCALE_FORMAT> word for word. Mirrored in utils.js.
+VIDEO_UPSCALE_MODELS = {
+    "rhea": "Rhea (detail, slow)",
+    "proteus": "Proteus (general)",
+    "iris": "Iris (faces)",
+    "nyx": "Nyx (denoise)",
+    "artemis": "Artemis (medium quality)",
+}
+# Keyed by the container, which also goes to the Save Video node: given another format
+# than the upscaler wrote, it would encode the result again.
+VIDEO_UPSCALE_FORMATS = {"webm": "WebM (AV1)", "mp4": "MP4 (H.264)"}
 
 
 def _best_effort_mkdir(p):

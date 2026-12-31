@@ -20,7 +20,7 @@ from pathlib import Path
 
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot.seed_store import record_seeds
+from comfy_chatbot.seed_store import get_seed, record_seeds
 from comfy_chatbot.workflow import (
     LORA_PLACEHOLDER_RE,
     apply_placeholders, find_placeholders, fill_lora_sentinels,
@@ -92,6 +92,27 @@ class ReferenceSet:
 
 
 @dataclass(frozen=True)
+class UpscaleSpec:
+    """The <UPSCALE_*> placeholders (/video-upscale-settings), as the node spells them."""
+
+    model: str
+    short_side: int
+    quality: int
+    format: str
+    container: str
+    min_fps: float
+
+
+@dataclass(frozen=True)
+class AutoUpscale:
+    """Upscale a finished video and replace it with the result."""
+
+    workflow_name: str
+    workflow_dir: Path
+    spec: UpscaleSpec
+
+
+@dataclass(frozen=True)
 class GenerationRequest:
     """One ComfyUI run. Use dataclasses.replace to vary it across a loop."""
 
@@ -120,6 +141,11 @@ class GenerationRequest:
     preserve_mtime_from: str | None = None  # gallery file whose mtime the output takes
     video: VideoSpec = field(default_factory=VideoSpec)
     references: ReferenceSet = field(default_factory=ReferenceSet)
+    # Video upscaling
+    input_video: Path | None = None
+    upscale: UpscaleSpec | None = None
+    # A second ComfyUI run over this one's video. Only run_generation reads it.
+    auto_upscale: AutoUpscale | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -184,6 +210,15 @@ def build_mapping(request, template, send):
         mapping["WIDTH"] = int(width)
         mapping["HEIGHT"] = int(height)
         send("progress", message=f"Output size {width}×{height}")
+
+    if request.upscale is not None:
+        up = request.upscale
+        mapping.update({
+            "UPSCALE_MODEL": up.model, "UPSCALE_SHORT_SIDE": up.short_side,
+            "UPSCALE_QUALITY": up.quality, "UPSCALE_FORMAT": up.format,
+            "UPSCALE_CONTAINER": up.container, "UPSCALE_MIN_FPS": up.min_fps,
+        })
+        send("progress", message=f"Upscaling to {up.short_side}p with {up.model}")
     return mapping
 
 
@@ -297,6 +332,9 @@ def upload_inputs(request, template, mapping, server, send):
             server, request.input_image, "source image", send, request.cleanup_input_image)
     if request.input_mask is not None:
         mapping["INPUT_MASK"] = _upload_once(server, request.input_mask, "mask", send, True)
+    if request.input_video is not None:
+        send("progress", message="Uploading source video to ComfyUI...")
+        mapping["INPUT_VIDEO"] = server.upload_media(request.input_video)
 
     _upload_references(request.references, template, mapping, server, send, plan)
 
@@ -489,12 +527,22 @@ def _copy_mtime(images_dir, source, dest_paths):
             pass
 
 
+def _execution_error(prompt_data):
+    """The failing node's own message, or None. A failed prompt still has (empty) outputs."""
+    for message in (prompt_data.get("status") or {}).get("messages") or []:
+        if message[0] == "execution_error":
+            detail = message[1]
+            text = (detail.get("exception_message") or "").strip()
+            return f"{detail.get('node_type')}: {text}" if text else None
+    return None
+
+
 def collect_outputs(server, prompt_data, request, job_id, images_dir, seed, send):
     """Download a finished prompt's files into the gallery; return their URLs."""
     send("progress", message="Downloading images...")
     images = server.get_output_images(prompt_data)
     if not images:
-        raise ValueError("No images produced by workflow")
+        raise ValueError(_execution_error(prompt_data) or "No images produced by workflow")
 
     # Download to a temp dir, then rename each file with a timestamp prefix
     tmp_dir = images_dir / job_id
@@ -511,7 +559,10 @@ def collect_outputs(server, prompt_data, request, job_id, images_dir, seed, send
     tmp_dir.rmdir()
 
     # Remember which seed made these files, for the right-click "Copy seed" menu item.
-    # Best-effort: a failure here must never fail the generation.
+    # Best-effort: a failure here must never fail the generation. An upscale has no seed
+    # of its own, so it passes on the one its source video was made with.
+    if seed is None and request.input_video is not None:
+        seed = get_seed(request.input_video.name)
     record_seeds([p.name for p in dest_paths], seed)
 
     if request.preserve_mtime_from:

@@ -334,7 +334,7 @@ class TestWorkflowKindTable(unittest.TestCase):
 
     def test_the_client_describes_the_same_kinds(self):
         source = (Path(__file__).parent.parent / "static/js/workflow_types.js").read_text()
-        self.assertEqual(sorted(re.findall(r"kind: '(\w+)'", source)),
+        self.assertEqual(sorted(re.findall(r"kind: '([\w-]+)'", source)),
                          sorted(config.WORKFLOW_KINDS))
 
 

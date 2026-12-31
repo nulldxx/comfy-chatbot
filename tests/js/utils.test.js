@@ -15,7 +15,8 @@ import { escapeHtml, llmReplyDetails, fuzzyScore, expandAliases, applyReplacemen
          CHARACTER_SHEET_PANELS, defaultCharacterSheetPrompts, normalizeCharacterSheet,
          characterSheetPanelsPayload, parseVideoSettingsArgs, videoSettingsCommandLine,
          VIDEO_SETTINGS_USAGE, explicitWorkflowName, parseImageSettingsArgs, imageSettingsCommandLine,
-         IMAGE_SETTINGS_RESET } from '../../static/js/utils.js';
+         IMAGE_SETTINGS_RESET, parseVideoUpscaleArgs, videoUpscaleCommandLine, videoUpscalePayload,
+         videoUpscaleText, DEFAULT_VIDEO_UPSCALE } from '../../static/js/utils.js';
 
 test('llmReplyDetails folds away the whole reply, escaped', () => {
   const html = llmReplyDetails('{"prompts": ["<lora:x:1>"' + 'y'.repeat(5000));
@@ -1594,7 +1595,7 @@ describe('parseVideoSettingsArgs', () => {
 describe('videoSettingsCommandLine', () => {
   test('writes the full state', () => {
     expect(videoSettingsCommandLine(DEFAULT_VIDEO_SETTINGS, 'fps', 8)).toBe(
-      '/video-settings -duration 5 -frames 125 -fps 25 -lock fps -size 960x540 -audio on -steps 8 ' +
+      '/video-settings -duration 5 -frames 125 -fps 25 -lock fps -size 960x540 -audio on -upscale off -steps 8 ' +
       '-turbo off -accel8fl on -accel8ref off -cache on -sage off -sol off -kitchen on -spectrum off');
   });
 
@@ -1638,6 +1639,53 @@ describe('explicitWorkflowName', () => {
     expect(explicitWorkflowName('flux', [])).toBe('flux');
     expect(explicitWorkflowName('flux', ['only'])).toBe('flux');
     expect(explicitWorkflowName('flux', undefined)).toBe('flux');
+  });
+});
+
+describe('/video-upscale-settings flags', () => {
+  const parse = (line, cur) => parseVideoUpscaleArgs(line.split(/\s+/).filter(Boolean), cur);
+
+  test('changes only what is given', () => {
+    const cur = { ...DEFAULT_VIDEO_UPSCALE, model: 'nyx', shortSide: 720 };
+    expect(parse('-FPS 0', cur).settings).toEqual({ ...cur, minFps: 0 });
+    expect(parse('-reset -size 1440', cur).settings).toEqual({ ...DEFAULT_VIDEO_UPSCALE, shortSide: 1440 });
+  });
+
+  test('-format brings its quality unless one is given', () => {
+    expect(parse('-format mp4').settings.quality).toBe(18);
+    expect(parse('-quality 20 -format mp4').settings.quality).toBe(20);
+    // The format it already has leaves a chosen quality alone.
+    expect(parse('-format webm', { ...DEFAULT_VIDEO_UPSCALE, quality: 30 }).settings.quality).toBe(30);
+  });
+
+  test('numbers are kept within what the node accepts', () => {
+    expect(parse('-size 99999 -quality 0 -fps 500').settings)
+      .toMatchObject({ shortSide: 4320, quality: 1, minFps: 120 });
+    expect(parse('-size 721').settings.shortSide).toBe(722);
+  });
+
+  test.each([
+    ['-model best', /-model/], ['-format avi', /-format/], ['-size big', /-size/], ['-size', /needs a value/],
+    ['-bogus 1', /unknown flag/], ['-constructor 1', /unknown flag/], ['1080', /expected a flag/],
+  ])('%s is an error', (line, re) => expect(parse(line).error).toMatch(re));
+
+  test('the printed line reproduces the settings', () => {
+    const s = { model: 'proteus', shortSide: 2160, quality: 21, format: 'mp4', minFps: 30 };
+    expect(parse(videoUpscaleCommandLine(s).split(' ').slice(1).join(' ')).settings).toEqual(s);
+    expect(videoUpscalePayload(s)).toEqual({ model: 'proteus', short_side: 2160, quality: 21, format: 'mp4', min_fps: 30 });
+    expect(videoUpscaleText(s)).toContain('Proteus');
+  });
+
+  test('/video-settings -upscale is off unless asked for, and round-trips', () => {
+    const base = { settings: { ...DEFAULT_VIDEO_SETTINGS }, lock: 'fps', steps: 8 };
+    expect(DEFAULT_VIDEO_SETTINGS.autoUpscale).toBe(false);
+    const on = parseVideoSettingsArgs(['-upscale', 'on'], base);
+    expect(on.settings.autoUpscale).toBe(true);
+    const line = videoSettingsCommandLine(on.settings, on.lock, on.steps);
+    expect(line).toContain('-upscale on');
+    expect(parseVideoSettingsArgs(line.split(' ').slice(1), base)).toEqual(on);
+    expect(parseVideoSettingsArgs(['-reset'], on).settings.autoUpscale).toBe(false);
+    expect(parseVideoSettingsArgs(['-upscale', 'maybe'], base).error).toMatch(/-upscale/);
   });
 });
 

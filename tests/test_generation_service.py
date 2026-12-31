@@ -17,7 +17,7 @@ import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from comfy_chatbot import generation_service as gs
-from comfy_chatbot.generation_pipeline import GenerationRequest, ReferenceSet, VideoSpec
+from comfy_chatbot.generation_pipeline import AutoUpscale, GenerationRequest, ReferenceSet, VideoSpec
 from comfy_chatbot import seed_store
 from comfy_chatbot.prompt_builders import build_video_prompt
 import shutil
@@ -624,6 +624,17 @@ class RunSequenceRunTests(unittest.TestCase):
         calls = []
         self._run_auto(self._core(calls), {"video": self._video_auto(audio=False)})
         self.assertIn("overall_soundscape: N/A", calls[1][1])
+
+    def test_auto_video_is_upscaled_before_it_is_recorded(self):
+        auto = AutoUpscale("up", Path("/wf/up"), None)
+        calls, appended = [], []
+        with patch.dict(self.OUTPUTS, {"up": ["/images/up.webm"]}):
+            msgs, _, _ = self._run_auto(self._core(calls), {"video": self._video_auto(auto_upscale=auto)},
+                                        append=lambda *a, **k: appended.append(a[1]))
+        self.assertEqual([c[0] for c in calls], ["wf", "vid", "up"])
+        self.assertEqual(calls[2][2].input_video.name, "clip.mp4")
+        self.assertEqual(appended, ["/images/still.png", "/images/up.webm"])
+        self.assertEqual([m["url"] for m in msgs if m["type"] == "image"], appended)
 
     def test_auto_video_ignored_for_a_plain_sequence(self):
         calls = []

@@ -49,5 +49,11 @@ assert 1.8 < info["duration"] < 2.3, info
 frame = post(client, "/api/extract-last-frame", {"url": f"/images/{spliced.name}"})
 assert frame.read_bytes().startswith(b"\x89PNG"), "last frame is not a PNG"
 
+# AV1 in WebM is what the video upscaler writes.
+make_clip("up.webm", "128x96", "-c:v", "libsvtav1", "-pix_fmt", "yuv420p")
+for made in (post(client, "/api/extract-last-frame", {"url": "/images/up.webm"}),
+             post(client, "/api/composite-videos", {"urls": ["/images/up.webm", "/images/a.mp4"]})):
+    assert made.stat().st_size, "an AV1 video could not be read"
+
 assert _video_tags(OUTPUT / "a.mp4").get("comment") == "hello", "ffprobe tags not read"
-print("splice, last frame and metadata all work")
+print("splice, last frame, AV1 input and metadata all work")

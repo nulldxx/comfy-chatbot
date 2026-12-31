@@ -445,8 +445,46 @@ def start_llm_chat_turn(messages, system, model, server_address):
     return _start_llm_job(server_address, model, conversation, messages[-1]["content"])
 
 
+def _upscale_request(auto, url, server_address, server_os):
+    """The run that upscales the gallery video ``url`` as an AutoUpscale asks. The result
+    takes its file time, so it keeps its place in the gallery."""
+    path = _gallery_path(url)
+    return GenerationRequest("", [], server_address, server_os, auto.workflow_name,
+                             workflow_dir=auto.workflow_dir, input_video=path,
+                             upscale=auto.spec, preserve_mtime_from=path.name)
+
+
+def _auto_upscale(urls, request, core, send):
+    """Replace the videos among a finished run's ``urls`` with upscaled ones.
+
+    The render is already paid for, so a failed or cancelled upscale keeps the original
+    and never fails the job. Returns (urls, extra fields for the "done" event): a
+    ``warning`` to show, and ``stopped`` when the user cancelled, so that nothing
+    chained to this run starts.
+    """
+    out, extra = [], {}
+    for url in urls:
+        if extra or not _is_video_url(url):
+            out.append(url)
+            continue
+        send("progress", message="Upscaling the video…")
+        try:
+            upscaled = core(_upscale_request(
+                request.auto_upscale, url, request.server_address, request.server_os))
+        except JobCancelled:
+            extra = {"warning": "Upscale cancelled; kept the original video.", "stopped": True}
+            out.append(url)
+        except Exception as e:
+            extra = {"warning": f"Upscale failed; kept the original video. {e}"}
+            out.append(url)
+        else:
+            _discard_gallery_file(url)
+            out.extend(upscaled)
+    return out, extra
+
+
 def run_generation(job_id, request):
-    """Run one generation as its own tracked job.
+    """Run one generation as its own tracked job, then its automatic upscale if it has one.
 
     Thin wrapper over _run_generation_core: reads the job's channel/cancel from the
     record, runs the core pipeline, and owns the terminal lifecycle (mark
@@ -462,9 +500,14 @@ def run_generation(job_id, request):
 
     try:
         image_urls = _run_generation_core(job_id, channel, cancel_event, request)
+        extra = {}
+        if request.auto_upscale is not None:
+            image_urls, extra = _auto_upscale(
+                image_urls, request,
+                partial(_run_generation_core, job_id, channel, cancel_event), send)
         with jobs_lock:
             _mark_terminal_locked(job_id, "done", images=image_urls, assets=image_urls)
-        send("done", images=image_urls)
+        send("done", images=image_urls, **extra)
     except JobCancelled:
         with jobs_lock:
             _mark_terminal_locked(job_id, "cancelled")
@@ -480,10 +523,11 @@ def run_generation(job_id, request):
 def start_generation_job(request):
     """Create a tracked job and spawn its generation thread; return the job_id.
 
-    The /jobs view classifies the job as a video when any video setting is present.
+    The /jobs view classifies the job as a video when any video setting is present, or
+    its source is one.
     """
     job_id = str(uuid.uuid4())
-    kind = "video" if request.video.is_set() else "image"
+    kind = "video" if request.video.is_set() or request.input_video else "image"
     summary = _build_summary(request.workflow_name, request.prompt, kind)
     with jobs_lock:
         jobs[job_id] = {
@@ -922,7 +966,7 @@ def _is_video_url(url):
 
 
 def _discard_gallery_file(url):
-    """Delete a still superseded by its face-detailed version, as the client's
+    """Delete a file superseded by its face-detailed or upscaled version, as the client's
     in-place auto face-detail does. Best-effort: a leftover file costs nothing."""
     path = _gallery_path(url)
     try:
@@ -1034,6 +1078,33 @@ class _StepRunner:
                   **({"stage": stage} if stage else {}),
                   **({"videoSource": video_source} if video_source else {}))
 
+    def record_videos(self, urls, prompt, video_meta, i, total, auto_upscale=None,
+                      message_prompt=None, **fields):
+        """Record a shot's ``urls``, upscaling each video first if ``auto_upscale`` is set.
+
+        The upscaled video replaces the original before anything is recorded. A cancel
+        during it records the original. ``fields`` go to record().
+        """
+        for url in urls:
+            finals = [url]
+            if auto_upscale is not None and _is_video_url(url):
+                try:
+                    finals = self.run_stage(
+                        i, total, message_prompt or prompt,
+                        f"Upscaling {i}/{total}…", f"Retrying upscale {i}/{total}…",
+                        partial(self.core, _upscale_request(
+                            auto_upscale, url, self.server, self.server_os)),
+                        stage="video-upscale",
+                    )
+                except JobCancelled:
+                    self.record(url, prompt, video_meta, i, total,
+                                message_prompt=message_prompt, **fields)
+                    raise
+                _discard_gallery_file(url)
+            for final in finals:
+                self.record(final, prompt, video_meta, i, total,
+                            message_prompt=message_prompt, **fields)
+
     def run_still(self, i, total, item_prompt, video_meta, urls):
         """Record freshly generated ``urls`` for shot ``i``, running the auto passes.
 
@@ -1104,10 +1175,10 @@ class _StepRunner:
                 )
                 # Stored against the still's prompt and meta, as runImage2Video
                 # stores a video; the user line shows the prompt it ran with.
-                for v in videos:
-                    self.record(v, item_prompt, video_meta, i, total,
-                                message_prompt=v_prompt, stage="image2video",
-                                video_source={"kind": "i2v", "prompt": v_prompt, "image": still})
+                self.record_videos(
+                    videos, item_prompt, video_meta, i, total, video_auto.get("auto_upscale"),
+                    message_prompt=v_prompt, stage="image2video",
+                    video_source={"kind": "i2v", "prompt": v_prompt, "image": still})
 
     def finish(self, status, error=None, **done_extra):
         """Mark the job terminal and emit the matching SSE event. ``error`` is the exception."""
@@ -1386,19 +1457,20 @@ def run_batch_run(job_id, steps, settings, auto=None, seed=None):
                         references=refs, **image_fields,
                     )),
                 )
-                for url in urls:
-                    if kind == "i2v":
-                        # Stored against the source image's prompt and meta, as
-                        # runImage2Video stores a video; the user line is the i2v prompt.
-                        source = {"kind": "i2v", "prompt": prompt, "image": step.get("image_url")}
-                        if step.get("last_frame_url"):
-                            source["lastFrame"] = step["last_frame_url"]
-                        run.record(url, step.get("source_prompt") or "", step.get("video_meta"),
-                                   i, total, message_prompt=prompt, stage=stage,
-                                   video_source=source if source["image"] else None)
-                    else:
-                        run.record(url, prompt, None, i, total, stage=stage,
-                                   video_source={"kind": "t2v", "prompt": prompt})
+                auto_upscale = video.get("auto_upscale")
+                if kind == "i2v":
+                    # Stored against the source image's prompt and meta, as
+                    # runImage2Video stores a video; the user line is the i2v prompt.
+                    source = {"kind": "i2v", "prompt": prompt, "image": step.get("image_url")}
+                    if step.get("last_frame_url"):
+                        source["lastFrame"] = step["last_frame_url"]
+                    run.record_videos(
+                        urls, step.get("source_prompt") or "", step.get("video_meta"),
+                        i, total, auto_upscale, message_prompt=prompt, stage=stage,
+                        video_source=source if source["image"] else None)
+                else:
+                    run.record_videos(urls, prompt, None, i, total, auto_upscale, stage=stage,
+                                      video_source={"kind": "t2v", "prompt": prompt})
 
             elif kind == "face-detail":
                 clean, loras = parse_loras_from_prompt(prompt)

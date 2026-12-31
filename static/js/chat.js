@@ -2,6 +2,7 @@ import {
   escapeHtml, expandAliases, applyReplacements,
   deriveFaceDetailPrompt, isVideoUrl,
   buildVideoPrompt, i2vTooltip, normalizeVideoMeta, videoPromptOpts, videoOptsPayload,
+  videoUpscalePayload,
   videoStoryNext, shouldAutoStoryNext,
   normalizeCharacterSheet,
 } from './utils.js';
@@ -794,6 +795,25 @@ function runUpscale(image, imgWrap, denoiseOverride, prompt) {
     .finally(() => { sendBtn.disabled = false; });
 }
 
+// /video-upscale: the result is added to the chat and the source stays.
+function runVideoUpscale(video) {
+  state.iterationsFromSequence = false;
+  sendBtn.disabled = true;
+  return runGeneration('', '', null, {
+    videoUpscale: { video, workflow: activeWorkflow('vid-upscaler') },
+  })
+    .finally(() => { sendBtn.disabled = false; });
+}
+
+// The part of a video request that has the server replace each new video with an upscaled
+// one. Empty unless /video-settings has it on.
+function autoUpscalePayload() {
+  if (state.currentVideoSettings.autoUpscale !== true) return {};
+  return {
+    autoUpscale: { workflow: activeWorkflow('vid-upscaler'), ...videoUpscalePayload(state.videoUpscale) },
+  };
+}
+
 function runImage2Image(prompt, image, imgWrap, denoiseOverride) {
   state.iterationsFromSequence = false;
   sendBtn.disabled = true;
@@ -1298,6 +1318,7 @@ function runSequenceRunJob(master, count, opts = {}) {
             video_width: state.currentVideoSettings.width,
             video_height: state.currentVideoSettings.height,
             video_opts: videoOptsPayload(state.currentVideoSettings),
+            ...autoUpscalePayload(),
             ...(state.currentVideoSteps !== null ? { steps: state.currentVideoSteps } : {}),
             references: referencesForRun(null),
             audio: state.currentVideoSettings.audio !== false,
@@ -1380,6 +1401,7 @@ function runBatchJob(steps) {
             duration: vs.duration, frames: vs.frames, fps: vs.fps,
             video_width: vs.width, video_height: vs.height,
             video_opts: videoOptsPayload(vs),
+            ...autoUpscalePayload(),
             ...(state.currentVideoSteps !== null ? { steps: state.currentVideoSteps } : {}),
             // Slot 1 is dropped server-side for an i2v step whose source it is, as
             // referencesForRun(image) does for a single run.
@@ -1430,6 +1452,7 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
   const text2video = opts.text2video || null;
   const inpaint = opts.inpaint || null;
   const removal = opts.removal || null;
+  const videoUpscale = opts.videoUpscale || null;
   const videoMeta = opts.videoMeta || null;
   const replaceWrap = opts.replaceWrap || null;
   const sliderReplace = opts.sliderReplace || null;
@@ -1444,7 +1467,7 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
   // text2video counts as a "job" despite having no source image: that keeps the
   // still-image params (width/height/steps/extraPrompt) and the auto-face-detail
   // pass off a video run, exactly as for image2video.
-  const job = face || faceMulti || upscale || image2image || image2video || text2video || inpaint || removal;
+  const job = face || faceMulti || upscale || image2image || image2video || text2video || inpaint || removal || videoUpscale;
   const endpoint = face ? '/api/face-detail'
                  : faceMulti ? '/api/face-detail-multi'
                  : upscale ? '/api/upscale'
@@ -1453,6 +1476,7 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
                  : text2video ? '/api/text2video'
                  : inpaint ? '/api/inpaint'
                  : removal ? '/api/remove'
+                 : videoUpscale ? '/api/video-upscale'
                  : '/api/generate';
   const botBubble = addMessage('bot', `
     <div class="status-text" id="status-line">Connecting…${label}</div>
@@ -1510,7 +1534,8 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
       ...(upscale     ? { denoise: upscale.denoiseOverride != null ? upscale.denoiseOverride : state.currentDenoise.upscale } : {}),
       ...(image2image ? { denoise: image2image.denoiseOverride != null ? image2image.denoiseOverride : state.currentDenoise.image2image } : {}),
       ...(image2video || text2video ? { duration: state.currentVideoSettings.duration, frames: state.currentVideoSettings.frames, fps: state.currentVideoSettings.fps, video_width: state.currentVideoSettings.width, video_height: state.currentVideoSettings.height } : {}),
-      ...(image2video || text2video ? { video_opts: videoOptsPayload(state.currentVideoSettings) } : {}),
+      ...(image2video || text2video ? { video_opts: videoOptsPayload(state.currentVideoSettings), ...autoUpscalePayload() } : {}),
+      ...(videoUpscale ? { video: videoUpscale.video, ...videoUpscalePayload(state.videoUpscale) } : {}),
       ...((image2video || text2video) && (stepsOverride != null || state.currentVideoSteps !== null) ? { steps: stepsOverride != null ? stepsOverride : state.currentVideoSteps } : {}),
       ...(image2video && image2video.lastFrame ? { last_frame: image2video.lastFrame } : {}),
       ...(image2video && image2video.references ? { references: image2video.references } : {}),
@@ -1551,15 +1576,17 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
         // A text2video job has no source image to inherit a prompt from — the
         // typed prompt IS the origin, and without this the video would be stored
         // with an empty one (breaking /do-over, /i2v and the metadata editor).
+        const origin = job && (job.image || job.video);
         const originPrompt = text2video ? (raw || '')
-                           : job ? (state.imagePrompts[job.image] || '')
+                           : job ? (state.imagePrompts[origin] || '')
                            : (raw || '');
-        const originVideoMeta = videoMeta || (job && !text2video ? state.imageVideoMeta[job.image] : null);
+        const originVideoMeta = videoMeta || (job && !text2video ? state.imageVideoMeta[origin] : null);
         // What a video was made from, so its ↺ button can re-run it.
         const videoSource = image2video
           ? { kind: 'i2v', prompt: raw || '', image: image2video.image,
               ...(image2video.lastFrame ? { lastFrame: image2video.lastFrame } : {}) }
-          : text2video ? { kind: 't2v', prompt: raw || '' } : null;
+          : text2video ? { kind: 't2v', prompt: raw || '' }
+          : videoUpscale ? state.videoSources[videoUpscale.video] || null : null;
 
         if (compareInPlace && msg.images.length === 1) {
           botBubble.parentElement.remove();
@@ -1718,6 +1745,10 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
         } else {
           scrollBottom();
         }
+        // Automatic upscaling failed or was cancelled, so the video is the original.
+        if (msg.warning) {
+          addMessage('bot', `<span style="color:var(--warn)">⚠ ${escapeHtml(msg.warning)}</span>`);
+        }
         if (onResult) onResult(msg.images.slice());
         if (autoPasses.length) {
           // Run the queued face-detail passes one after another, then resolve —
@@ -1732,7 +1763,7 @@ function runGeneration(raw, label, workflowOverride, opts = {}) {
             resolve(true);
           })();
         } else {
-          resolve(true);
+          resolve(!msg.stopped);
         }
       },
 
@@ -1787,6 +1818,7 @@ const { handleSlashCommand, runDefaultMacroOnImage, newChat } = makeCommandHandl
   runGeneration,
   runFaceDetail,
   runUpscale,
+  runVideoUpscale,
   runImage2Image,
   runImage2Video,
   runInpaint,

@@ -49,6 +49,10 @@ services:
       # COMFY_WORKFLOW_DIR, used by /t2v. Takes <PROMPT> and the /video-settings
       # slots but NO <INPUT_IMAGE>. Leave blank to fall back to first found.
       - COMFY_TEXT2VIDEO_WORKFLOW=
+      # Default video upscaler workflow inside the vid-upscaler/ subdir of
+      # COMFY_WORKFLOW_DIR, used by /video-upscale and automatic upscaling. Takes
+      # <INPUT_VIDEO> and the <UPSCALE_*> slots. Leave blank to fall back to first found.
+      - COMFY_VID_UPSCALER_WORKFLOW=
       # Port of Basalt, the LLM server behind /llm, on the ComfyUI host. ComfyTray
       # starts and stops it.
       - BASALT_PORT=8080

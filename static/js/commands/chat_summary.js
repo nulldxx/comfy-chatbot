@@ -4,6 +4,7 @@ import { GROK, state, DEFAULT_DENOISE, activeWorkflow } from '../state.js';
 import { WORKFLOW_TYPES } from '../workflow_types.js';
 import {
   escapeHtml, fmtDuration, videoOptsPayload, VIDEO_OPTIMIZATIONS, normalizeVideoMeta,
+  videoUpscaleText,
 } from '../utils.js';
 import { isPrivacyMode } from '../privacy.js';
 import { addMessage, scrollBottom } from '../dom.js';
@@ -87,6 +88,12 @@ export function showChatSummary() {
         (optsOn.length < VIDEO_OPTIMIZATIONS.length
           ? ` <span style="color:var(--g-700)">(${VIDEO_OPTIMIZATIONS.length - optsOn.length} off)</span>` : '')
       : '<span style="color:var(--g-700)">all off</span>',
+  });
+
+  rows.push({
+    label: 'Video upscale',
+    value: `${videoUpscaleText(state.videoUpscale)} · automatic ` + (vs.autoUpscale === true
+      ? '<span style="color:var(--ok)">on</span>' : '<span style="color:var(--g-700)">off</span>'),
   });
 
   if (state.autoFaceDetail) {

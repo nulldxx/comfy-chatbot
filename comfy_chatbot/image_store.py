@@ -7,7 +7,7 @@ from werkzeug.utils import secure_filename
 
 from comfy_chatbot.config import (
     IMAGES_DIR, MASKS_DIR, INPAINT_INPUTS_DIR, REFERENCES_DIR,
-    IMAGE_EXTS, MEDIA_EXTS, OUTPUT_VOLUME, OUTPUT_MARKER,
+    IMAGE_EXTS, MEDIA_EXTS, VIDEO_EXTS, OUTPUT_VOLUME, OUTPUT_MARKER,
 )
 from comfy_chatbot.services.errors import ApiError
 
@@ -72,18 +72,27 @@ def resolve_draw_image(token, user):
     return _consume_token(draw_tokens, draw_tokens_lock, token, user, "Drawn image not found")
 
 
-def resolve_input_image(image_url):
-    """Return (safe_name, path) for a gallery image URL."""
-    filename = image_url.rsplit("/", 1)[-1]
+def _resolve_gallery_file(url, kind, allowed_exts):
+    filename = url.rsplit("/", 1)[-1]
     safe = secure_filename(filename)
     if not safe or safe != filename:
-        raise ApiError("Invalid image filename")
-    if Path(safe).suffix.lower() not in IMAGE_EXTS:
-        raise ApiError("Source image must be a supported image type")
-    image_path = IMAGES_DIR / safe
-    if not image_path.is_file():
-        raise ApiError("Source image not found", 404)
-    return safe, image_path
+        raise ApiError(f"Invalid {kind} filename")
+    if Path(safe).suffix.lower() not in allowed_exts:
+        raise ApiError(f"Source {kind} must be a supported {kind} type")
+    path = IMAGES_DIR / safe
+    if not path.is_file():
+        raise ApiError(f"Source {kind} not found", 404)
+    return safe, path
+
+
+def resolve_input_image(image_url):
+    """Return (safe_name, path) for a gallery image URL."""
+    return _resolve_gallery_file(image_url, "image", IMAGE_EXTS)
+
+
+def resolve_input_video(video_url):
+    """Return (safe_name, path) for a gallery video URL."""
+    return _resolve_gallery_file(video_url, "video", VIDEO_EXTS)
 
 
 def resolve_reference(url, allowed_exts):

@@ -15,6 +15,7 @@ export const SETTINGS_MENU = [
   { group: 'Generation', items: [
     { label: 'Image settings (resolution & steps)', cmd: '/image-settings',        mode: 'run'    },
     { label: 'Video settings (duration/fps/res)',   cmd: '/video-settings',        mode: 'run'    },
+    { label: 'Video upscale settings',              cmd: '/video-upscale-settings', mode: 'run'   },
     { label: 'Denoise defaults',                    cmd: '/denoise',               mode: 'run'    },
     { label: 'Iterations per prompt',               cmd: '/iterations',            mode: 'insert' },
     { label: 'Add-prompt (append to every gen)',    cmd: '/generation-add-prompt', mode: 'insert' },

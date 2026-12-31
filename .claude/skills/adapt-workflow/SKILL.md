@@ -27,6 +27,7 @@ the kind you are converting before you start.
   | image-to-image | `image2image/` | `<PROMPT>`, `<INPUT_IMAGE>`, usually `<DENOISE>`, optional `<WIDTH>`/`<HEIGHT>` |
   | face detail | `facedetailer/` | `<INPUT_IMAGE>`, `<PROMPT>`, `<DENOISE>` |
   | upscale | `upscaler/` | `<INPUT_IMAGE>` |
+  | video upscale | `vid-upscaler/` | `<INPUT_VIDEO>` and the `<UPSCALE_*>` tokens; `<UPSCALE_CONTAINER>` goes to SaveVideo's `format` |
   | inpaint / removal | `inpainting/`, `removal/` | `<INPUT_IMAGE>`, `<INPUT_MASK>` |
   | image-to-video | `image2video/` | `<PROMPT>`, `<INPUT_IMAGE>`, `<FRAMES>`, `<FPS>`, `<VIDEO_WIDTH>`, `<VIDEO_HEIGHT>` |
   | text-to-video | `text2video/` | as i2v, but **no** `<INPUT_IMAGE>` |
@@ -62,7 +63,8 @@ because the export is a downloaded, untrusted file.
   otherwise be dead weight and a custom-node dependency. Image-to-image uses
   `<WIDTH>`/`<HEIGHT>` instead (bare numbers).
 - **Numeric tokens** (`<DENOISE>`, `<FRAMES>`, `<FPS>`, `<DURATION>`, `<VIDEO_*>`,
-  `<WIDTH>`/`<HEIGHT>`, `<LAST_FRAME_STRENGTH>`, LoRA strengths) are **unquoted**.
+  `<WIDTH>`/`<HEIGHT>`, `<LAST_FRAME_STRENGTH>`, `<UPSCALE_SHORT_SIDE>`,
+  `<UPSCALE_QUALITY>`, `<UPSCALE_MIN_FPS>`, LoRA strengths) are **unquoted**.
   String tokens (`<PROMPT>`, `<INPUT_*>`, `<REFERENCE_*>`, LoRA names) are quoted.
 - **Leave alone**: seeds (`randomize_seeds`/`apply_seed` handle `seed`/`noise_seed`),
   `steps` (`apply_steps`), sampler, CFG, VAE and CLIP loaders.
@@ -78,14 +80,14 @@ because the export is a downloaded, untrusted file.
 
 ```bash
 cd ~/Code/comfy-chatbot
-python3 .claude/skills/adapt-workflow/scripts/validate_template.py <template.json> [--image]
+python3 .claude/skills/adapt-workflow/scripts/validate_template.py <template.json> [--image|--video]
 ```
 
 The script runs the template through `comfy_chatbot/workflow.py`. It parses with validation dummies,
 fills `<PROMPT>` with a quoted string (to check the escaping) and one LoRA slot, strips
 the unused LoRA nodes, then reports any leftover placeholders, dangling links, LoRA
 rewiring, the latent size after `apply_resolution`, and the seeds it found. Pass
-`--image` for kinds that take `<INPUT_IMAGE>`. Fix everything it reports before you
+`--image` for kinds that take `<INPUT_IMAGE>`, `--video` for `<INPUT_VIDEO>`. Fix everything it reports before you
 install. Then say plainly that the template has **not** been test-rendered in ComfyUI.
 
 ## 4. Install

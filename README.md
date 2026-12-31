@@ -41,6 +41,7 @@ All settings are environment variables in `docker-compose.yml`:
 | `COMFY_SERVER_OS` | `unix` | Path style sent to server: `unix` or `windows` |
 | `COMFY_WORKFLOW` | `z_image_turbo_api` | Default workflow template name |
 | `COMFY_FACEDETAILER_WORKFLOW` | *(first found)* | Default face-detailer workflow (in `facedetailer/` subdir) used by `/face-detail` |
+| `COMFY_VID_UPSCALER_WORKFLOW` | *(first found)* | Default video upscaler workflow (in `vid-upscaler/` subdir) used by `/video-upscale` |
 | `COMFY_WORKFLOW_DIR` | `/app/workflows` | Directory of workflow `.json` templates |
 | `COMFY_LORAS_FILE` | `/app/workflows/loras.json` | LoRA catalogue |
 | `COMFY_OUTPUT_DIR` | `/app/output` | Where generated images are saved |

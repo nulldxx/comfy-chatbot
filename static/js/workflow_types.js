@@ -46,6 +46,14 @@ export const WORKFLOW_TYPES = [
     resetHelp: 'reset the text2video workflow to its default',
   },
   {
+    kind: 'vid-upscaler', field: 'currentVideoUpscaleWorkflow', sessionKey: 'videoUpscaleWorkflow',
+    command: '/video-upscale-workflow', noun: 'video upscaler', title: 'Video upscale workflow',
+    tableLabel: 'Video upscale', summaryLabel: 'Video upscale workflow',
+    summary: 'choose a video upscaler workflow (no arg = picker)',
+    help: 'choose which workflow <code>/video-upscale</code> and automatic upscaling use (no arg = picker)',
+    resetHelp: 'reset the video upscaler workflow to its default',
+  },
+  {
     kind: 'facedetailer', field: 'currentFaceWorkflow', sessionKey: 'faceWorkflow',
     command: '/face-detail-workflow', noun: 'face-detailer', title: 'Face-detailer workflow',
     tableLabel: 'Face-detail', summaryLabel: 'Face-detail workflow',

@@ -2,7 +2,7 @@
 """Check a comfy-chatbot workflow template against the app's own workflow.py code.
 
 Usage (from the comfy-chatbot repo root):
-    python3 .claude/skills/adapt-workflow/scripts/validate_template.py TEMPLATE [--image]
+    python3 .claude/skills/adapt-workflow/scripts/validate_template.py TEMPLATE [--image|--video]
 
 Exits non-zero if anything would break at generation time.
 """
@@ -37,7 +37,7 @@ def main():
 
     tokens = w.find_placeholders(text)
     print("info  tokens:", ", ".join(tokens) or "(none)")
-    if "<PROMPT>" not in tokens and "--image" not in sys.argv:
+    if "<PROMPT>" not in tokens and not {"--image", "--video"} & set(sys.argv):
         problems.append("no <PROMPT> token")
 
     mapping = {"PROMPT": 'a "quoted" \\ test prompt',
@@ -48,6 +48,10 @@ def main():
     if "--image" in sys.argv:
         mapping.update({"INPUT_IMAGE": "in.png", "INPUT_MASK": "mask.png",
                         "INPUT_LAST_FRAME": "in.png", "REFERENCE_IMAGE_1": "in.png"})
+    if "--video" in sys.argv:
+        mapping.update({"INPUT_VIDEO": "in.mp4", "UPSCALE_MODEL": "Rhea (detail, slow)",
+                        "UPSCALE_SHORT_SIDE": 1080, "UPSCALE_QUALITY": 26, "UPSCALE_MIN_FPS": 24.0,
+                        "UPSCALE_FORMAT": "WebM (AV1)", "UPSCALE_CONTAINER": "webm"})
     filled = w.fill_lora_sentinels(w.apply_placeholders(text, mapping))
     try:
         wf = json.loads(filled)

@@ -7,7 +7,8 @@ routes call them in decides which fault is reported when a request has several.
 from comfy_chatbot import catalogue
 from comfy_chatbot import config
 from comfy_chatbot import profanity
-from comfy_chatbot.generation_pipeline import GenerationRequest, ReferenceSet, VideoSpec
+from comfy_chatbot.generation_pipeline import (
+    AutoUpscale, GenerationRequest, ReferenceSet, UpscaleSpec, VideoSpec)
 from comfy_chatbot.generation_service import BATCH_STEP_KINDS
 from comfy_chatbot.image_store import resolve_input_image, resolve_reference
 from comfy_chatbot.services.errors import ApiError
@@ -163,9 +164,59 @@ def parse_video_opts(data):
     return {key for key, on in raw.items() if not on}
 
 
+def _choice(block, key, choices, default):
+    value = block.get(key, default)
+    if not isinstance(value, str) or value not in choices:
+        raise ApiError(f"{key} must be one of: {', '.join(choices)}")
+    return value
+
+
+def _number_between(block, key, low, high, default, kind):
+    try:
+        value = kind(block.get(key, default))
+        in_range = low <= value <= high         # False for NaN too
+    except (TypeError, ValueError, OverflowError):
+        in_range = False
+    if not in_range:
+        raise ApiError(f"{key} must be a number between {low} and {high}")
+    return value
+
+
+def parse_upscale_settings(block):
+    """The /video-upscale-settings values as an UpscaleSpec. The limits and defaults are
+    the TopazVideoUpscale node's."""
+    model = _choice(block, "model", config.VIDEO_UPSCALE_MODELS, "rhea")
+    container = _choice(block, "format", config.VIDEO_UPSCALE_FORMATS, "webm")
+    short_side = _number_between(block, "short_side", 256, 4320, 1080, int)
+    if short_side % 2:
+        raise ApiError("short_side must be even")
+    return UpscaleSpec(
+        model=config.VIDEO_UPSCALE_MODELS[model], short_side=short_side,
+        quality=_number_between(block, "quality", 1, 51, 26, int),
+        format=config.VIDEO_UPSCALE_FORMATS[container], container=container,
+        min_fps=_number_between(block, "min_fps", 0, 120, 24, float),
+    )
+
+
+def parse_auto_upscale(block):
+    """The optional ``autoUpscale`` block of a video request (sent while /video-settings
+    has automatic upscaling on), or None."""
+    raw = block.get("autoUpscale")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ApiError("autoUpscale must be an object")
+    return AutoUpscale(
+        workflow_name=pick_workflow("vid-upscaler", raw.get("workflow")),
+        workflow_dir=config.WORKFLOW_KINDS["vid-upscaler"].directory,
+        spec=parse_upscale_settings(raw),
+    )
+
+
 def parse_video_params(block):
     """The video fields every route that renders video reads from one block: the
-    /video-settings slots, the steps override and the optimisation bypasses.
+    /video-settings slots, the steps override, the optimisation bypasses and automatic
+    upscaling.
     References are resolved separately, because routes check them at different points.
     """
     return {
@@ -174,6 +225,7 @@ def parse_video_params(block):
         "steps": parse_steps(block),
         # Empty runs the template's model chain as authored.
         "disabled_optimizations": parse_video_opts(block),
+        "auto_upscale": parse_auto_upscale(block),
     }
 
 
@@ -194,6 +246,7 @@ def parse_video_request(data, kind, prompt, **inputs):
         steps=params["steps"], seed=parse_seed(data), track_seed=True,
         video=VideoSpec.from_settings(params),
         disabled_optimizations=params["disabled_optimizations"],
+        auto_upscale=params["auto_upscale"],
         references=references, **inputs,
     )
 

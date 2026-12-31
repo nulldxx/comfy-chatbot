@@ -1,5 +1,5 @@
 import {
-  DEFAULT_VIDEO_SETTINGS, FACE_MULTI_DEFAULT_MARGIN, normalizeFaceMultiPrompts, clampFaceMultiMargin,
+  DEFAULT_VIDEO_SETTINGS, DEFAULT_VIDEO_UPSCALE, FACE_MULTI_DEFAULT_MARGIN, normalizeFaceMultiPrompts, clampFaceMultiMargin,
 } from './utils.js';
 import { WORKFLOW_TYPES, workflowType } from './workflow_types.js';
 
@@ -204,6 +204,10 @@ export const SETTINGS = [
   // video workflow's own steps untouched. Kept separate from currentGenerationSteps
   // (still images) since video graphs have their own step budgets.
   setting('currentVideoSteps', 'videoSteps', nothing),
+  // /video-upscale-settings, for /video-upscale and automatic upscaling. Whether that is
+  // on is currentVideoSettings.autoUpscale.
+  setting('videoUpscale', 'videoUpscale', () => ({ ...DEFAULT_VIDEO_UPSCALE }),
+          { copy: v => ({ ...DEFAULT_VIDEO_UPSCALE, ...v }), absent: 'reset' }),
   setting('iterations', 'iterations', () => 1),
 
   // Picked with a bare /llm: the Basalt model that writes /sequence, /video-sequence and

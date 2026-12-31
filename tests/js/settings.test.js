@@ -24,6 +24,7 @@ const SAMPLES = {
   currentImage2ImageWorkflow: () => 'i2i',
   currentImage2VideoWorkflow: () => 'i2v',
   currentText2VideoWorkflow:  () => 't2v',
+  currentVideoUpscaleWorkflow: () => 'topaz',
   currentInpaintingWorkflow:  () => 'inpaint',
   currentRemovalWorkflow:     () => 'removal',
   t2vMode:                    () => true,
@@ -33,6 +34,7 @@ const SAMPLES = {
   currentVideoSettings:       () => ({ ...defaultSettings().currentVideoSettings, fps: 30 }),
   videoLock:                  () => 'duration',
   currentVideoSteps:          () => 8,
+  videoUpscale:               () => ({ ...defaultSettings().videoUpscale, model: 'iris', minFps: 0 }),
   iterations:                 () => 4,
   sequenceLlm:                () => 'qwen4-256k:latest',
   sequenceReplacements:       replacements,
@@ -99,6 +101,7 @@ describe('the settings table', () => {
       currentImage2ImageWorkflow: 'image2imageWorkflow',
       currentImage2VideoWorkflow: 'image2videoWorkflow',
       currentText2VideoWorkflow:  'text2videoWorkflow',
+      currentVideoUpscaleWorkflow: 'videoUpscaleWorkflow',
       currentInpaintingWorkflow:  'inpaintingWorkflow',
       currentRemovalWorkflow:     'removalWorkflow',
       currentResolution:          'resolution',
@@ -148,6 +151,14 @@ describe('old sessions', () => {
     loadSettings(state, { currentDenoise: { face: 0.5 }, videoSettings: { fps: 12 } });
     expect(state.currentDenoise).toEqual({ ...defaultSettings().currentDenoise, face: 0.5 });
     expect(state.currentVideoSettings).toEqual({ ...defaultSettings().currentVideoSettings, fps: 12 });
+  });
+
+  test('a chat saved before video upscaling loads with it off and at the defaults', () => {
+    state.currentVideoSettings.autoUpscale = true;
+    state.videoUpscale.model = 'nyx';
+    loadSettings(state, { videoSettings: { fps: 12 } });
+    expect(state.currentVideoSettings.autoUpscale).toBe(false);
+    expect(state.videoUpscale).toEqual(defaultSettings().videoUpscale);
   });
 
   test('a saved null clears a setting', () => {

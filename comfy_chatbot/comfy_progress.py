@@ -57,6 +57,9 @@ HEAVY_WEIGHT = 5.0
 # allowlist because the templates are authored outside this repo and pull in
 # custom node packs, so an allowlist would go stale silently.
 SAMPLER_CLASS_RE = re.compile(r"sampler", re.I)
+# A video upscaler does all the work of its graph, and reports its own frames.
+UPSCALE_WEIGHT = 60.0
+UPSCALE_CLASS_RE = re.compile(r"videoupscale", re.I)
 HEAVY_CLASS_RE = re.compile(r"vaedecode|vaeencode|createvideo|savevideo|saveanimated", re.I)
 LATENT_INPUTS = ("latent_image", "latent", "samples")
 
@@ -402,7 +405,8 @@ def node_weights_for(workflow):
 
     Three tiers — samplers (``SAMPLER_SHARE`` of the bar between them, split in
     proportion to their step counts), the heavy decode/encode nodes
-    (``HEAVY_WEIGHT``), and everything else (``1.0``). Returns raw weights, not
+    (``HEAVY_WEIGHT``), and everything else (``1.0``). A video upscaler, in a graph of
+    its own, gets ``UPSCALE_WEIGHT``. Returns raw weights, not
     fractions; the listener divides by their sum.
 
     Estimates, not measurements. A graph with no recognisable sampler simply
@@ -419,6 +423,8 @@ def node_weights_for(workflow):
         class_type = str(node.get("class_type") or "")
         if _is_sampler(node, class_type):
             samplers[node_id] = _steps_hint(nodes, node_id)
+        elif UPSCALE_CLASS_RE.search(class_type):
+            weights[node_id] = UPSCALE_WEIGHT
         elif HEAVY_CLASS_RE.search(class_type):
             weights[node_id] = HEAVY_WEIGHT
         else:

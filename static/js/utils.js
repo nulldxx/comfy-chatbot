@@ -623,6 +623,9 @@ export const DEFAULT_VIDEO_SETTINGS = {
   optTurbo: false, optAccel8Fl: true, optAccel8Ref: false,
   optCache: true, optSage: false, optSol: false, optSpectrum: false,
   optKitchen: true,
+  // Upscale every new video and replace it with the result (/video-upscale-settings).
+  // Unlike the other flags, absent means off.
+  autoUpscale: false,
 };
 
 // The accelerator actually in force, or null if none is on.
@@ -721,7 +724,7 @@ export function recomputeVideo(s, lock, edited) {
 // out as flags, so the panel's Apply can print a line a macro can replay exactly.
 
 export const VIDEO_SETTINGS_USAGE = '/video-settings [-steps n|default] [-duration s] [-frames n] [-fps n] ' +
-  '[-lock duration|frames|fps] [-size WxH] [-audio on|off] [-reset] ' +
+  '[-lock duration|frames|fps] [-size WxH] [-audio on|off] [-upscale on|off] [-reset] ' +
   `[${VIDEO_OPTIMIZATIONS.map(o => `-${o.key}`).join(' ')} on|off]`;
 
 const VIDEO_BOOL_WORDS = {
@@ -779,6 +782,9 @@ export function parseVideoSettingsArgs(tokens, current = {}) {
     } else if (name === 'audio') {
       if (bool() === undefined) return fail(`-audio must be on or off, got "${raw}"`);
       settings.audio = bool();
+    } else if (name === 'upscale') {
+      if (bool() === undefined) return fail(`-upscale must be on or off, got "${raw}"`);
+      settings.autoUpscale = bool();
     } else {
       const opt = VIDEO_OPTIMIZATIONS.find(o => o.key === name);
       if (!opt) return fail(`unknown flag ${tok}`);
@@ -867,6 +873,107 @@ export function imageSettingsCommandLine(resolution, steps) {
   ].join(' ');
 }
 
+// ---------------------------------------------------------------------------
+// /video-upscale-settings
+// ---------------------------------------------------------------------------
+// The TopazVideoUpscale node's settings, with its defaults and limits. `key` is the wire
+// name; config.py (VIDEO_UPSCALE_MODELS, VIDEO_UPSCALE_FORMATS) maps it to the node's own.
+
+export const VIDEO_UPSCALE_MODELS = [
+  { key: 'rhea',    label: 'Rhea',    hint: 'best detail, slow' },
+  { key: 'proteus', label: 'Proteus', hint: 'close to Rhea, several times faster' },
+  { key: 'iris',    label: 'Iris',    hint: 'faces' },
+  { key: 'nyx',     label: 'Nyx',     hint: 'denoise' },
+  { key: 'artemis', label: 'Artemis', hint: 'medium quality' },
+];
+// `quality` is what suits the encoder: the two scales don't match.
+export const VIDEO_UPSCALE_FORMATS = [
+  { key: 'webm', label: 'WebM (AV1)',  quality: 26 },
+  { key: 'mp4',  label: 'MP4 (H.264)', quality: 18 },
+];
+export const DEFAULT_VIDEO_UPSCALE = {
+  model: 'rhea', shortSide: 1080, quality: 26, format: 'webm', minFps: 24,
+};
+export const VIDEO_UPSCALE_LIMITS = {
+  shortSide: { min: 256, max: 4320 },
+  quality:   { min: 1,   max: 51 },
+  minFps:    { min: 0,   max: 120 },
+};
+export const VIDEO_UPSCALE_USAGE = '/video-upscale-settings ' +
+  `[-model ${VIDEO_UPSCALE_MODELS.map(m => m.key).join('|')}] [-size shortside] [-quality n] ` +
+  `[-format ${VIDEO_UPSCALE_FORMATS.map(f => f.key).join('|')}] [-fps n] [-reset]`;
+
+export function clampVideoUpscale(key, val) {
+  const { min, max } = VIDEO_UPSCALE_LIMITS[key];
+  const v = Math.min(max, Math.max(min, val));
+  return key === 'shortSide' ? Math.round(v / 2) * 2 : Math.round(v);
+}
+
+// Changes the format in place, moving the quality to suit the new encoder.
+export function setVideoUpscaleFormat(settings, format) {
+  if (settings.format === format) return;
+  settings.format = format;
+  settings.quality = VIDEO_UPSCALE_FORMATS.find(f => f.key === format).quality;
+}
+
+// Returns the new settings, or `{error}` with nothing applied. An explicit -quality wins
+// over the one -format brings, whichever comes first.
+export function parseVideoUpscaleArgs(tokens, current = DEFAULT_VIDEO_UPSCALE) {
+  const fail = error => ({ error });
+  const reset = tokens.some(t => String(t).toLowerCase() === '-reset');
+  const settings = { ...DEFAULT_VIDEO_UPSCALE, ...(reset ? {} : current) };
+  const numbers = { size: 'shortSide', quality: 'quality', fps: 'minFps' };
+  const explicit = {};
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = String(tokens[i]);
+    if (!tok.startsWith('-') || tok.length < 2) return fail(`expected a flag, got "${tok}"`);
+    const name = tok.slice(1).toLowerCase();
+    if (name === 'reset') continue;
+    if (i + 1 >= tokens.length) return fail(`${tok} needs a value`);
+    const raw = String(tokens[++i]);
+    const val = raw.toLowerCase();
+    if (name === 'model') {
+      if (!VIDEO_UPSCALE_MODELS.some(m => m.key === val)) {
+        return fail(`-model must be ${VIDEO_UPSCALE_MODELS.map(m => m.key).join(', ')}, got "${raw}"`);
+      }
+      settings.model = val;
+    } else if (name === 'format') {
+      if (!VIDEO_UPSCALE_FORMATS.some(f => f.key === val)) {
+        return fail(`-format must be ${VIDEO_UPSCALE_FORMATS.map(f => f.key).join(' or ')}, got "${raw}"`);
+      }
+      setVideoUpscaleFormat(settings, val);
+    } else if (Object.hasOwn(numbers, name)) {
+      if (!/^\d+$/.test(val)) return fail(`-${name} must be a whole number, got "${raw}"`);
+      explicit[numbers[name]] = clampVideoUpscale(numbers[name], Number(val));
+    } else {
+      return fail(`unknown flag ${tok}`);
+    }
+  }
+  return { settings: { ...settings, ...explicit } };
+}
+
+export function videoUpscaleCommandLine(settings) {
+  const s = { ...DEFAULT_VIDEO_UPSCALE, ...settings };
+  return ['/video-upscale-settings', '-model', s.model, '-size', s.shortSide,
+    '-quality', s.quality, '-format', s.format, '-fps', s.minFps].join(' ');
+}
+
+// The settings as one line of HTML, for the settings report and /chat-summary.
+export function videoUpscaleText(settings) {
+  const s = { ...DEFAULT_VIDEO_UPSCALE, ...settings };
+  const label = (list, key) => (list.find(x => x.key === key) || { label: key }).label;
+  const neon = v => `<span style="color:var(--neon)">${escapeHtml(String(v))}</span>`;
+  return `${neon(label(VIDEO_UPSCALE_MODELS, s.model))} · short side ${neon(s.shortSide)} · ` +
+    `${neon(label(VIDEO_UPSCALE_FORMATS, s.format))} · quality ${neon(s.quality)} · ` +
+    (s.minFps ? `at least ${neon(s.minFps)} fps` : 'frame rate kept');
+}
+
+export function videoUpscalePayload(settings) {
+  const s = { ...DEFAULT_VIDEO_UPSCALE, ...settings };
+  return { model: s.model, short_side: s.shortSide, quality: s.quality, format: s.format, min_fps: s.minFps };
+}
+
 // The full state as a /video-settings line. Optimisations are written as they go on the
 // wire (videoOptsPayload), so a losing stacked accelerator reads "off".
 export function videoSettingsCommandLine(settings, lock, steps) {
@@ -878,6 +985,7 @@ export function videoSettingsCommandLine(settings, lock, steps) {
     '-lock', lock || 'fps',
     '-size', `${s.width}x${s.height}`,
     '-audio', onOff(s.audio !== false),
+    '-upscale', onOff(s.autoUpscale === true),
     '-steps', steps == null ? 'default' : steps,
   ];
   const payload = videoOptsPayload(s);

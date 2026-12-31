@@ -5,7 +5,9 @@ import {
   escapeHtml, activeAccelerator, VIDEO_OPTIMIZATIONS, BASE_VIDEO_STEPS, fmtDuration, clampVideo,
   recomputeVideo, VIDEO_LIMITS, DEFAULT_VIDEO_SETTINGS, parseVideoSettingsArgs,
   videoSettingsCommandLine, VIDEO_SETTINGS_USAGE, parseImageSettingsArgs,
-  imageSettingsCommandLine, IMAGE_SETTINGS_USAGE, IMAGE_SETTINGS_RESET,
+  imageSettingsCommandLine, IMAGE_SETTINGS_USAGE, IMAGE_SETTINGS_RESET, VIDEO_UPSCALE_MODELS,
+  VIDEO_UPSCALE_FORMATS, VIDEO_UPSCALE_USAGE, DEFAULT_VIDEO_UPSCALE, clampVideoUpscale,
+  setVideoUpscaleFormat, parseVideoUpscaleArgs, videoUpscaleCommandLine, videoUpscaleText,
 } from '../utils.js';
 import { copyText } from '../mediamenu.js';
 import { state, RESOLUTION_PRESETS, DEFAULT_DENOISE, VIDEO_RESOLUTION_PRESETS } from '../state.js';
@@ -22,6 +24,9 @@ function reportVideoSettings() {
   addMessage('bot', off.length
     ? `Optimisations bypassed: <strong style="color:var(--neon)">${off.map(o => escapeHtml(o.label)).join(', ')}</strong>`
     : `All <strong style="color:var(--neon)">${VIDEO_OPTIMIZATIONS.length}</strong> optimisations on <span style="color:var(--g-700)">— fast preview quality</span>`);
+  if (vs.autoUpscale === true) {
+    addMessage('bot', `New videos are upscaled automatically and <strong>replaced</strong> by the result — ${videoUpscaleText(state.videoUpscale)}. Change it with <code>/video-upscale-settings</code>.`);
+  }
   postMacroLine(videoSettingsCommandLine(vs, state.videoLock, state.currentVideoSteps));
 }
 
@@ -36,6 +41,96 @@ function reportImageSettings() {
     : '<span style="color:var(--g-700)">workflow default</span>';
   addMessage('bot', `Image settings set — Resolution ${resTxt} · Steps ${stepsTxt}`);
   postMacroLine(imageSettingsCommandLine(res, state.currentGenerationSteps));
+}
+
+function reportVideoUpscaleSettings() {
+  addMessage('bot', `Video upscale settings set — ${videoUpscaleText(state.videoUpscale)}`);
+  postMacroLine(videoUpscaleCommandLine(state.videoUpscale));
+}
+
+// The /video-upscale-settings panel. Edits a copy, which Apply stores.
+function renderVideoUpscalePanel() {
+  const work = { ...state.videoUpscale };
+  const syncs = [];
+  const refresh = () => syncs.forEach(sync => sync());
+
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:6px';
+  const fieldCss = 'background:var(--g-900);border:1px solid var(--g-800);border-radius:4px;color:var(--g-100);padding:2px 4px;font-size:0.85rem';
+
+  const addRow = (label, hint, ...controls) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.85rem;color:var(--g-300)';
+    const lbl = document.createElement('span');
+    lbl.textContent = label + ':';
+    lbl.style.cssText = 'min-width:92px;color:var(--g-400)';
+    row.appendChild(lbl);
+    controls.forEach(c => row.appendChild(c));
+    if (hint) {
+      const h = document.createElement('span');
+      h.textContent = hint;
+      h.style.cssText = 'color:var(--g-700);font-size:0.8rem';
+      row.appendChild(h);
+    }
+    wrap.appendChild(row);
+  };
+  const mkSelect = (key, options, onPick) => {
+    const sel = document.createElement('select');
+    sel.style.cssText = fieldCss;
+    options.forEach(o => {
+      const opt = document.createElement('option');
+      opt.value = o.key;
+      opt.textContent = o.hint ? `${o.label} — ${o.hint}` : o.label;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener('change', () => { onPick(sel.value); refresh(); });
+    syncs.push(() => { sel.value = work[key]; });
+    return sel;
+  };
+  const mkNumber = key => {
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.style.cssText = fieldCss + ';width:58px;text-align:center';
+    inp.addEventListener('change', () => {
+      const v = parseFloat(inp.value);
+      if (!isNaN(v)) work[key] = clampVideoUpscale(key, v);
+      refresh();
+    });
+    syncs.push(() => { inp.value = String(work[key]); });
+    return inp;
+  };
+  const mkButton = (text, onClick) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.className = 'sel-btn';
+    b.style.cssText = 'flex:none;padding:2px 8px;font-size:0.78rem;color:var(--g-400)';
+    b.addEventListener('click', onClick);
+    return b;
+  };
+
+  addRow('Model', '', mkSelect('model', VIDEO_UPSCALE_MODELS, v => { work.model = v; }));
+  addRow('Short side', '', mkNumber('shortSide'),
+    ...[720, 1080, 1440, 2160].map(n => mkButton(String(n), () => { work.shortSide = n; refresh(); })));
+  addRow('Format', '', mkSelect('format', VIDEO_UPSCALE_FORMATS, v => setVideoUpscaleFormat(work, v)));
+  addRow('Quality', '1–51, lower is better and larger; about 26 for AV1, 18 for H.264', mkNumber('quality'));
+  addRow('Minimum FPS', 'slower videos are interpolated up to this; 0 keeps the frame rate', mkNumber('minFps'));
+
+  const btnRow = document.createElement('div');
+  btnRow.style.cssText = 'display:flex;gap:8px;margin-top:4px';
+  btnRow.appendChild(mkButton('Apply', () => {
+    state.videoUpscale = { ...work };
+    reportVideoUpscaleSettings();
+  }));
+  btnRow.appendChild(mkButton('Reset to defaults', () => {
+    Object.assign(work, DEFAULT_VIDEO_UPSCALE);
+    refresh();
+  }));
+  wrap.appendChild(btnRow);
+
+  refresh();
+  addMessage('bot', '<strong>Video upscale settings</strong>')
+    .parentElement.querySelector('.bubble').appendChild(wrap);
+  scrollBottom();
 }
 
 // "Macro: <line> 📋" — the settings just applied, as a command a macro can replay.
@@ -346,12 +441,34 @@ export const generationSettingsCommands = [
     },
   },
   {
+    name: '/video-upscale-settings',
+    usage: '/video-upscale-settings [-flag value …]',
+    summary: 'set the model, size, quality, format & minimum fps for video upscaling (panel, or flags)',
+    args: '',
+    help: 'set the model, size, quality, format &amp; minimum frame rate used by <code>/video-upscale</code> and automatic upscaling — with no arguments opens a panel; with flags changes just those values, so macros can use it',
+    notes: 'the short side is the shorter edge of the result: 1080 turns 960×540 into 1920×1080, and shrinks anything already larger &nbsp;·&nbsp; changing the format moves the quality to suit it &nbsp;·&nbsp; <strong>flags</strong>: <code>-model rhea|proteus|iris|nyx|artemis</code>, <code>-size n</code>, <code>-quality n</code>, <code>-format webm|mp4</code>, <code>-fps n</code> (0 = never interpolate), <code>-reset</code> &nbsp;·&nbsp; a bad flag changes nothing',
+    run({ raw, parts }) {
+      addMessage('user', escapeHtml(raw), raw);
+      if (parts.length === 1) {
+        renderVideoUpscalePanel();
+        return;
+      }
+      const res = parseVideoUpscaleArgs(parts.slice(1), state.videoUpscale);
+      if (res.error) {
+        addMessage('bot', `<span style="color:var(--danger)">⚠ ${escapeHtml(res.error)} — nothing changed.</span><br>Usage: <code>${escapeHtml(VIDEO_UPSCALE_USAGE)}</code>`);
+        return;
+      }
+      state.videoUpscale = res.settings;
+      reportVideoUpscaleSettings();
+    },
+  },
+  {
     name: '/video-settings',
     usage: '/video-settings [-flag value …]',
     summary: 'set video duration, frames, fps, resolution, audio, steps & optimisations (panel, or flags)',
     args: '',
     help: 'set video duration, frames, fps, resolution, audio, steps &amp; optimisations for image2video/text2video — with no arguments opens a panel; with flags (e.g. <code>/video-settings -steps 25</code>) changes just those values, no panel, so macros can use it',
-    notes: 'lock one value (🔒); editing either of the other two keeps <code>frames = duration × fps</code> &nbsp;·&nbsp; only one lock at a time &nbsp;·&nbsp; resolution presets: 360p, 540p, 720p, 1080p, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; resolution is separate from <code>/image-settings</code> (videos have different constraints) &nbsp;·&nbsp; steps overrides the video workflow&rsquo;s sampler steps (tick <em>Use workflow default</em> to leave them alone) &nbsp;·&nbsp; untick Audio for a silent clip (<code>overall_soundscape</code> &amp; <code>non_diegetic_music</code> sent as N/A) &nbsp;·&nbsp; the <em>Optimisations</em> boxes bypass the matching <code>[opt:&hellip;]</code> nodes in the video workflow &nbsp;·&nbsp; ticking an accelerator LoRA sets Steps to its count (4 or 8) and unticks accelerators of a different count; unticking the last returns them to the workflow default &nbsp;·&nbsp; <strong>flags</strong>: <code>-steps n|default</code>, <code>-duration s</code>, <code>-frames n</code>, <code>-fps n</code> (all three are taken as given; fewer re-derive the third against the lock), <code>-lock duration|frames|fps</code>, <code>-size WxH</code>, <code>-audio on|off</code>, <code>-reset</code> (start from the defaults), and <code>-turbo -accel8fl -accel8ref -cache -sage -sol -kitchen -spectrum on|off</code>; accelerators behave as in the panel, and an explicit <code>-steps</code> wins &nbsp;·&nbsp; a bad flag changes nothing &nbsp;·&nbsp; Apply (or a flag run) prints the full state as a <code>/video-settings</code> line with 📋, ready to paste into a macro',
+    notes: 'lock one value (🔒); editing either of the other two keeps <code>frames = duration × fps</code> &nbsp;·&nbsp; only one lock at a time &nbsp;·&nbsp; resolution presets: 360p, 540p, 720p, 1080p, square, phone &nbsp;·&nbsp; ⇄ swaps W/H &nbsp;·&nbsp; resolution is separate from <code>/image-settings</code> (videos have different constraints) &nbsp;·&nbsp; steps overrides the video workflow&rsquo;s sampler steps (tick <em>Use workflow default</em> to leave them alone) &nbsp;·&nbsp; untick Audio for a silent clip (<code>overall_soundscape</code> &amp; <code>non_diegetic_music</code> sent as N/A) &nbsp;·&nbsp; <em>Upscale automatically</em> replaces each new video with an upscaled one, using <code>/video-upscale-settings</code> &nbsp;·&nbsp; the <em>Optimisations</em> boxes bypass the matching <code>[opt:&hellip;]</code> nodes in the video workflow &nbsp;·&nbsp; ticking an accelerator LoRA sets Steps to its count (4 or 8) and unticks accelerators of a different count; unticking the last returns them to the workflow default &nbsp;·&nbsp; <strong>flags</strong>: <code>-steps n|default</code>, <code>-duration s</code>, <code>-frames n</code>, <code>-fps n</code> (all three are taken as given; fewer re-derive the third against the lock), <code>-lock duration|frames|fps</code>, <code>-size WxH</code>, <code>-audio on|off</code>, <code>-upscale on|off</code>, <code>-reset</code> (start from the defaults), and <code>-turbo -accel8fl -accel8ref -cache -sage -sol -kitchen -spectrum on|off</code>; accelerators behave as in the panel, and an explicit <code>-steps</code> wins &nbsp;·&nbsp; a bad flag changes nothing &nbsp;·&nbsp; Apply (or a flag run) prints the full state as a <code>/video-settings</code> line with 📋, ready to paste into a macro',
     run({ raw, parts }) {
       addMessage('user', escapeHtml(raw), raw);
       // With flags, change just those values and skip the panel (usable from a macro).
@@ -522,12 +639,14 @@ export const generationSettingsCommands = [
       // registered in `boxes` so Reset can re-sync them all — forgetting one is how a
       // stale tick survives a Reset.
       const boxes = [];
+      // An absent flag means on, except for automatic upscaling.
+      const isOn = key => (key === 'autoUpscale' ? work[key] === true : work[key] !== false);
       const mkCheckbox = (key, labelHtml, onToggle) => {
         const row = document.createElement('label');
         row.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300);cursor:pointer';
         const box = document.createElement('input');
         box.type = 'checkbox';
-        box.checked = work[key] !== false;
+        box.checked = isOn(key);
         box.style.cssText = 'width:15px;height:15px;accent-color:var(--neon-2);cursor:pointer';
         box.addEventListener('change', () => {
           work[key] = box.checked;
@@ -542,6 +661,7 @@ export const generationSettingsCommands = [
       };
 
       mkCheckbox('audio', 'Audio <span style="color:var(--g-700)">— off asks for a silent clip (soundscape &amp; music sent as N/A)</span>');
+      mkCheckbox('autoUpscale', 'Upscale automatically <span style="color:var(--g-700)">— replaces each new video with an upscaled one (<code>/video-upscale-settings</code>)</span>');
 
       const stepsRow = document.createElement('div');
       stepsRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--g-300);margin-top:4px';
@@ -637,7 +757,7 @@ export const generationSettingsCommands = [
       resetBtn.addEventListener('click', () => {
         Object.assign(work, DEFAULT_VIDEO_SETTINGS);
         lockSel = 'fps';
-        boxes.forEach(({ key, box }) => { box.checked = work[key] !== false; });
+        boxes.forEach(({ key, box }) => { box.checked = isOn(key); });
         // Defaults have an accelerator on, so the steps override follows it.
         Object.assign(stepsWork, accelSteps());
         refreshSteps();

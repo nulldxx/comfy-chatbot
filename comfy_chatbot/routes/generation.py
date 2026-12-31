@@ -9,7 +9,8 @@ from comfy_chatbot import generation_service
 from comfy_chatbot import image_store
 from comfy_chatbot.generation_pipeline import GenerationRequest
 from comfy_chatbot.generation_service import get_last_seed
-from comfy_chatbot.image_store import resolve_draw_image, resolve_input_image, resolve_mask
+from comfy_chatbot.image_store import (
+    resolve_draw_image, resolve_input_image, resolve_input_video, resolve_mask)
 from comfy_chatbot.routes import parsers
 from comfy_chatbot.routes.decorators import login_required, requires_output_storage
 from comfy_chatbot.services.errors import ApiError
@@ -224,6 +225,23 @@ def api_upscale():
     safe, image_path = parsers.require_image(data)
     generation = _rework_request(data, "upscaler", "", [], input_image=image_path,
                                  preserve_mtime_from=safe)
+    image_store.require_output_storage()
+    return _start(generation)
+
+
+@bp.route("/api/video-upscale", methods=["POST"])
+@login_required
+def api_video_upscale():
+    """Upscale a gallery video with a vid-upscaler workflow (/video-upscale).
+
+    Body: ``{video, workflow?, model?, short_side?, quality?, format?, min_fps?}``. The
+    result is a new video; the source is kept. See ADR/video-upscale.md.
+    """
+    data = request.get_json(force=True)
+    _, video_path = resolve_input_video(parsers.require_text(data, "video", "video is required"))
+    generation = _rework_request(data, "vid-upscaler", "", [], takes_denoise=False,
+                                 input_video=video_path,
+                                 upscale=parsers.parse_upscale_settings(data))
     image_store.require_output_storage()
     return _start(generation)
 
