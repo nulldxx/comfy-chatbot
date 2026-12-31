@@ -16,10 +16,22 @@
 <aside id="sidebar" class="collapsed">
   <div class="sidebar-top">
     <button id="sidebar-toggle" title="Expand sidebar" aria-label="Toggle sidebar">☰</button>
-    <button id="sidebar-new" title="New chat" aria-label="New chat">✚</button>
+    <button id="sidebar-find" class="sidebar-rail" title="Search chats" aria-label="Search chats">🔍</button>
+    <button class="sidebar-rail sidebar-new" data-kind="llm" title="New LLM chat" aria-label="New LLM chat">💬</button>
+    <button class="sidebar-rail sidebar-new" data-kind="image" title="New image chat" aria-label="New image chat">🖼️</button>
+    <input type="search" id="sidebar-search" placeholder="Search chats…" aria-label="Search chats" autocomplete="off">
   </div>
-  <div class="sidebar-list-label">Chats</div>
-  <div id="sidebar-list" class="sel-list"></div>
+  <div id="sidebar-list">
+    {% for kind, icon, label in [('llm', '💬', 'LLM chats'), ('image', '🖼️', 'Image chats')] %}
+    <section class="sidebar-section" data-kind="{{ kind }}">
+      <div class="sidebar-section-head">
+        <button class="sidebar-section-toggle" aria-expanded="true"><span class="sidebar-caret">▾</span> {{ icon }} {{ label }}</button>
+        <button class="sidebar-new" data-kind="{{ kind }}" title="New {{ label[:-1] }}" aria-label="New {{ label[:-1] }}">✚</button>
+      </div>
+      <div class="sel-list"></div>
+    </section>
+    {% endfor %}
+  </div>
 </aside>
 
 <div id="sidebar-backdrop"></div>
@@ -30,11 +42,23 @@
     <h1>⚡ ComfyUI Chat</h1>
     <div id="header-status"></div>
   </div>
+  <div id="llm-controls">
+    <select id="llm-model" title="The model that answers in this chat" aria-label="Model"></select>
+    <button id="llm-instructions" class="sel-btn" title="What the model should know or how it should behave throughout this chat">Instructions</button>
+  </div>
   <div class="header-right">
     <span class="build-version">{{ build_version }}</span>
     <a href="/logout" id="sign-out">Sign out</a>
   </div>
 </header>
+
+<div id="llm-instructions-panel" hidden>
+  <textarea id="llm-instructions-text" rows="5" placeholder="Instructions for the whole chat, e.g. Answer briefly, in British English."></textarea>
+  <div>
+    <button id="llm-instructions-save" class="sel-btn">Save</button>
+    <button id="llm-instructions-cancel" class="sel-btn">Cancel</button>
+  </div>
+</div>
 
 <div id="messages">
   <div class="message bot">
@@ -51,13 +75,15 @@
 
 <div id="bottom">
   <div id="slash-ac"></div>
+  <div id="attach-tray" hidden></div>
   <div id="input-row">
     <button id="attach-btn" title="Attach image">📎</button>
     <input type="file" id="file-input" accept="image/*,.json,.zip" style="display:none">
     <textarea id="prompt-input" placeholder="Describe the image you want to generate…" rows="1"></textarea>
     <button id="send-btn">Generate</button>
   </div>
-  <div class="hint">Enter to send &nbsp;·&nbsp; Shift+Enter for new line &nbsp;·&nbsp; Tap a message to re-edit &nbsp;·&nbsp; Type /lora to insert a LoRA</div>
+  <div class="hint image-only">Enter to send &nbsp;·&nbsp; Shift+Enter for new line &nbsp;·&nbsp; Tap a message to re-edit &nbsp;·&nbsp; Type /lora to insert a LoRA</div>
+  <div class="hint llm-only">Enter to send &nbsp;·&nbsp; Shift+Enter for new line &nbsp;·&nbsp; Drop, paste or 📎 pictures and videos &nbsp;·&nbsp; /help</div>
 </div>
 </div>
 

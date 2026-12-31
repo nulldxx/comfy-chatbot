@@ -1,0 +1,405 @@
+// An LLM chat: plain messages go to a Basalt model, with the pictures and videos attached to
+// them. See ADR/llm-chats.md.
+//
+// The server holds the conversation and saves it; this draws it. Leaving the chat stops
+// watching an answer but not the writing of it, and opening the chat again rejoins it.
+
+import { state } from './state.js';
+import { addMessage, inputEl, messagesEl, scrollBottom, sendBtn } from './dom.js';
+import { escapeHtml, isVideoUrl } from './utils.js';
+import { api, cancelJob, streamJob } from './api.js';
+import { addCodeCopyButtons, copyButton, renderMarkdown } from './markdown.js';
+
+const REJOIN_MS = 2000;
+const REJOIN_TRIES = 30;
+
+const trayEl = document.getElementById('attach-tray');
+const modelEl = document.getElementById('llm-model');
+const instructionsBtn = document.getElementById('llm-instructions');
+const instructionsPanel = document.getElementById('llm-instructions-panel');
+const instructionsText = document.getElementById('llm-instructions-text');
+
+export const isLlmChat = () => state.chatKind === 'llm';
+
+// The question being answered: {question, elements, reply, text, jobId, stream}, or null.
+// A handler whose turn is no longer this one belongs to a chat that has been left.
+let turn = null;
+// Attachments waiting to be sent: {kind, name, url, chip}, url null while uploading.
+let tray = [];
+// The server whose models are in the picker.
+let modelsFrom = null;
+let modelDefault = null;
+
+export const isAnswering = () => turn !== null;
+
+const error = message => addMessage('bot', `<span style="color:var(--danger)">⚠ ${escapeHtml(message)}</span>`);
+
+// ---------------------------------------------------------------------------
+// Opening and leaving
+// ---------------------------------------------------------------------------
+
+// Forget the chat on screen, whichever kind comes next. The server finishes its answer.
+export function leaveLlmChat() {
+  if (turn && turn.stream) turn.stream.close();
+  turn = null;
+  clearTray();
+  modelsFrom = null;
+  instructionsPanel.hidden = true;
+  sendBtn.disabled = false;
+}
+
+// Draw a saved chat. The caller has already reset everything with newChat('llm').
+export function showSavedLlmChat(data) {
+  const settings = data.settings || {};
+  state.llmChat = { system: data.system || '', model: settings.model || null };
+  state.currentServer = settings.server || null;
+  state.recordingName = data.recordingName;
+  modelsFrom = null;                    // so that the picker is drawn for this chat
+  messagesEl.innerHTML = '';
+  for (const message of data.messages || []) {
+    if (message.role === 'user') {
+      showQuestion(message);
+      if (message.content) state.history.unshift(message.content);
+    } else {
+      finishReply(showReply(), message.content, message.stopped);
+    }
+  }
+  if (data.active_turn) {
+    const { question, job_id: jobId } = data.active_turn;
+    turn = startTurn(question);
+    watch(turn, jobId);
+  }
+  scrollBottom();
+}
+
+// ---------------------------------------------------------------------------
+// Header: model and instructions
+// ---------------------------------------------------------------------------
+
+function settingsPayload() {
+  const server = state.currentServer;
+  return {
+    system: state.llmChat.system,
+    model: state.llmChat.model,
+    ...(server ? { server: server.address, server_os: server.os, server_name: server.name } : {}),
+  };
+}
+
+function saveLlmSettings() {
+  return api('/api/llm-chats/' + encodeURIComponent(state.recordingName), {
+    method: 'PATCH', json: settingsPayload(),
+  }).catch(err => {
+    // Not saved yet: its first question will carry them.
+    if (err.status !== 404) error(`Could not save the chat's settings: ${err.message}`);
+  });
+}
+
+function drawModels(models) {
+  const { model } = state.llmChat;
+  const names = models.filter(m => m !== modelDefault);
+  if (model && model !== modelDefault && !names.includes(model)) names.push(model);
+  modelEl.innerHTML = '';
+  const add = (value, label) => {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    modelEl.appendChild(option);
+  };
+  add('', modelDefault ? `${modelDefault} (default)` : 'Default model');
+  names.forEach(name => add(name, name));
+  modelEl.value = model && model !== modelDefault ? model : '';
+}
+
+// Called whenever the header is redrawn, which includes a change of server.
+export function syncLlmHeader() {
+  instructionsBtn.classList.toggle('active', !!state.llmChat.system);
+  sendBtn.textContent = turn ? 'Stop' : 'Send';
+  const address = state.currentServer ? state.currentServer.address : DEFAULT_SERVER;
+  if (address === modelsFrom) return;
+  const switched = modelsFrom !== null;
+  modelsFrom = address;
+  modelDefault = null;
+  drawModels([]);
+  if (switched) saveLlmSettings();
+  api(`/api/llm-models?${new URLSearchParams({ server: address })}`)
+    .then(data => {
+      if (!isLlmChat() || modelsFrom !== address) return;
+      modelDefault = data.chat_default;
+      drawModels(data.models);
+    })
+    .catch(err => { if (modelsFrom === address) modelEl.title = err.message; });
+}
+
+function toggleInstructions(open = instructionsPanel.hidden) {
+  instructionsPanel.hidden = !open;
+  if (!open) return;
+  instructionsText.value = state.llmChat.system;
+  instructionsText.focus();
+}
+
+modelEl.addEventListener('change', () => {
+  state.llmChat.model = modelEl.value || null;
+  saveLlmSettings();
+});
+instructionsBtn.addEventListener('click', () => toggleInstructions());
+document.getElementById('llm-instructions-cancel').addEventListener('click', () => toggleInstructions(false));
+document.getElementById('llm-instructions-save').addEventListener('click', () => {
+  state.llmChat.system = instructionsText.value.trim();
+  toggleInstructions(false);
+  syncLlmHeader();
+  saveLlmSettings();
+});
+
+// ---------------------------------------------------------------------------
+// Attachments
+// ---------------------------------------------------------------------------
+
+function mediaElement({ kind, url, name }) {
+  const el = document.createElement(kind === 'video' ? 'video' : 'img');
+  el.src = url;
+  el.title = name;
+  el.draggable = false;                 // or dropping it here would attach it again
+  if (kind === 'video') { el.controls = true; el.playsInline = true; el.preload = 'metadata'; }
+  return el;
+}
+
+function syncTray() {
+  trayEl.hidden = !tray.length;
+  sendBtn.disabled = !turn && tray.some(item => !item.url);
+}
+
+function clearTray() {
+  tray = [];
+  trayEl.innerHTML = '';
+  trayEl.hidden = true;
+}
+
+function addToTray(item) {
+  item.chip = document.createElement('div');
+  item.chip.className = 'attach-chip llm-media';
+  const remove = document.createElement('button');
+  remove.className = 'attach-remove';
+  remove.title = `Remove ${item.name}`;
+  remove.textContent = '✕';
+  remove.addEventListener('click', () => dropFromTray(item));
+  const label = document.createElement('span');
+  label.textContent = item.name;
+  item.chip.append(label, remove);
+  if (item.url) showInChip(item);
+  tray.push(item);
+  trayEl.appendChild(item.chip);
+  syncTray();
+}
+
+function showInChip(item) {
+  const media = mediaElement(item);
+  media.controls = false;
+  item.chip.insertBefore(media, item.chip.children[0]);
+}
+
+function dropFromTray(item) {
+  tray = tray.filter(other => other !== item);
+  item.chip.remove();
+  syncTray();
+}
+
+// What a dropped file is to an LLM, or null. Some systems give videos no MIME type.
+export function attachmentKind(file) {
+  const kind = (file.type || '').split('/')[0];
+  if (['image', 'video', 'audio'].includes(kind)) return kind;
+  if (isVideoUrl(file.name || '')) return 'video';
+  return null;
+}
+
+export function attachFiles(files) {
+  for (const file of files) {
+    const kind = attachmentKind(file);
+    if (kind === 'audio') {
+      error(`${file.name}: sound isn't supported yet, as the models can't hear it.`);
+      continue;
+    }
+    if (!kind) {
+      error(`${file.name}: only pictures and videos can be attached.`);
+      continue;
+    }
+    const item = { kind, name: file.name, url: null };
+    addToTray(item);
+    const body = new FormData();
+    body.append('file', file);
+    body.append('kind', kind);
+    api('/api/upload-reference', { method: 'POST', body })
+      .then(({ url }) => {
+        if (!tray.includes(item)) return;
+        item.url = url;
+        showInChip(item);
+        syncTray();
+      })
+      .catch(err => {
+        if (!tray.includes(item)) return;
+        dropFromTray(item);
+        error(`Could not attach ${file.name}: ${err.message}`);
+      });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+// ---------------------------------------------------------------------------
+
+function showQuestion({ content, attachments = [] }) {
+  const bubble = addMessage('user', `<div class="llm-question">${escapeHtml(content)}</div>`, content);
+  bubble.parentElement.classList.add('llm-turn');
+  attachments.forEach(item => {
+    const wrap = document.createElement('div');
+    wrap.className = 'llm-media';
+    wrap.appendChild(mediaElement(item));
+    bubble.appendChild(wrap);
+  });
+  return bubble;
+}
+
+// An empty reply: {bubble, status, body}.
+function showReply() {
+  const bubble = addMessage('bot', '');
+  bubble.parentElement.classList.add('llm-turn');
+  const status = document.createElement('div');
+  status.className = 'status-text';
+  const body = document.createElement('div');
+  body.className = 'llm-md';
+  bubble.append(status, body);
+  return { bubble, status, body };
+}
+
+function finishReply({ bubble, status, body }, text, stopped) {
+  status.remove();
+  renderMarkdown(body, text);
+  addCodeCopyButtons(body);
+  if (stopped) {
+    const note = document.createElement('div');
+    note.className = 'status-text';
+    note.textContent = 'Stopped';
+    bubble.appendChild(note);
+  }
+  bubble.appendChild(copyButton(text, 'Copy this reply'));
+}
+
+// Follow the end of the chat, unless the user has scrolled up to read.
+function following(draw) {
+  const atEnd = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
+  draw();
+  if (atEnd) messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: 'instant' });
+}
+
+// ---------------------------------------------------------------------------
+// A turn
+// ---------------------------------------------------------------------------
+
+function startTurn(question) {
+  const t = { question, asked: showQuestion(question), reply: showReply(), text: '', jobId: null, stream: null };
+  t.reply.status.textContent = 'Asking…';
+  return t;
+}
+
+function endTurn() {
+  turn = null;
+  syncLlmHeader();
+  syncTray();
+}
+
+// Nothing was saved, so put the question back to be sent again.
+function takeBack(t, message) {
+  if (t !== turn) return;
+  t.asked.parentElement.remove();
+  t.reply.bubble.parentElement.remove();
+  inputEl.value = [t.question.content, inputEl.value].filter(Boolean).join('\n');
+  (t.question.attachments || []).forEach(item => addToTray({ ...item }));
+  endTurn();
+  if (message) error(message);
+}
+
+export function sendLlmMessage() {
+  const text = inputEl.value.trim();
+  if (turn || sendBtn.disabled || (!text && !tray.length)) return Promise.resolve();
+  const question = {
+    role: 'user',
+    content: text,
+    ...(tray.length ? { attachments: tray.map(({ kind, url, name }) => ({ kind, url, name })) } : {}),
+  };
+  inputEl.value = '';
+  inputEl.style.height = 'auto';
+  if (text && state.history[0] !== text) state.history.unshift(text);
+  clearTray();
+  const t = turn = startTurn(question);
+  syncLlmHeader();
+  return api(`/api/llm-chats/${encodeURIComponent(state.recordingName)}/turn`, {
+    json: { text, attachments: question.attachments || [], ...settingsPayload() },
+    fallback: 'Could not ask the LLM',
+  }).then(({ job_id: jobId }) => {
+    if (t.stopped) cancelJob(jobId);
+    document.dispatchEvent(new CustomEvent('chats-changed'));
+    if (t === turn) watch(t, jobId);
+  }, err => takeBack(t, err.message));
+}
+
+export function stopLlmTurn() {
+  if (!turn || turn.stopped) return;
+  turn.stopped = true;
+  turn.reply.status.textContent = 'Stopping…';
+  if (turn.jobId) cancelJob(turn.jobId);
+}
+
+function watch(t, jobId) {
+  t.jobId = jobId;
+  const { status, body } = t.reply;
+  let drawing = false;
+  const draw = () => {
+    if (drawing) return;
+    drawing = true;
+    requestAnimationFrame(() => {
+      drawing = false;
+      if (t === turn) following(() => renderMarkdown(body, t.text));
+    });
+  };
+  t.stream = streamJob(jobId, {
+    progress: msg => { if (!t.stopped) status.textContent = msg.message; },
+    delta: msg => { t.text += msg.text; draw(); },
+    reset: () => { t.text = ''; draw(); },
+    done: msg => {
+      if (t !== turn) return;
+      if (msg.name) state.recordingName = msg.name;
+      following(() => finishReply(t.reply, msg.text, msg.stopped));
+      endTurn();
+      document.dispatchEvent(new CustomEvent('chats-changed'));
+    },
+    cancelled: () => takeBack(t),
+    error: msg => takeBack(t, msg.message || 'The LLM failed'),
+    lost: () => rejoin(t, REJOIN_TRIES),
+  });
+  syncLlmHeader();
+}
+
+// The connection dropped, but the answer goes on being written. Load the chat again: it
+// has the answer, or the job to watch.
+function rejoin(t, tries) {
+  if (t !== turn) return;
+  t.reply.status.textContent = 'Reconnecting…';
+  setTimeout(() => {
+    if (t !== turn) return;
+    api('/api/chats/' + encodeURIComponent(state.recordingName)).then(data => {
+      if (t !== turn) return;
+      const last = (data.messages || []).at(-1);
+      if (data.active_turn) {
+        t.text = '';
+        watch(t, data.active_turn.job_id);
+      } else if (last && last.role === 'assistant' && data.messages.at(-2).content === t.question.content) {
+        finishReply(t.reply, last.content, last.stopped);
+        endTurn();
+      } else {
+        takeBack(t, 'The connection was lost and no answer was saved.');
+      }
+    }).catch(err => {
+      if (tries > 1 && err.status !== 404) rejoin(t, tries - 1);
+      else takeBack(t, 'Lost the connection. If the answer was finished, it is in the chat list.');
+    });
+  }, REJOIN_MS);
+}

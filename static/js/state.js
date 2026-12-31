@@ -321,9 +321,11 @@ export const state = {
   // normalizeCharacterSheet in utils.js). null = never opened in this chat. Chat content,
   // like videoStory: saved with the session, reset by newChat, not a setting.
   characterSheet:              null,
-  // The open /llm-chat conversation: { system, messages } (null = none; plain messages
-  // generate). messages are OpenAI-style turns, sent to the model and appended to exactly
-  // as the server returns them. Chat content, like videoStory.
+  // What the open chat is: 'image' (prompts generate) or 'llm' (messages go to an LLM).
+  // Set only by newChat; see llm_chat.js.
+  chatKind:                    'image',
+  // An LLM chat's { system, model }; model null = the server's default. null in an image
+  // chat. The server keeps the messages.
   llmChat:                     null,
 
   // Session image tracking

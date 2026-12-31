@@ -166,6 +166,18 @@ class TurnTests(_Fixture):
         self.finish(job)
         self.assertIsNone(self.client.get("/api/chats/greeting-ann").get_json()["active_turn"])
 
+    def test_a_new_chat_is_listed_while_its_first_answer_is_written(self):
+        started, release = self.hold()
+        job = self.ask(text="one", system="S", wait=False)
+        started.wait(5)
+        self.assertEqual([r["name"] for r in self.client.get("/api/chats").get_json()], [NAME])
+        loaded = self.client.get(f"/api/chats/{NAME}").get_json()
+        self.assertEqual((loaded["system"], loaded["messages"], loaded["active_turn"]["question"]["content"]),
+                         ("S", [], "one"))
+        release.set()
+        self.finish(job)
+        self.assertEqual([r["name"] for r in self.client.get("/api/chats").get_json()], ["greeting-ann"])
+
     def test_renamed_while_being_answered(self):
         self.ask(text="one")
         started, release = self.hold()

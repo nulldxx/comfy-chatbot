@@ -7,15 +7,19 @@ import { notifyCharacterSheetChanged } from './charsheet.js';
 import { escapeHtml, expandAliases } from './utils.js';
 import { messagesEl, addMessage, sendBtn } from './dom.js';
 import { closeEditStage } from './edit_stage.js';
+import { leaveLlmChat } from './llm_chat.js';
 import { setDefaultMacro } from './commands/default_macro.js';
 
 export function makeCommandHandler(deps) {
-  // Reset all per-tab state and start recording into a fresh temporary chat.
-  // This is the logic behind the sidebar's "new chat" button (sidebar.js calls
+  // Reset all per-tab state and start recording into a fresh temporary chat, of kind
+  // 'image' or 'llm'. This is the logic behind the sidebar's "new chat" button (sidebar.js calls
   // deps.newChat()); it used to also back the removed /chat-new slash command.
   // Defined inside makeCommandHandler so it closes over the `deps` param.
-  function newChat() {
+  function newChat(kind = 'image') {
     closeEditStage();
+    leaveLlmChat();
+    state.chatKind = kind;
+    state.pendingConfirm = null;
     state.history.length = 0;
     state.historyIdx = -1;
     state.savedDraft = '';
@@ -27,7 +31,7 @@ export function makeCommandHandler(deps) {
     state.videoStory = null;
     document.dispatchEvent(new CustomEvent('video-story-changed'));
     state.characterSheet = null;
-    state.llmChat = null;
+    state.llmChat = kind === 'llm' ? { system: '', model: null } : null;
     notifyCharacterSheetChanged();
     state.fauxFullscreenEls.clear();
     document.body.style.overflow = '';
@@ -47,7 +51,9 @@ export function makeCommandHandler(deps) {
     state.recordingName = deps.newTempSessionName();
     messagesEl.innerHTML = '';
     deps.updateHeaderStatus();
-    addMessage('bot', 'New chat started. Describe the image you\'d like to generate.');
+    addMessage('bot', kind === 'llm'
+      ? 'New LLM chat. Ask anything, and drop in pictures or videos to talk about them. <code>/help</code> says more.'
+      : 'New chat started. Describe the image you\'d like to generate.');
     document.dispatchEvent(new CustomEvent('chats-changed'));
   }
 
@@ -90,13 +96,20 @@ export function makeCommandHandler(deps) {
     })();
   }
 
-  function handleSlashCommand(raw) {
+  // An LLM chat runs only the commands marked for it, unless `anyChat` is set.
+  function handleSlashCommand(raw, { anyChat = false } = {}) {
     const parts = raw.trim().split(/\s+/);
     const cmd   = parts[0].toLowerCase();
     const command = registry.get(cmd);
     if (!command) {
       addMessage('user', escapeHtml(raw), raw);
       addMessage('bot', `Unknown command <code>${escapeHtml(cmd)}</code> — type <code>/help</code> for available commands.`);
+      return;
+    }
+    const inLlmChat = state.chatKind === 'llm';
+    if (inLlmChat && !command.llmChat && !anyChat) {
+      addMessage('user', escapeHtml(raw), raw);
+      addMessage('bot', `<code>${escapeHtml(cmd)}</code> only works in an image chat. <code>/help</code> lists what works here.`);
       return;
     }
 
@@ -113,7 +126,7 @@ export function makeCommandHandler(deps) {
     return command.run({
       raw, parts, cmd, deps, gridRunners, runDefaultMacroOnImage,
       dispatch: handleSlashCommand,
-      commands: registry.list,
+      commands: inLlmChat ? registry.list.filter(c => c.llmChat) : registry.list,
     });
   }
 

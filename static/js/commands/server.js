@@ -175,6 +175,10 @@ export const serverCommands = [
     args: '',
     help: 'health of every configured server — whether ComfyUI is running, and whether ComfyTray is there to start/stop it remotely',
     notes: 'ComfyUI is probed directly, so its state is reported for every server &nbsp;·&nbsp; <strong>ComfyTray</strong> (<code>COMFY_TRAY_PORT</code>, default <code>8765</code>, same host as ComfyUI) is what supplies the ▶/■ buttons; a server without one reads <em>unmanaged</em> and can only be reported on &nbsp;·&nbsp; starting is asynchronous — the panel keeps polling until ComfyUI actually answers &nbsp;·&nbsp; each row can also make its server the active one, like <code>/server</code> &nbsp;·&nbsp; <strong>Auto-purge GPU memory</strong> (on by default) frees that server\'s GPU memory once it has been idle for <code>AUTO_PURGE_SECONDS</code> after a generation; untick it to keep models loaded',
+    llmChat: {
+      help: 'see whether Basalt, the LLM server, is running on each server, and start or stop it',
+      notes: 'Basalt starts by itself when you ask something &nbsp;·&nbsp; it takes turns with ComfyUI for the GPU, so it is refused while images or videos are being made &nbsp;·&nbsp; <em>Use this server</em> moves this chat to another server',
+    },
     run({ raw, deps }) {
       addMessage('user', escapeHtml(raw), raw);
       const bubble = addMessage('bot', '<div class="status-text">Probing servers…</div>');

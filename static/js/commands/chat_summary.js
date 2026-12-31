@@ -150,14 +150,6 @@ export function showChatSummary() {
       : `${state.sequenceLlm ? `<code>${escapeHtml(state.sequenceLlm)}</code>` : 'Basalt\'s default model'} <span style="color:var(--g-700)">— for /llm and sequence &amp; story prompts</span>`,
   });
 
-  if (state.llmChat) {
-    rows.push({
-      label: 'LLM chat',
-      value: `<span style="color:var(--neon)">open</span> · ${state.llmChat.messages.length} messages · system prompt: ${
-        state.llmChat.system ? `<code>${escapeHtml(state.llmChat.system)}</code>` : 'none'}`,
-    });
-  }
-
   if (state.sequenceReplacements.length) {
     const list = state.sequenceReplacements
       .map(([f, t]) => `<code>${escapeHtml(f)}</code> → <code>${escapeHtml(t)}</code>`)

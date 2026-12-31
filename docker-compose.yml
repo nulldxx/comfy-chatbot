@@ -58,6 +58,8 @@ services:
       - BASALT_PORT=8080
       # The model used unless a chat picks another: a name, or the start of one.
       - BASALT_DEFAULT_MODEL=qwen4-unbound
+      # The same for LLM chats (the 💬 section of the sidebar).
+      - BASALT_CHAT_MODEL=qwen4-unbound
 
       # Path inside the container where workflow templates live
       - COMFY_WORKFLOW_DIR=/app/workflows

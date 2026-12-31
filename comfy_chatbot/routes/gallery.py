@@ -11,6 +11,7 @@ from comfy_chatbot import seed_store
 from comfy_chatbot.generation_service import (
     active_llm_turn,
     drop_llm_turn,
+    new_llm_chats,
     rename_and_retarget_session,
 )
 from comfy_chatbot.image_store import select_images
@@ -145,7 +146,13 @@ def media_metadata_response(path, seed):
 @requires_output_storage
 def api_chats_list():
     """Every saved chat, newest first; with ``?q=``, those containing all its words."""
-    return jsonify(list_sessions(request.args.get("q", "")))
+    query = request.args.get("q", "")
+    chats = list_sessions(query)
+    if not query.strip():
+        known = {chat["name"] for chat in chats}
+        chats = [{"name": name, "kind": "llm", "saved_at": "", "image_count": 0,
+                  "message_count": 1} for name in new_llm_chats() if name not in known] + chats
+    return jsonify(chats)
 
 
 @bp.route("/api/chats", methods=["POST"])
@@ -205,7 +212,9 @@ def api_chat_load(name):
     try:
         data = load_session(safe)
     except FileNotFoundError:
-        return jsonify({"error": "Chat not found"}), 404
+        data = new_llm_chats().get(safe)
+        if data is None:
+            return jsonify({"error": "Chat not found"}), 404
     except Exception as e:
         return jsonify({"error": f"Could not read chat: {e}"}), 500
     if data.get("kind") == "llm":

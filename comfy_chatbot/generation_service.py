@@ -473,6 +473,17 @@ def _active_turn_locked(name):
                  and job["status"] not in TERMINAL_STATUSES), (None, None))
 
 
+def new_llm_chats():
+    """Documents, without messages, of the LLM chats whose first question is being
+    answered. They have no file until it is."""
+    with jobs_lock:
+        fields = [{"kind": "llm", "recordingName": job["recording_name"], "messages": [],
+                   **job["new_chat"]} for job in jobs.values()
+                  if job.get("new_chat") and job["recording_name"]
+                  and job["status"] not in TERMINAL_STATUSES]
+    return {doc["recordingName"]: doc for doc in fields}
+
+
 def active_llm_turn(name):
     """{job_id, question} of the turn being answered in an LLM chat, or None."""
     with jobs_lock:
@@ -578,7 +589,8 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
         messages = [*(saved["messages"] if saved else []), question]
         return start_background_job(
             turn, kind="text", summary=_build_summary(None, question["content"], "text"),
-            recording_name=name, question=question)
+            recording_name=name, question=question,
+            new_chat=None if saved else {"system": system, "settings": settings})
 
 
 def _upscale_request(auto, url, server_address, server_os):

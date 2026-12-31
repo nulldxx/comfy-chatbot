@@ -10,6 +10,7 @@ const templateGlobals = Object.fromEntries(
 );
 
 export default [
+  { ignores: ['static/js/vendor/'] },
   js.configs.recommended,
   {
     languageOptions: { ecmaVersion: 2024, sourceType: 'module' },

@@ -1,9 +1,10 @@
 // ---------------------------------------------------------------------------
 // Expandable vertical chat sidebar (ChatGPT-style).
 //
-// Collapsed by default: a narrow icon rail with a toggle and a "new chat"
-// button. Expanded: a 260px panel listing saved chats (GET /api/chats), each
-// row switching into a chat (restoreSession) with per-row rename/delete.
+// Collapsed by default: a narrow icon rail with a toggle, search and a "new chat"
+// button for each kind. Expanded: a 260px panel listing saved chats (GET /api/chats),
+// LLM chats above image chats in sections that fold away, each row switching into a
+// chat (restoreSession) with per-row rename/delete. The search box filters both.
 //
 // This is a presentation surface over existing logic — it reuses newChat(),
 // restoreSession(), and the /api/chats REST endpoints rather than duplicating
@@ -18,10 +19,11 @@ export function initSidebar(deps) {
 
   const sidebar    = document.getElementById('sidebar');
   const toggleBtn  = document.getElementById('sidebar-toggle');
-  const newBtn     = document.getElementById('sidebar-new');
+  const findBtn    = document.getElementById('sidebar-find');
+  const searchEl   = document.getElementById('sidebar-search');
   const listEl     = document.getElementById('sidebar-list');
   const backdropEl = document.getElementById('sidebar-backdrop');
-  if (!sidebar || !toggleBtn || !newBtn || !listEl) return;
+  if (!sidebar || !toggleBtn || !searchEl || !listEl) return;
 
   const isMobile = () => window.matchMedia('(max-width: 600px)').matches;
 
@@ -47,32 +49,91 @@ export function initSidebar(deps) {
 
   toggleBtn.addEventListener('click', () => setCollapsed(isExpanded()));
 
-  newBtn.addEventListener('click', () => {
-    newChat();
+  sidebar.querySelectorAll('.sidebar-new').forEach(btn => btn.addEventListener('click', () => {
+    newChat(btn.dataset.kind);
     // newChat resets state synchronously; refresh so the new temp chat shows.
     refreshChatList();
     if (isMobile()) setCollapsed(true);
+  }));
+
+  // --- Search --------------------------------------------------------------
+
+  let searchTimer = null;
+  const query = () => searchEl.value.trim();
+
+  findBtn.addEventListener('click', () => { setCollapsed(false); searchEl.focus(); });
+  searchEl.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(refreshChatList, 200);
   });
+  searchEl.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !searchEl.value) return;
+    e.preventDefault();
+    searchEl.value = '';
+    refreshChatList();
+  });
+
+  // --- Sections ------------------------------------------------------------
+
+  // Folding is remembered per browser. A search opens both without changing that.
+  const sections = [...listEl.querySelectorAll('.sidebar-section')].map(el => {
+    const { kind } = el.dataset;
+    const section = { kind, el, rows: el.querySelector('.sel-list'), open: true };
+    try { section.open = localStorage.getItem(`sidebar-section-${kind}`) !== '0'; } catch (e) {}
+    section.toggle = el.querySelector('.sidebar-section-toggle');
+    section.toggle.addEventListener('click', () => {
+      if (query()) return;
+      section.open = !section.open;
+      try { localStorage.setItem(`sidebar-section-${kind}`, section.open ? '1' : '0'); } catch (e) {}
+      showFolding(section);
+    });
+    showFolding(section);
+    return section;
+  });
+
+  function showFolding(section) {
+    const open = section.open || !!query();
+    section.el.classList.toggle('folded', !open);
+    section.toggle.setAttribute('aria-expanded', String(open));
+  }
 
   if (backdropEl) backdropEl.addEventListener('click', () => setCollapsed(true));
 
   // --- Chat list -----------------------------------------------------------
 
-  function renderEmpty() {
-    listEl.innerHTML = '<div class="sidebar-empty">No saved chats yet.</div>';
+  let lastRequest = 0;       // an answer to an older search must not replace a newer one
+
+  function renderNote(section, text, colour) {
+    section.rows.innerHTML = '';
+    const note = document.createElement('div');
+    note.className = 'sidebar-empty';
+    note.textContent = text;
+    if (colour) note.style.color = colour;
+    section.rows.appendChild(note);
   }
 
   function refreshChatList() {
     if (!isExpanded()) return; // no point fetching while collapsed/hidden
-    api('/api/chats')
+    const wanted = query();
+    const request = ++lastRequest;
+    api('/api/chats' + (wanted ? `?${new URLSearchParams({ q: wanted })}` : ''))
       .then(sessions => {
-        if (!Array.isArray(sessions) || !sessions.length) { renderEmpty(); return; }
+        if (request !== lastRequest) return;
         const current = getRecordingName();
-        listEl.innerHTML = '';
-        sessions.forEach(s => listEl.appendChild(buildRow(s, current)));
+        for (const section of sections) {
+          showFolding(section);
+          const chats = sessions.filter(s => s.kind === section.kind);
+          if (!chats.length) {
+            renderNote(section, wanted ? 'No matches.' : 'No saved chats yet.');
+            continue;
+          }
+          section.rows.innerHTML = '';
+          chats.forEach(s => section.rows.appendChild(buildRow(s, current)));
+        }
       })
       .catch(() => {
-        listEl.innerHTML = '<div class="sidebar-empty" style="color:var(--danger)">Failed to load chats.</div>';
+        if (request !== lastRequest) return;
+        sections.forEach(section => renderNote(section, 'Failed to load chats.', 'var(--danger)'));
       });
   }
 
@@ -85,8 +146,11 @@ export function initSidebar(deps) {
     const btn = document.createElement('button');
     btn.className = 'sel-btn' + (s.name === current ? ' current' : '');
     btn.dataset.name = s.name;
-    btn.innerHTML = `<span>${escapeHtml(s.name)}</span>
-      <span style="color:var(--g-700);font-size:0.8em">${s.image_count} image(s)${date ? ' · ' + date : ''}</span>`;
+    const llm = s.kind === 'llm';
+    const count = llm ? `${s.message_count} message(s)` : `${s.image_count} image(s)`;
+    btn.innerHTML = `<span>${llm ? '💬' : '🖼️'} ${escapeHtml(s.name)}</span>
+      <span style="color:var(--g-700);font-size:0.8em">${count}${date ? ' · ' + date : ''}</span>
+      ${s.snippet ? `<span class="sidebar-snippet">${escapeHtml(s.snippet)}</span>` : ''}`;
     btn.addEventListener('click', () => switchTo(s.name));
 
     const renameBtn = document.createElement('button');
@@ -104,7 +168,7 @@ export function initSidebar(deps) {
     delBtn.innerHTML = '🗑';
     delBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      deleteChat(row, s.name);
+      deleteChat(row, s);
     });
 
     row.appendChild(btn);
@@ -120,14 +184,14 @@ export function initSidebar(deps) {
         refreshChatList();
         if (isMobile()) setCollapsed(true);
       })
-      .catch(() => {});
+      .catch(refreshChatList);      // renamed or deleted since it was listed
   }
 
   // Delete is two-step: the row turns into a confirm strip quoting how many
   // media files go with the chat. Deleting a chat now unlinks the images and
   // videos it generated (server side, skipping any another chat still lists),
   // which is not something one stray click should be able to do.
-  function deleteChat(row, name) {
+  function deleteChat(row, { name, kind }) {
     if (row.querySelector('.sidebar-confirm-label')) return;
 
     const label = document.createElement('div');
@@ -173,9 +237,8 @@ export function initSidebar(deps) {
         .then(() => {
           // The open chat's images are now gone; leaving it on screen would just
           // show a wall of broken media.
-          if (name === getRecordingName()) newChat();
+          if (name === getRecordingName()) newChat(kind);
           row.remove();
-          if (!listEl.querySelector('.sel-row')) renderEmpty();
           document.dispatchEvent(new CustomEvent('chats-changed'));
         })
         .catch(() => { cancel(); });

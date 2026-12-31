@@ -709,7 +709,7 @@ table on each side. See `ADR/workflow-kind-table.md`.
 
 ### Local LLMs (Basalt: `basalt.py`, `gpu_engine.py`)
 
-`/llm`, `/llm-chat` and the non-Grok side of `/sequence`, `/video-sequence` and `/video-story`
+`/llm`, LLM chats and the non-Grok side of `/sequence`, `/video-sequence` and `/video-story`
 ask Basalt, an OpenAI-style LLM server on the ComfyUI host (`BASALT_PORT`, 8080). See
 `ADR/basalt-llm.md` and `ADR/engines-side-by-side.md`.
 
@@ -739,18 +739,25 @@ ask Basalt, an OpenAI-style LLM server on the ComfyUI host (`BASALT_PORT`, 8080)
 - Saved with the chat as `{role: 'bot', images: [], text, llm: true}`, from
   `bubble.dataset.llmReply`.
 
-### LLM conversations (`/llm-chat`, `/quit`)
+### LLM chats (`llm_chats.py`, `llm_chat.js`)
 
-`/llm-chat [system prompt]` opens a conversation: plain messages go to the LLM, with
-everything said so far, until `/quit`. See `ADR/llm-chat.md`.
+The sidebar's 💬 section. Messages go to a Basalt model, with pictures and videos attached.
+See `ADR/llm-chats.md`.
 
-- `state.llmChat = {system, messages}` holds it, as OpenAI-style turns. It is chat content,
-  like `videoStory`: saved with the session, reset by `newChat`, not a setting.
-- `POST /api/llm-chat` is stateless: each turn posts the whole conversation. The `done`
-  event's `messages` are what the turn added, and the client appends them **uninterpreted**.
-  Tools belong in a loop in `_start_llm_job` (`generation_service.py`), returning the
-  calls and results there too.
-- A failed or cancelled turn is not added. Macro steps still generate images.
+- `state.chatKind` is `image` or `llm`, set by `newChat(kind)` and `restoreSession`. Code that
+  runs for both kinds asks `isLlmChat()`.
+- **The server is the only writer**: `doRecordSave` does nothing here. A turn is a background
+  job that saves question and answer together at the end. The document is
+  `{kind: "llm", system, settings: {server, model}, messages}` in `sessions/`.
+- A chat has no file until its first answer; `new_llm_chats()` stands in for it.
+- A turn's events are `delta`, `reset` (start the text again), `done` (`stopped`, `name`),
+  `error` and `cancelled`. `leaveLlmChat` stops watching without cancelling.
+- **A command works here only with `llmChat: { help, notes? }`** in its registry entry. *Sign
+  out* passes `anyChat`.
+- The default model is `BASALT_CHAT_MODEL`, `chat_default` in `GET /api/llm-models`.
+- Draw model text only through `renderMarkdown` (`markdown.js`), which sanitises it. The
+  libraries are in `static/js/vendor/`; don't edit them.
+- Sound isn't supported yet: `attachFiles` and `parse_attachments` refuse it.
 
 ### Choosing the LLM (bare `/llm`)
 

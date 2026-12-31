@@ -1,0 +1,138 @@
+import { installFakeDom } from './helpers/fake_dom.js';
+import { jest } from '@jest/globals';
+
+installFakeDom();
+globalThis.requestAnimationFrame = fn => fn();
+globalThis.FormData = class { append() {} };
+const { state } = await import('../../static/js/state.js');
+const { inputEl, messagesEl, sendBtn } = await import('../../static/js/dom.js');
+// The real one needs a real DOM.
+(await import('../../static/js/vendor/purify.js')).default.sanitize = html => html;
+const chat = await import('../../static/js/llm_chat.js');
+
+messagesEl.scrollTo = () => {};
+const reply = (body, status = 200) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+const bubbles = () => messagesEl.children.map(m => m.children[1]);
+const trayEl = globalThis.document.getElementById('attach-tray');
+let streams, turnReply;
+
+beforeEach(() => {
+  streams = [];
+  turnReply = reply({ job_id: 'j1' });
+  globalThis.EventSource = class {
+    constructor(url) { this.url = url; this.close = jest.fn(); streams.push(this); }
+    say(msg) { this.onmessage({ data: JSON.stringify(msg) }); }
+  };
+  globalThis.fetch = jest.fn(async url => {
+    if (url.endsWith('/turn')) return turnReply;
+    if (url === '/api/upload-reference') return reply({ url: '/references-file/a.png' });
+    if (url.startsWith('/api/llm-models')) return reply({ models: ['g', 'q'], chat_default: 'q' });
+    return reply({ ok: true });
+  });
+  chat.leaveLlmChat();
+  messagesEl.innerHTML = '';
+  Object.assign(state, {
+    chatKind: 'llm', llmChat: { system: 'S', model: 'g' }, recordingName: 'temp-1', currentServer: null, history: [],
+  });
+  inputEl.value = '';
+});
+afterAll(() => { chat.leaveLlmChat(); state.chatKind = 'image'; });
+
+const sent = suffix => globalThis.fetch.mock.calls.filter(([url]) => url.endsWith(suffix))
+  .map(([, init]) => init.body && JSON.parse(init.body));
+
+async function ask(text) {
+  inputEl.value = text;
+  await chat.sendLlmMessage();
+}
+
+test('a turn sends the question and settings, then takes the chat\'s new name', async () => {
+  await ask('# hello');
+  expect(sent('/temp-1/turn')).toEqual([{ text: '# hello', attachments: [], system: 'S', model: 'g' }]);
+  expect(sendBtn.textContent).toBe('Stop');
+  streams[0].say({ type: 'delta', text: 'Hi' });
+  streams[0].say({ type: 'done', text: 'Hi Ann', stopped: false, name: 'greeting' });
+  expect(state.recordingName).toBe('greeting');
+  expect(sendBtn.textContent).toBe('Send');
+  expect(chat.isAnswering()).toBe(false);
+  expect(bubbles()).toHaveLength(2);
+});
+
+test('a failed question goes back in the box, ahead of what was typed since', async () => {
+  await ask('one');
+  inputEl.value = 'two';
+  streams[0].say({ type: 'error', message: 'ComfyUI is busy' });
+  expect(inputEl.value).toBe('one\ntwo');
+  expect(bubbles()).toHaveLength(1);
+  expect(bubbles()[0].innerHTML).toContain('ComfyUI is busy');
+
+  turnReply = reply({ error: 'still being answered' }, 409);
+  await ask('three');
+  expect(inputEl.value).toBe('three');
+  expect(chat.isAnswering()).toBe(false);
+});
+
+test('Stop cancels the job, even one that has not started yet', async () => {
+  inputEl.value = 'one';
+  const asked = chat.sendLlmMessage();
+  chat.stopLlmTurn();
+  await asked;
+  expect(sent('/api/cancel/j1')).toHaveLength(1);
+});
+
+test('leaving stops watching without cancelling, and late events are ignored', async () => {
+  await ask('one');
+  chat.leaveLlmChat();
+  expect(streams[0].close).toHaveBeenCalled();
+  expect(sent('/api/cancel/j1')).toHaveLength(0);
+  expect(chat.isAnswering()).toBe(false);
+});
+
+test('opening a chat shows its messages and rejoins an answer', () => {
+  chat.showSavedLlmChat({
+    recordingName: 'saved', system: 'P', settings: { model: null, server: { address: 'b:1', name: 'B', os: 'unix' } },
+    messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }],
+    active_turn: { job_id: 'j9', question: { role: 'user', content: 'c' } },
+  });
+  expect(state.llmChat).toEqual({ system: 'P', model: null });
+  expect(state.currentServer.address).toBe('b:1');
+  expect(bubbles()).toHaveLength(4);
+  expect(streams[0].url).toBe('/api/progress/j9');
+  expect(sent('/saved')).toHaveLength(0);            // opening it changes nothing
+});
+
+test('attachments: uploaded, sent with the question, returned if it fails', async () => {
+  chat.attachFiles([{ name: 'a.png', type: 'image/png' }]);
+  expect(sendBtn.disabled).toBe(true);
+  await settle();
+  expect(sendBtn.disabled).toBe(false);
+  await ask('');
+  const file = { kind: 'image', url: '/references-file/a.png', name: 'a.png' };
+  expect(sent('/temp-1/turn')[0].attachments).toEqual([file]);
+  expect(trayEl.hidden).toBe(true);
+  streams[0].say({ type: 'error', message: 'x' });
+  expect(trayEl.hidden).toBe(false);
+  await ask('again');
+  expect(sent('/temp-1/turn')[1].attachments).toEqual([file]);
+});
+
+test('sound and other files are refused', () => {
+  const kinds = [['a.mp3', 'audio/mpeg'], ['a.webm', ''], ['a.pdf', 'application/pdf'], ['a.png', 'image/png']]
+    .map(([name, type]) => chat.attachmentKind({ name, type }));
+  expect(kinds).toEqual(['audio', 'video', null, 'image']);
+  chat.attachFiles([{ name: 'a.mp3', type: 'audio/mpeg' }]);
+  expect(bubbles()[0].innerHTML).toContain('sound isn\'t supported yet');
+  expect(globalThis.fetch).not.toHaveBeenCalled();
+});
+
+test('the settings are saved when the server changes, but not when the picker is first drawn', async () => {
+  chat.syncLlmHeader();
+  await settle();
+  expect(sent('/api/llm-chats/temp-1')).toHaveLength(0);
+  state.currentServer = { address: 'b:1', name: 'B', os: 'unix' };
+  chat.syncLlmHeader();
+  await settle();
+  expect(sent('/api/llm-chats/temp-1')).toEqual([
+    { system: 'S', model: 'g', server: 'b:1', server_os: 'unix', server_name: 'B' }]);
+});

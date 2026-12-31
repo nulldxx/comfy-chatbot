@@ -40,5 +40,5 @@ A bare `/llm` picks the model: see `ADR/llm-picker.md`.
 
 ## Not covered
 
-Several images at once, memory of earlier questions (see `/llm-chat`, `ADR/llm-chat.md`), streaming the answer, showing the thinking
+Several images at once, memory of earlier questions (see LLM chats, `ADR/llm-chats.md`), streaming the answer, showing the thinking
 output, rendered Markdown, and listing in `/jobs`.

@@ -1,5 +1,7 @@
 # ADR: `/llm-chat`, a conversation with the local LLM
 
+> **Superseded by `ADR/llm-chats.md`**: LLM chats are their own type, and `/llm-chat` is gone.
+>
 > The conversation now goes to Basalt rather than a ComfyUI node: see `ADR/basalt-llm.md`. The
 > client-held conversation, the stateless server and `/quit` still hold.
 

@@ -3,7 +3,9 @@ import { state } from './state.js';
 import { inputEl, slashAcEl } from './dom.js';
 import { registry } from './commands/index.js';
 
-export const SLASH_COMMANDS = registry.list.map(c => ({ cmd: c.name, desc: c.summary, args: c.args }));
+export const SLASH_COMMANDS = registry.list.map(c => ({
+  cmd: c.name, desc: c.summary, args: c.args, llmChat: !!c.llmChat,
+}));
 
 const LORA_TRIGGER_RE = /(?:^|\s)(\/lora(?: (\S*))?)$/i;
 
@@ -39,10 +41,13 @@ export function hideSlashAc() {
   loraTriggerStart = -1;
 }
 
+// An LLM chat completes only its own commands: no LoRAs, macros or aliases.
+const inLlmChat = () => state.chatKind === 'llm';
+
 export function updateSlashAc() {
   const before = inputEl.value.slice(0, inputEl.selectionStart);
   const m = before.match(LORA_TRIGGER_RE);
-  if (m && state.LORAS.length > 0) {
+  if (m && state.LORAS.length > 0 && !inLlmChat()) {
     const query = m[2] || '';
     acMode = 'lora';
     loraTriggerStart = before.length - m[1].length;
@@ -60,7 +65,7 @@ export function updateSlashAc() {
   acMode = 'cmd';
   const val = inputEl.value;
 
-  if (val.startsWith('#') && !val.includes(' ')) {
+  if (val.startsWith('#') && !val.includes(' ') && !inLlmChat()) {
     const query = val.slice(1).toLowerCase();
     acMode = 'macro';
     acMatches = Object.entries(state.MACROS)
@@ -76,7 +81,7 @@ export function updateSlashAc() {
 
   if (!val.startsWith('/') || val.includes(' ')) { hideSlashAc(); return; }
   const typed = val.toLowerCase();
-  acMatches = SLASH_COMMANDS.filter(c => c.cmd.startsWith(typed));
+  acMatches = SLASH_COMMANDS.filter(c => c.cmd.startsWith(typed) && (c.llmChat || !inLlmChat()));
   if (acMatches.length === 0 || (acMatches.length === 1 && acMatches[0].cmd === typed)) {
     hideSlashAc(); return;
   }
@@ -114,7 +119,7 @@ export function selectSlashAcItem(idx) {
 }
 
 export function tryExpandAlias() {
-  if (!Object.keys(state.ALIASES).length) return;
+  if (inLlmChat() || !Object.keys(state.ALIASES).length) return;
   const val    = inputEl.value;
   const cursor = inputEl.selectionStart;
   if (cursor === 0) return;

@@ -2,6 +2,20 @@
 
 import { addMessage } from '../dom.js';
 import { escapeHtml } from '../utils.js';
+import { state } from '../state.js';
+
+// What /help says about an LLM chat besides its commands.
+const LLM_CHAT_GUIDE = `
+  <strong>LLM chats</strong>
+  <ul class="help-guide">
+    <li>Everything you type goes to the model, which remembers the whole chat.</li>
+    <li>Drop, paste or 📎 pictures and videos to send them with your next message. They stay
+      part of the chat. Not every model reads video, and none hears sound.</li>
+    <li>Pick the model at the top. <em>Instructions</em> tell it how to behave throughout.</li>
+    <li><em>Stop</em> ends an answer early and keeps what was written. You can also leave: the
+      answer is finished and saved without you.</li>
+    <li>When a chat outgrows what the model can hold, it forgets the oldest messages.</li>
+  </ul>`;
 
 export const helpCommands = [
   {
@@ -10,12 +24,16 @@ export const helpCommands = [
     summary: 'show available commands; add a word to filter (e.g. /help prompt)',
     args: '[filter]',
     help: 'show this message',
+    llmChat: { help: 'show this message' },
     run({ raw, commands }) {
+      const inLlmChat = state.chatKind === 'llm';
       addMessage('user', escapeHtml(raw), raw);
       const filter   = raw.slice('/help'.length).trim();
       const filterLc = filter.toLowerCase();
 
-      const helpEntries = commands.map(c => ({ sig: c.usage, desc: c.help, notes: c.notes }));
+      const helpEntries = commands
+        .map(c => ({ sig: c.usage, ...(inLlmChat ? c.llmChat : c) }))
+        .map(c => ({ sig: c.sig, desc: c.help, notes: c.notes }));
 
       function hlHtml(html, term) {
         if (!term) return html;
@@ -53,11 +71,12 @@ export const helpCommands = [
         : `<div style="color:var(--g-600);font-size:0.85rem">No commands matched "${escapeHtml(filter)}"</div>`;
 
       addMessage('bot', `
+        ${inLlmChat && !filter ? LLM_CHAT_GUIDE : ''}
         ${title}
         <div class="sel-list" style="margin-top:10px;gap:4px">
           ${body}
         </div>
-        ${!filter ? `<div style="margin-top:10px;font-size:0.8rem;color:var(--g-700)">
+        ${!filter && !inLlmChat ? `<div style="margin-top:10px;font-size:0.8rem;color:var(--g-700)">
           Include LoRAs in any prompt with <code>&lt;lora:name:strength&gt;</code>,
           or type <code>/lora</code> while writing a prompt to search for one
         </div>` : ''}

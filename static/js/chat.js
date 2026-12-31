@@ -6,7 +6,7 @@ import {
   videoStoryNext, shouldAutoStoryNext,
   normalizeCharacterSheet,
 } from './utils.js';
-import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings, activeWorkflow, sequenceLlmPayload, pickedBasaltModel } from './state.js';
+import { state, newReferences, referenceSlotEnabled, saveSettings, loadSettings, activeWorkflow, sequenceLlmPayload } from './state.js';
 import {
   messagesEl, inputEl, sendBtn, slashAcEl,
   scrollBottom, addMessage,
@@ -27,7 +27,11 @@ import {
 import { closeEditStage, handleEditKey, isEditStageOpen, showInEditStage } from './edit_stage.js';
 import { applyProgressTick } from './progress.js';
 import { makeCommandHandler } from './commands.js';
-import { renderLlmReply, sendLlmChat } from './commands/llm.js';
+import { registry } from './commands/index.js';
+import { renderLlmReply } from './commands/llm.js';
+import {
+  attachFiles, isAnswering, isLlmChat, leaveLlmChat, sendLlmMessage, showSavedLlmChat, stopLlmTurn, syncLlmHeader,
+} from './llm_chat.js';
 import { initSidebar } from './sidebar.js';
 import { initMediaMenu } from './mediamenu.js';
 import { initPrivacyMode, isPrivacyMode } from './privacy.js';
@@ -129,17 +133,20 @@ function updateHeaderStatus() {
   const srv = state.currentServer  ? state.currentServer.name  : DEFAULT_SERVER;
   // In /t2v mode prompts go to the text2video workflow, so show that one — the
   // t2i workflow name would be actively misleading about what a prompt will do.
-  // An open /llm-chat takes plain messages ahead of either.
-  const chatting = !!state.llmChat;
-  const wf  = chatting ? (pickedBasaltModel() || 'LLM')
-    : state.t2vMode ? (activeWorkflow('text2video') || 'text2video')
-      : activeWorkflow('generation');
-  const mode = chatting ? '  ·  💬 chat' : state.t2vMode ? '  ·  🎬 t2v' : '';
+  const wf  = state.t2vMode ? (activeWorkflow('text2video') || 'text2video')
+    : activeWorkflow('generation');
+  const mode = state.t2vMode ? '  ·  🎬 t2v' : '';
   const privacy = isPrivacyMode() ? '  ·  🙈 privacy' : '';
-  document.getElementById('header-status').textContent = `${srv}  ·  ${wf}${mode}${privacy}`;
-  sendBtn.textContent = chatting ? 'Send' : 'Generate';
-  inputEl.placeholder = chatting ? 'Message the LLM… (/quit to end the chat)'
-    : 'Describe the image you want to generate…';
+  const llm = isLlmChat();
+  document.body.classList.toggle('llm-chat', llm);
+  document.getElementById('header-status').textContent = llm ? `${srv}  ·  💬 LLM chat${privacy}`
+    : `${srv}  ·  ${wf}${mode}${privacy}`;
+  document.getElementById('file-input').accept = llm ? 'image/*,video/*' : 'image/*,.json,.zip';
+  document.getElementById('drop-overlay-msg').textContent = llm
+    ? 'Drop pictures or videos to show them to the LLM' : 'Drop image to add to session';
+  inputEl.placeholder = llm ? 'Message the LLM…' : 'Describe the image you want to generate…';
+  if (llm) syncLlmHeader();
+  else sendBtn.textContent = 'Generate';
 }
 initPrivacyMode();
 updateHeaderStatus();
@@ -276,7 +283,7 @@ inputEl.addEventListener('keydown', e => {
   }
 });
 
-sendBtn.addEventListener('click', sendMessage);
+sendBtn.addEventListener('click', () => (isAnswering() ? stopLlmTurn() : sendMessage()));
 
 // Lightbox: click image to open, click close or outside to close
 document.addEventListener('click', e => {
@@ -299,7 +306,7 @@ document.getElementById('lightbox').addEventListener('click', e => {
 
 // Tap a user bubble to re-edit that prompt
 messagesEl.addEventListener('click', e => {
-  if (e.target.tagName === 'IMG') return;
+  if (e.target.tagName === 'IMG' || e.target.tagName === 'VIDEO') return;
   const bubble = e.target.closest('.message.user .bubble');
   if (!bubble || !bubble.dataset.prompt) return;
   const text = bubble.dataset.prompt;
@@ -348,6 +355,7 @@ messagesEl.addEventListener('click', e => {
     // the event so it isn't imported into the chat a second time.
     if (e.comfyDropHandled) return;
     const all = Array.from(e.dataTransfer.files || []);
+    if (isLlmChat()) { attachFiles(all); return; }
     all.filter(f => f.type.startsWith('image/')).forEach(importDroppedImage);
     all.filter(isSettingsFile).forEach(importSettingsFile);
   });
@@ -368,6 +376,14 @@ function isSettingsFile(file) {
 // ---------------------------------------------------------------------------
 
 document.addEventListener('paste', e => {
+  if (isLlmChat()) {
+    const files = Array.from(e.clipboardData?.files || []);
+    // Text copied from an office program comes with a picture of itself.
+    if (!files.length || e.clipboardData.getData('text/plain')) return;
+    e.preventDefault();
+    attachFiles(files);
+    return;
+  }
   const items = Array.from(e.clipboardData?.items || []);
   const imageItem = items.find(item => item.type.startsWith('image/'));
   if (!imageItem) return;
@@ -389,7 +405,9 @@ document.addEventListener('paste', e => {
   btn.addEventListener('click', () => input.click());
   input.addEventListener('change', e => {
     const file = e.target.files[0];
-    if (file) {
+    if (isLlmChat()) {
+      attachFiles(e.target.files);
+    } else if (file) {
       if (isSettingsFile(file)) importSettingsFile(file);
       else importDroppedImage(file);
     }
@@ -1027,7 +1045,7 @@ function captureSessionMessages() {
 let recordSaveTimer = null;
 
 function scheduleRecordSave() {
-  if (!state.recordingName) return;
+  if (!state.recordingName || isLlmChat()) return;
   // While a server-side sequence run is writing to this session, let it be the
   // sole writer — a full-doc overwrite here would clobber its incremental appends.
   if (state.liveRunSession) return;
@@ -1055,7 +1073,8 @@ function flushRecordSave() {
 }
 
 function doRecordSave() {
-  if (!state.recordingName) return Promise.resolve();
+  // The server alone writes an LLM chat (llm_chat.js).
+  if (!state.recordingName || isLlmChat()) return Promise.resolve();
   if (state.liveRunSession) return Promise.resolve();
   return api('/api/chats', {
     json: {
@@ -1069,7 +1088,6 @@ function doRecordSave() {
       lastSequence: state.lastSequence,
       videoStory: state.videoStory,
       characterSheet: state.characterSheet,
-      llmChat: state.llmChat,
       promptHistory: state.history.slice(),
       messages: captureSessionMessages(),
     },
@@ -1079,7 +1097,17 @@ function doRecordSave() {
 }
 
 function restoreSession(data) {
+  if (data.kind === 'llm') {
+    clearTimeout(recordSaveTimer);
+    newChat('llm');
+    showSavedLlmChat(data);
+    updateHeaderStatus();
+    return;
+  }
   closeEditStage();
+  leaveLlmChat();
+  state.chatKind = 'image';
+  state.llmChat = null;
   // If this tab is currently watching a sequence run (started here, or a prior
   // reattach), detach from it before wiping the chat/state below — otherwise its
   // SSE handler keeps firing into the session we're about to load into.
@@ -1103,7 +1131,6 @@ function restoreSession(data) {
   messagesEl.innerHTML = '';
 
   loadSettings(state, data.settings || {});
-  state.llmChat = data.llmChat || null;
   state.iterationsFromSequence = false;
   updateHeaderStatus();
 
@@ -1180,8 +1207,17 @@ function sendMessage() {
     return;
   }
 
-  // An empty box repeats the last prompt, but not in a conversation.
-  if (!raw && state.history.length && !state.llmChat) raw = state.history[0];
+  if (isLlmChat()) {
+    // Only a command we know is one: a message may well start with a path or a heading.
+    if (!registry.get(raw.split(/\s/)[0].toLowerCase())) { sendLlmMessage(); return; }
+    inputEl.value = '';
+    inputEl.style.height = 'auto';
+    handleSlashCommand(raw);
+    return;
+  }
+
+  // An empty box repeats the last prompt.
+  if (!raw && state.history.length) raw = state.history[0];
   if (!raw || sendBtn.disabled) return;
 
   if (raw.startsWith('#')) {
@@ -1236,13 +1272,6 @@ function sendMessage() {
   if (state.history[0] !== raw) state.history.unshift(raw);
   state.historyIdx = -1;
   state.savedDraft = '';
-
-  if (state.llmChat) {
-    inputEl.value = '';
-    inputEl.style.height = 'auto';
-    sendLlmChat(expandAliases(raw, state.ALIASES));
-    return;
-  }
 
   if (state.iterationsFromSequence) {
     state.iterations = 1;
@@ -1843,7 +1872,7 @@ const signOutEl = document.getElementById('sign-out');
 if (signOutEl) {
   signOutEl.addEventListener('click', (e) => {
     e.preventDefault();
-    handleSlashCommand('/logoff');
+    handleSlashCommand('/logoff', { anyChat: true });
   });
 }
 
