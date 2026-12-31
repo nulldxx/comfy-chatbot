@@ -86,7 +86,8 @@ class GenerateVideoPromptSequenceTests(unittest.TestCase):
         self.assertIn("exactly 3", user)
         for needle in ('"description"', '"soundscape"', "<d>[English]", "(S1)",
                        "off-screen voiceover", "what happens next", "NEVER describe their appearance",
-                       "ALWAYS describe how people sound", "British accent"):
+                       "ALWAYS describe how people sound", "British accent",
+                       "Treat a nationality or place of origin as a voice detail"):
             self.assertIn(needle, user)
         self.assertNotIn('"action"', user)
         # The score is left to the user, so the model isn't asked for one.

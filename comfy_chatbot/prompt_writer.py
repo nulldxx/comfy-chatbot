@@ -36,6 +36,11 @@ _KEEP_EVERY_DETAIL = """MOST IMPORTANT: do not lose anything from the master pro
 The one exception: if the master prompt describes several different scenes, poses or actions, spread those across the set so each prompt shows one of them and all are covered, while every other detail still appears in every prompt."""
 
 
+# Shared by /video-sequence and /video-story. The video model never sees the master prompt,
+# so a nationality given there is lost unless the voice phrase names the accent.
+_ACCENT_FROM_NATIONALITY = """- Treat a nationality or place of origin as a voice detail: if the master prompt says where a character is from but not how they sound, name the matching accent in their voice phrase every time they speak — e.g. "an Italian chef" is introduced with "the chef, in a warm Italian accent (S1)", and "a woman from Glasgow" with "the woman, in a Glaswegian accent (S1)". An accent the master prompt states always wins (a French man with an American accent sounds American). If it gives neither, do not invent one"""
+
+
 def _prompt_budget(master_prompt, per_prompt):
     """Reply tokens to allow per prompt: each one restates the whole master prompt,
     so the allowance grows with it (3 characters per token is a generous estimate)."""
@@ -142,6 +147,7 @@ Each "description" is sent to the video model on its own, alongside the still. I
 - Focus on what happens NEXT: the movement, the action and its result, the reaction, and above all anything that is said
 - Refer to people simply ("the man", "the woman", "the older man on the left") — NEVER describe their appearance, age, hair, clothing, the room, the furniture, the lighting, the art style, the lens or the focus; the still already shows all of that
 - ALWAYS describe how people sound, though — the still can't show that: every voice detail in the master prompt (accent, pitch, pace, tone, emotion) MUST appear in that speaker's voice phrase every time they speak, in every shot — e.g. if the master prompt gives the man a British accent, every line he speaks is introduced with "the man, in a deep British accent (S1)"
+{_ACCENT_FROM_NATIONALITY}
 - When the master prompt implies speech (someone says, asks, tells, replies, shouts, sings...), write the actual words: invent natural, specific lines that fit the scene, and let the dialogue carry the shot
 - Give anyone who speaks or sings a speaker ID, (S1) then (S2), placed right after a short phrase identifying them and their voice, e.g. "the man, in a deep British accent (S1)". Characters who never speak get no ID. Put the EXACT spoken words, verbatim, inside <d>[English] ...</d> with nothing else inside the tags (use the tag of the language actually spoken)
 - For a voiceover, write "says in an off-screen voiceover:" and follow the <d> block with "while his lips remain completely closed" (or her / their)
@@ -214,6 +220,7 @@ Each "description" MUST:
 - After the opening sentence, refer to people simply ("the man", "the woman", "the older man on the left")
 - NEVER describe the scene: no room, furniture, location, weather, lighting, art style, lens or focus — the starting frame already shows all of that
 - ALWAYS describe how people sound: every voice detail in the master prompt (accent, pitch, pace, tone, emotion) MUST appear in that speaker's voice phrase every time they speak, in every clip — e.g. if the master prompt gives the man a British accent, every line he speaks is introduced with "the man, in a deep British accent (S1)"
+{_ACCENT_FROM_NATIONALITY}
 - When the story implies speech, write the actual words: invent natural, specific lines that fit the scene and move the story on
 - Give anyone who speaks or sings a speaker ID, (S1) then (S2), placed right after a short phrase identifying them and their voice, e.g. "the man, in a deep British accent (S1)". Keep each person's ID and voice phrase the same in every clip. Characters who never speak get no ID. Put the EXACT spoken words, verbatim, inside <d>[English] ...</d> with nothing else inside the tags (use the tag of the language actually spoken)
 - For a voiceover, write "says in an off-screen voiceover:" and follow the <d> block with "while his lips remain completely closed" (or her / their)

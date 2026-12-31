@@ -84,6 +84,7 @@ class TestGenerateVideoStory(unittest.TestCase):
         # ...and carries every voice detail (accent etc.) on every line.
         self.assertIn("ALWAYS describe how people sound", user)
         self.assertIn("British accent (S1)", user)
+        self.assertIn("Treat a nationality or place of origin as a voice detail", user)
 
     def test_whole_seconds_formatted_without_decimal(self):
         captured = {}

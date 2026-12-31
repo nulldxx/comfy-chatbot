@@ -1135,7 +1135,9 @@ Raw markdown for either is at the same path with `/raw/` in place of `/blob/`.
   description deliberately does **not** restate appearance, setting, lighting or style:
   H3 sees the still, and re-describing it crowded out the action. **Voice is the
   exception**: every voice detail in the master prompt (accent, pitch, tone…) is repeated
-  in the speaker's voice phrase on every line, since the still can't show it. **Music is always
+  in the speaker's voice phrase on every line, since the still can't show it. A
+  **nationality** or place of origin counts as one: it becomes the matching accent, unless
+  the master prompt states another (`_ACCENT_FROM_NATIONALITY`, shared with `/video-story`). **Music is always
   `N/A`** (`_parse_video_prompts` ignores any the model sends); the score is left to the
   user. Each clip is a **single shot** — no `[Shot 2]` cuts.
 - **The prompt is assembled client-side at send time** by `buildVideoPrompt(base, meta,

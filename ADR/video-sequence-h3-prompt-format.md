@@ -95,6 +95,11 @@ it is given the still as Picture 1 and can see everything else.
   emotion) must go in the speaker's voice phrase on every line of every shot. The `(S1)`
   example became `"the man, in a deep British accent (S1)"`. Without this, a "British
   accent" in the master prompt was routinely dropped as an appearance detail.
+- **Nationality implies an accent** (added later): "an Italian chef" says nothing about
+  sound, so no accent was written, and H3 never sees the master prompt. A shared rule
+  (`_ACCENT_FROM_NATIONALITY` in `prompt_writer.py`, also in `/video-story`) has the model
+  name the matching accent. An accent stated in the master prompt wins, and with neither
+  given the model must not invent one. It is an instruction only: replies aren't checked.
 - **Music is always `N/A`.** Grok is no longer asked for a score, and
   `_parse_video_prompts` ignores any it volunteers. The score is the user's call, set in
   the metadata editor.
