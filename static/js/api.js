@@ -18,13 +18,18 @@ export function isStorageLocked(err) {
   return err instanceof ApiError && err.status === 503;
 }
 
+// The login page, which returns to the phone app (/chat) if that is what is open.
+export function loginUrl() {
+  return window.location.pathname === '/chat' ? '/login?next=/chat' : '/login';
+}
+
 // login_required answers with a 302 to /login (for /api/* too), and fetch follows
 // redirects transparently — so an expired session arrives as the login page with
 // status 200. A literal 401 is not that: /api/change-password uses it for a wrong
 // current password.
 function leaveIfSessionExpired(r) {
   if (r.redirected && new URL(r.url).pathname === '/login') {
-    if (typeof window !== 'undefined') window.location.href = '/login';
+    if (typeof window !== 'undefined') window.location.href = loginUrl();
     throw new ApiError('Session expired — please log in again', 401);
   }
 }

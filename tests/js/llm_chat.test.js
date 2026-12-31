@@ -136,3 +136,63 @@ test('the settings are saved when the server changes, but not when the picker is
   expect(sent('/api/llm-chats/temp-1')).toEqual([
     { system: 'S', model: 'g', server: 'b:1', server_os: 'unix', server_name: 'B' }]);
 });
+
+test('coming back to the page watches the answer afresh, without doubling its text', async () => {
+  await ask('one');
+  streams[0].say({ type: 'delta', text: 'Hel' });
+  chat.resumeLlmTurn();
+  expect(streams[0].close).toHaveBeenCalled();
+  expect(streams).toHaveLength(2);
+  streams[1].say({ type: 'delta', text: 'Hel' });
+  streams[1].say({ type: 'delta', text: 'lo' });
+  expect(bubbles()[1].children.find(c => c.className === 'llm-md').innerHTML).toContain('<p>Hello</p>');
+  streams[1].say({ type: 'done', text: 'Hello', stopped: false });
+  chat.resumeLlmTurn();                              // nothing left to watch
+  expect(streams).toHaveLength(2);
+});
+
+describe('a lost connection', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test('a chat renamed meanwhile is found through its job', async () => {
+    const { fetch } = globalThis;
+    globalThis.fetch = jest.fn(async url => (url === '/api/chats/temp-1' ? reply({ error: 'gone' }, 404) : fetch(url)));
+    await ask('one');
+    streams[0].onerror();
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(streams).toHaveLength(2);
+    expect(streams[1].url).toBe('/api/progress/j1');
+    streams[1].say({ type: 'done', text: 'Hi', stopped: false, name: 'greeting' });
+    expect(state.recordingName).toBe('greeting');
+    expect(inputEl.value).toBe('');
+  });
+
+  test('if the job is gone too, the question goes back in the box', async () => {
+    const { fetch } = globalThis;
+    globalThis.fetch = jest.fn(async url => (url === '/api/chats/temp-1' ? reply({ error: 'gone' }, 404) : fetch(url)));
+    await ask('one');
+    streams[0].onerror();
+    await jest.advanceTimersByTimeAsync(2000);
+    streams[1].onerror();
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(streams).toHaveLength(2);
+    expect(inputEl.value).toBe('one');
+  });
+
+  test('a reconnection already waiting gives way to coming back', async () => {
+    await ask('one');
+    streams[0].onerror();
+    chat.resumeLlmTurn();
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(streams).toHaveLength(2);
+  });
+});
+
+test('a file can be changed before it is uploaded', async () => {
+  const prepare = jest.fn(async () => ({ name: 'a.jpg' }));
+  const append = jest.spyOn(globalThis.FormData.prototype, 'append');
+  chat.attachFiles([{ name: 'a.heic', type: 'image/heic' }], { prepare });
+  await settle();
+  expect(append).toHaveBeenCalledWith('file', { name: 'a.jpg' });
+});

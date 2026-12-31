@@ -211,7 +211,8 @@ export function attachmentKind(file) {
   return null;
 }
 
-export function attachFiles(files) {
+// `prepare(file)` may resolve to another file to upload in its place.
+export function attachFiles(files, { prepare = async file => file } = {}) {
   for (const file of files) {
     const kind = attachmentKind(file);
     if (kind === 'audio') {
@@ -224,10 +225,13 @@ export function attachFiles(files) {
     }
     const item = { kind, name: file.name, url: null };
     addToTray(item);
-    const body = new FormData();
-    body.append('file', file);
-    body.append('kind', kind);
-    api('/api/upload-reference', { method: 'POST', body })
+    prepare(file)
+      .then(ready => {
+        const body = new FormData();
+        body.append('file', ready);
+        body.append('kind', kind);
+        return api('/api/upload-reference', { method: 'POST', body });
+      })
       .then(({ url }) => {
         if (!tray.includes(item)) return;
         item.url = url;
@@ -348,8 +352,12 @@ export function stopLlmTurn() {
   if (turn.jobId) cancelJob(turn.jobId);
 }
 
+// The server replays an answer from its start, so watching one again starts its text again.
 function watch(t, jobId) {
+  if (t.stream) t.stream.close();
+  t.watches = (t.watches || 0) + 1;     // a rejoin() still under way gives up
   t.jobId = jobId;
+  t.text = '';
   const { status, body } = t.reply;
   let drawing = false;
   const draw = () => {
@@ -378,18 +386,24 @@ function watch(t, jobId) {
   syncLlmHeader();
 }
 
+// The page is on screen again. A phone may have cut the connection without saying so.
+export function resumeLlmTurn() {
+  if (turn && turn.jobId) watch(turn, turn.jobId);
+}
+
 // The connection dropped, but the answer goes on being written. Load the chat again: it
 // has the answer, or the job to watch.
 function rejoin(t, tries) {
   if (t !== turn) return;
+  const { watches } = t;
+  const superseded = () => t !== turn || t.watches !== watches;
   t.reply.status.textContent = 'Reconnecting…';
   setTimeout(() => {
-    if (t !== turn) return;
+    if (superseded()) return;
     api('/api/chats/' + encodeURIComponent(state.recordingName)).then(data => {
-      if (t !== turn) return;
+      if (superseded()) return;
       const last = (data.messages || []).at(-1);
       if (data.active_turn) {
-        t.text = '';
         watch(t, data.active_turn.job_id);
       } else if (last && last.role === 'assistant' && data.messages.at(-2).content === t.question.content) {
         finishReply(t.reply, last.content, last.stopped);
@@ -398,7 +412,12 @@ function rejoin(t, tries) {
         takeBack(t, 'The connection was lost and no answer was saved.');
       }
     }).catch(err => {
-      if (tries > 1 && err.status !== 404) rejoin(t, tries - 1);
+      if (superseded()) return;
+      // A first answer gives the chat a new name, which the job's last event carries.
+      if (err.status === 404 && t.jobId && !t.askedJob) {
+        t.askedJob = true;
+        watch(t, t.jobId);
+      } else if (tries > 1 && err.status !== 404) rejoin(t, tries - 1);
       else takeBack(t, 'Lost the connection. If the answer was finished, it is in the chat list.');
     });
   }, REJOIN_MS);

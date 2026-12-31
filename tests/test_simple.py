@@ -47,6 +47,32 @@ class TestComfyChatbot(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn('/', response.location)
 
+    def _login(self, target):
+        return self.client.post(f'/login?next={target}', data={
+            'username': 'user', 'password': 'password'}).location
+
+    def test_login_leads_only_to_our_own_pages(self):
+        self.assertEqual(self._login('/chat'), '/chat')
+        for target in ('https://example.com', '//example.com', '/chat/../x', ''):
+            self.assertEqual(self._login(target), '/')
+
+    def test_the_phone_app_returns_after_a_login(self):
+        self.assertEqual(self.client.get('/chat').location, '/login?next=/chat')
+        self.assertEqual(self.client.get('/').location, '/login')
+        self.assertIn(b'chat.webmanifest', self.client.get('/login?next=/chat').data)
+        self.assertNotIn(b'chat.webmanifest', self.client.get('/login').data)
+
+    def test_the_phone_app(self):
+        with self.client.session_transaction() as sess:
+            sess['authenticated'] = True
+        page = self.client.get('/chat')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'js/chat_app.js', page.data)
+        manifest = self.client.get('/static/chat.webmanifest')
+        self.assertEqual(manifest.get_json(force=True)['start_url'], '/chat')
+        for icon in manifest.get_json(force=True)['icons']:
+            self.assertEqual(self.client.get(icon['src']).status_code, 200)
+
     def test_login_with_invalid_credentials(self):
         response = self.client.post('/login', data={
             'username': 'wrong',

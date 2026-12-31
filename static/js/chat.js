@@ -33,6 +33,7 @@ import {
   attachFiles, isAnswering, isLlmChat, leaveLlmChat, sendLlmMessage, showSavedLlmChat, stopLlmTurn, syncLlmHeader,
 } from './llm_chat.js';
 import { initSidebar } from './sidebar.js';
+import { newTempSessionName, pollStorageReady } from './startup.js';
 import { initMediaMenu } from './mediamenu.js';
 import { initPrivacyMode, isPrivacyMode } from './privacy.js';
 import { renderVideoStoryTable } from './story.js';
@@ -75,24 +76,6 @@ api('/api/loras', { errorInBody: true })
 // with no macros until you signed out and back in. So wait for storage to report
 // ready, then load. `storageReady` resolves true once the volume is there (or
 // immediately when output encryption is disabled).
-const STORAGE_POLL_MS  = 1000;
-const STORAGE_MAX_POLLS = 600; // ~10 min: a big volume's e2fsck is not quick
-
-function pollStorageReady(attempt, notify) {
-  return api('/api/storage-status')
-    .then(s => (s && s.ready) ? true : retryStorage(attempt, notify))
-    // An expired session (idle lockdown, or a restart) is already on its way to the
-    // login form; polling on would be pointless.
-    .catch(err => err.status === 401 ? false : retryStorage(attempt, notify));
-}
-
-function retryStorage(attempt, notify) {
-  if (attempt === 0) notify();
-  if (attempt >= STORAGE_MAX_POLLS) return false;
-  return new Promise(res => setTimeout(res, STORAGE_POLL_MS))
-    .then(() => pollStorageReady(attempt + 1, notify));
-}
-
 const storageReady = (() => {
   let waitEl = null;
   const notify = () => {
@@ -102,7 +85,7 @@ const storageReady = (() => {
                                    + 'load shortly…</span>');
     waitEl = bubble.querySelector('.storage-wait');
   };
-  return pollStorageReady(0, notify).then(ready => {
+  return pollStorageReady(notify).then(ready => {
     if (waitEl) {
       waitEl.textContent = ready
         ? '🔓 Encrypted storage unlocked.'
@@ -160,12 +143,6 @@ updateHeaderStatus();
 // server-side sequence run also writes to this file, a large run started here
 // survives the browser closing and is recoverable on return.
 
-function newTempSessionName() {
-  const d = new Date();
-  const p = n => String(n).padStart(2, '0');
-  return `temp-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`
-       + `-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-}
 if (!state.recordingName) state.recordingName = newTempSessionName();
 
 // On a fresh page load (e.g. after being logged out mid-run), a server-side

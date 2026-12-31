@@ -484,6 +484,14 @@ def new_llm_chats():
     return {doc["recordingName"]: doc for doc in fields}
 
 
+def answering_llm_chats():
+    """The names of the LLM chats with a question being answered."""
+    with jobs_lock:
+        return {job["recording_name"] for job in jobs.values()
+                if job.get("question") and job.get("recording_name")
+                and job["status"] not in TERMINAL_STATUSES}
+
+
 def active_llm_turn(name):
     """{job_id, question} of the turn being answered in an LLM chat, or None."""
     with jobs_lock:

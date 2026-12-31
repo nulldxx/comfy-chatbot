@@ -759,6 +759,20 @@ See `ADR/llm-chats.md`.
   libraries are in `static/js/vendor/`; don't edit them.
 - Sound isn't supported yet: `attachFiles` and `parse_attachments` refuse it.
 
+### LLM chats on a phone (`/chat`, `chat_app.js`)
+
+A second page with only the LLM chats, to add to an iPhone's home screen. See
+`ADR/iphone-chat-app.md`.
+
+- It shares the API, chats and modules with the main page but must not import `chat.js` or
+  `commands.js`. Code for both pages' start-up is in `startup.js`.
+- **An element id that `dom.js`, `llm_chat.js`, `sidebar.js` or `lightbox.js` looks up must be in
+  both `index.html` and `chat.html`.**
+- It is served over plain HTTP, so nothing that needs a secure context works there.
+- `?next=` on `/login` follows only `LOGIN_TARGETS` (`routes/auth.py`).
+- `watch()` clears the answer's text, because the server replays a job from its start.
+- Inputs need `font-size: 16px` or more, or iOS zooms in on them.
+
 ### Choosing the LLM (bare `/llm`)
 
 `/llm` with no arguments opens a picker of the Basalt models (`renderLlmPicker`). The default

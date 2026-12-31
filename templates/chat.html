@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>LLM Chat</title>
+<meta name="theme-color" content="#16171b">
+{% include "_chat_app_head.html" %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/chat_app.css') }}">
+</head>
+<body class="llm-chat chat-app">
+
+<aside id="sidebar" class="collapsed">
+  <div class="sidebar-top">
+    <input type="search" id="sidebar-search" placeholder="Search chats…" aria-label="Search chats" autocomplete="off">
+  </div>
+  <div id="sidebar-list">
+    <section class="sidebar-section" data-kind="llm">
+      <div class="sidebar-section-head">
+        <button class="sidebar-section-toggle" aria-expanded="true"><span class="sidebar-caret">▾</span> 💬 Chats</button>
+        <button class="sidebar-new" data-kind="llm" title="New chat" aria-label="New chat">✚</button>
+      </div>
+      <div class="sel-list"></div>
+    </section>
+  </div>
+  <a href="/logout" id="sign-out">Sign out</a>
+</aside>
+
+<div id="sidebar-backdrop"></div>
+
+<div id="app-main">
+<header>
+  <button id="sidebar-toggle" title="Chats" aria-label="Chats">☰</button>
+  <div id="llm-controls">
+    <select id="llm-model" title="The model that answers in this chat" aria-label="Model"></select>
+    <button id="llm-instructions" class="sel-btn" title="What the model should know or how it should behave throughout this chat" aria-label="Instructions">⚙</button>
+  </div>
+  <button id="new-chat" title="New chat" aria-label="New chat">✚</button>
+</header>
+
+<div id="llm-instructions-panel" hidden>
+  <textarea id="llm-instructions-text" rows="5" placeholder="Instructions for the whole chat, e.g. Answer briefly, in British English."></textarea>
+  <div>
+    <button id="llm-instructions-save" class="sel-btn">Save</button>
+    <button id="llm-instructions-cancel" class="sel-btn">Cancel</button>
+  </div>
+</div>
+
+<div id="messages"></div>
+
+<div id="bottom">
+  <div id="slash-ac"></div>
+  <div id="attach-tray" hidden></div>
+  <div id="input-row">
+    <button id="attach-btn" title="Attach a picture" aria-label="Attach a picture">📎</button>
+    <input type="file" id="file-input" accept="image/*" multiple style="display:none">
+    <textarea id="prompt-input" placeholder="Message the LLM…" aria-label="Message" rows="1"></textarea>
+    <button id="send-btn">Send</button>
+  </div>
+</div>
+</div>
+
+<div id="lightbox">
+  <span id="lightbox-close">✕</span>
+  <img id="lightbox-img" src="" alt="Attached picture">
+  <div id="lightbox-status"></div>
+</div>
+
+<script>
+var DEFAULT_SERVER = {{ default_server | tojson }};
+</script>
+<script type="module" src="{{ url_for('static', filename='js/chat_app.js') }}"></script>
+</body>
+</html>

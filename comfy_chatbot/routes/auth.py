@@ -20,6 +20,9 @@ from comfy_chatbot.services import auth_state, lockdown, rekey, volumes
 
 bp = Blueprint("auth", __name__)
 
+# Where a login may lead. Anything else in ?next= could send the user to another site.
+LOGIN_TARGETS = ("/", "/chat")
+
 
 @bp.route("/login", methods=["GET", "POST"])
 def login():
@@ -36,7 +39,8 @@ def login():
             # post-fork — gunicorn preloads the app).
             idle_lock.mark_activity()
             volumes.start_lazy_output_mount()
-            return redirect(request.args.get("next") or url_for("pages.index"))
+            target = request.args.get("next")
+            return redirect(target if target in LOGIN_TARGETS else url_for("pages.index"))
         return render_template("login.html", error="Invalid username or password")
     return render_template("login.html")
 

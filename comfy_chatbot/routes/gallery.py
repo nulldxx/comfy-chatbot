@@ -10,6 +10,7 @@ from comfy_chatbot import media_metadata
 from comfy_chatbot import seed_store
 from comfy_chatbot.generation_service import (
     active_llm_turn,
+    answering_llm_chats,
     drop_llm_turn,
     new_llm_chats,
     rename_and_retarget_session,
@@ -152,6 +153,9 @@ def api_chats_list():
         known = {chat["name"] for chat in chats}
         chats = [{"name": name, "kind": "llm", "saved_at": "", "image_count": 0,
                   "message_count": 1} for name in new_llm_chats() if name not in known] + chats
+    answering = answering_llm_chats()
+    for chat in chats:
+        chat["answering"] = chat["name"] in answering
     return jsonify(chats)
 
 

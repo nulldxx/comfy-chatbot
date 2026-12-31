@@ -21,6 +21,13 @@ def index():
     )
 
 
+@bp.route("/chat")
+@login_required
+def chat_app():
+    """The LLM chats on their own, to install on a phone. See ADR/iphone-chat-app.md."""
+    return render_template("chat.html", default_server=config.COMFY_SERVER)
+
+
 @bp.route("/api/last-sent-workflow")
 @login_required
 def api_last_sent_workflow():

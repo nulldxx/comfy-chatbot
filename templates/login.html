@@ -1,12 +1,16 @@
+{% set chat_app = request.args.get('next') == '/chat' %}
+{% set app_name = 'LLM Chat' if chat_app else 'ComfyUI Chat' %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ComfyUI Chat — Sign In</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>{{ app_name }} — Sign In</title>
 <meta name="theme-color" content="#16171b">
+{% if chat_app %}{% include "_chat_app_head.html" %}{% else %}
 <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
+{% endif %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -107,7 +111,7 @@
     border: 1px solid var(--g-800);
     border-radius: 6px;
     color: var(--g-200);
-    font-size: 0.95rem;
+    font-size: 1rem;   /* iOS zooms in on anything smaller than 16px */
     padding: 0.65rem 0.9rem;
     outline: none;
     transition: border-color 0.15s, box-shadow 0.15s;
@@ -140,8 +144,8 @@
 <body>
 <div class="card-glow"><div class="card"><div class="card-inner">
   <div class="brand">
-    <img class="brand-icon" src="{{ url_for('static', filename='img/apple-touch-icon.png') }}" alt="">
-    <h1>ComfyUI Chat</h1>
+    <img class="brand-icon" src="{{ url_for('static', filename='img/chat-app-180.png' if chat_app else 'img/apple-touch-icon.png') }}" alt="">
+    <h1>{{ app_name }}</h1>
     <p>Sign in to continue</p>
   </div>
 
@@ -149,16 +153,17 @@
   <div class="error">{{ error }}</div>
   {% endif %}
 
-  <form method="POST" autocomplete="off">
+  <form method="POST">
     <div class="field">
       <label for="username">Username</label>
       <input type="text" id="username" name="username" required autofocus
-             autocomplete="off" placeholder="Enter username">
+             autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"
+             placeholder="Enter username">
     </div>
     <div class="field">
       <label for="password">Password</label>
       <input type="password" id="password" name="password" required
-             autocomplete="off" placeholder="Enter password">
+             autocomplete="current-password" placeholder="Enter password">
     </div>
     <button type="submit">Sign In</button>
   </form>

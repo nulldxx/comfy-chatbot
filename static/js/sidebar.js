@@ -15,7 +15,7 @@ import { escapeHtml } from './utils.js';
 import { api } from './api.js';
 
 export function initSidebar(deps) {
-  const { newChat, restoreSession, getRecordingName, setRecordingName } = deps;
+  const { newChat, restoreSession, getRecordingName, setRecordingName, drawer = false } = deps;
 
   const sidebar    = document.getElementById('sidebar');
   const toggleBtn  = document.getElementById('sidebar-toggle');
@@ -23,9 +23,10 @@ export function initSidebar(deps) {
   const searchEl   = document.getElementById('sidebar-search');
   const listEl     = document.getElementById('sidebar-list');
   const backdropEl = document.getElementById('sidebar-backdrop');
-  if (!sidebar || !toggleBtn || !searchEl || !listEl) return;
+  if (!sidebar || !toggleBtn || !searchEl || !listEl) return null;
 
-  const isMobile = () => window.matchMedia('(max-width: 600px)').matches;
+  // Whether it covers the chat, and so should close after a choice. `drawer`: at any width.
+  const coversChat = () => drawer || window.matchMedia('(max-width: 600px)').matches;
 
   function isExpanded() { return !sidebar.classList.contains('collapsed'); }
 
@@ -53,7 +54,7 @@ export function initSidebar(deps) {
     newChat(btn.dataset.kind);
     // newChat resets state synchronously; refresh so the new temp chat shows.
     refreshChatList();
-    if (isMobile()) setCollapsed(true);
+    if (coversChat()) setCollapsed(true);
   }));
 
   // --- Search --------------------------------------------------------------
@@ -61,7 +62,7 @@ export function initSidebar(deps) {
   let searchTimer = null;
   const query = () => searchEl.value.trim();
 
-  findBtn.addEventListener('click', () => { setCollapsed(false); searchEl.focus(); });
+  if (findBtn) findBtn.addEventListener('click', () => { setCollapsed(false); searchEl.focus(); });
   searchEl.addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(refreshChatList, 200);
@@ -182,7 +183,7 @@ export function initSidebar(deps) {
       .then(data => {
         restoreSession(data);
         refreshChatList();
-        if (isMobile()) setCollapsed(true);
+        if (coversChat()) setCollapsed(true);
       })
       .catch(refreshChatList);      // renamed or deleted since it was listed
   }
@@ -293,4 +294,6 @@ export function initSidebar(deps) {
   // External flows (auto-save, new chat, renames, deletes) announce
   // changes so the list stays fresh without polling.
   document.addEventListener('chats-changed', refreshChatList);
+
+  return { close: () => setCollapsed(true) };
 }

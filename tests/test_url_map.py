@@ -17,6 +17,7 @@ from comfy_chatbot.app import app  # noqa: E402
 
 ROUTES = [
     ("/", "GET"),
+    ("/chat", "GET"),
     ("/api/add-server", "POST"),
     ("/api/aliases", "GET"),
     ("/api/aliases", "POST"),
