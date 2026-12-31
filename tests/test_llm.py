@@ -1,4 +1,4 @@
-"""Tests for /api/llm, /api/llm-chat and /api/llm-models. See ADR/basalt-llm.md."""
+"""Tests for /api/llm and /api/llm-models. See ADR/basalt-llm.md."""
 
 import json
 import threading
@@ -11,11 +11,6 @@ from unittest.mock import patch
 from comfy_chatbot import basalt, gpu_engine
 from comfy_chatbot import generation_service as gs
 from comfy_chatbot.app import app
-
-TURNS = [{"role": "user", "content": "I'm Ann"},
-         {"role": "assistant", "content": 'Hi "Ann"'},
-         {"role": "user", "content": "who am I?\n<d>"}]
-SYSTEM = {"role": "system", "content": "You are a pirate"}
 
 
 class RouteTests(unittest.TestCase):
@@ -39,22 +34,10 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(session.call_args.args[0], "box")
         return call.call_args.args, [json.loads(m) for m in job["channel"].snapshot()], job
 
-    def test_a_turn_sends_everything_and_returns_what_it_added(self):
-        args, events, job = self._post("/api/llm-chat", ["Ann"], messages=TURNS,
-                                       system=" You are a pirate ", model="Qwen3.8-27B")
-        self.assertEqual(args[:3], ("box", "Qwen3.8-27B", [SYSTEM, *TURNS]))
-        self.assertEqual(events[-1], {"type": "done", "text": "Ann", "messages": [
-            {"role": "assistant", "content": "Ann"}]})
-        self.assertEqual(job["kind"], "text")           # /jobs leaves these out
-
-    def test_no_system_prompt_and_no_model(self):
-        args, _, _ = self._post("/api/llm-chat", ["ok"], messages=TURNS)
-        self.assertEqual(args[:3], ("box", "first", TURNS))
-
     def test_failure_and_cancel(self):
-        _, events, _ = self._post("/api/llm-chat", basalt.BasaltError("boom"), messages=TURNS)
+        _, events, _ = self._post("/api/llm", basalt.BasaltError("boom"), prompt="x")
         self.assertEqual(events[-1], {"type": "error", "message": "boom"})
-        _, _, job = self._post("/api/llm-chat", gs.JobCancelled(), messages=TURNS)
+        _, _, job = self._post("/api/llm", gs.JobCancelled(), prompt="x")
         self.assertEqual(job["status"], "cancelled")
 
     def test_a_question_goes_as_typed(self):

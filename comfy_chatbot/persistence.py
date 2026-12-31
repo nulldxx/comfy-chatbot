@@ -49,8 +49,40 @@ def sessions_dir():
     return d
 
 
-def list_sessions():
-    """Return a list of session summary dicts, sorted newest-first."""
+def _chat_texts(doc):
+    """What was said in a chat, for searching: the prompts of an image chat, or both sides
+    of an LLM chat. A bot message without ``llm`` is a status line, so it is left out."""
+    texts = []
+    for msg in (doc.get("messages") or []):
+        if not isinstance(msg, dict):
+            continue
+        fields = [msg.get("prompt"), msg.get("content"), msg.get("text") if msg.get("llm") else None]
+        fields += [a.get("name") for a in (msg.get("attachments") or []) if isinstance(a, dict)]
+        texts += [t for t in fields if isinstance(t, str) and t]
+    prompts = doc.get("imagePrompts")
+    if isinstance(prompts, dict):
+        texts += [t for t in prompts.values() if isinstance(t, str)]
+    return texts
+
+
+def _snippet(texts, words, around=40):
+    """The first piece of ``texts`` holding one of ``words``, with a little either side."""
+    for text in texts:
+        flat = " ".join(text.split())
+        at = min((i for i in map(flat.lower().find, words) if i >= 0), default=-1)
+        if at >= 0:
+            start, end = max(0, at - around), at + 2 * around
+            return ("…" if start else "") + flat[start:end].strip() + ("…" if end < len(flat) else "")
+    return ""
+
+
+def list_sessions(query=""):
+    """Return a list of session summary dicts, sorted newest-first.
+
+    With a ``query``, only chats whose name and text together contain all of its words,
+    each with a ``snippet`` of the text that matched.
+    """
+    words = query.lower().split()
     d = IMAGES_DIR / "sessions"
     if not d.is_dir():
         return []
@@ -58,13 +90,24 @@ def list_sessions():
     for f in sorted(d.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             data = json.loads(f.read_text())
-            result.append({
+            row = {
                 "name": f.stem,
+                "kind": "llm" if data.get("kind") == "llm" else "image",
                 "saved_at": data.get("saved_at", ""),
                 "image_count": len(data.get("sessionImages", [])),
-            })
+                "message_count": len(data.get("messages", [])),
+            }
+            texts = _chat_texts(data) if words else []
         except Exception:
-            result.append({"name": f.stem, "saved_at": "", "image_count": 0})
+            row = {"name": f.stem, "kind": "image", "saved_at": "", "image_count": 0,
+                   "message_count": 0}
+            texts = []
+        if words:
+            haystack = "\n".join([f.stem, f.stem.replace("-", " "), *texts]).lower()
+            if not all(word in haystack for word in words):
+                continue
+            row["snippet"] = _snippet(texts, words)
+        result.append(row)
     return result
 
 
@@ -202,6 +245,8 @@ def load_session(safe_name):
     if not path.is_file():
         raise FileNotFoundError(safe_name)
     data = json.loads(path.read_text())
+    if data.get("kind") == "llm":
+        return data                 # its attachments are not gallery media
 
     # Filter sessionImages, imagePrompts, imageVideoMeta and videoSources to files that still
     # exist on disk.
@@ -287,6 +332,50 @@ def session_media_filenames(doc):
     return names
 
 
+def _reference_filename(url):
+    """Bare filename of a ``/references-file/<name>`` URL, else None."""
+    if not isinstance(url, str) or not url.startswith("/references-file/"):
+        return None
+    filename = url.rsplit("/", 1)[-1]
+    return filename if filename and secure_filename(filename) == filename else None
+
+
+def _attachment_filenames(doc):
+    """The files in the reference store that belong to an LLM chat."""
+    names = {_reference_filename(item.get("url"))
+             for msg in (doc.get("messages") or []) if isinstance(msg, dict)
+             for item in (msg.get("attachments") or []) if isinstance(item, dict)}
+    return names - {None}
+
+
+def _attachments_in_use(exclude):
+    """Reference-store files that any *other* chat uses, as an attachment or in its
+    /references table. A chat restored from a backup under a new name shares them."""
+    in_use = set()
+    for f in (IMAGES_DIR / "sessions").glob("*.json"):
+        if f.stem == exclude:
+            continue
+        try:
+            doc = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        in_use |= _attachment_filenames(doc)
+        for urls in ((doc.get("settings") or {}).get("references") or {}).values():
+            if isinstance(urls, list):
+                in_use |= {_reference_filename(url) for url in urls}
+    return in_use
+
+
+def _own_attachments(doc, name):
+    """Paths of the attachments that would go with the chat ``name``."""
+    names = _attachment_filenames(doc)
+    if names:
+        names -= _attachments_in_use(name)
+    return [IMAGES_DIR / ".references" / n for n in sorted(names)]
+
+
 def _session_media_in_use(exclude):
     """Media filenames every *other* session still references.
 
@@ -341,7 +430,7 @@ def delete_session(safe_name, delete_media=False):
 
     Raises FileNotFoundError if the session doesn't exist. Returns
     ``{"deleted_media": [names], "kept_shared": n}`` — both empty when
-    ``delete_media`` is false.
+    ``delete_media`` is false. An LLM chat's attachments go too, uncounted.
 
     Media that another session still references is kept (see
     _session_media_in_use). Media that is simply gone is a silent no-op, which is
@@ -359,7 +448,7 @@ def delete_session(safe_name, delete_media=False):
     if not path.is_file():
         raise FileNotFoundError(safe_name)
 
-    targets, shared = [], 0
+    targets, shared, attachments = [], 0, []
     if delete_media:
         try:
             doc = json.loads(path.read_text())
@@ -370,8 +459,15 @@ def delete_session(safe_name, delete_media=False):
             in_use = _session_media_in_use(safe_name)
             targets = sorted(names - in_use)
             shared = len(names & in_use)
+            attachments = _own_attachments(doc, safe_name)
 
     path.unlink()
+
+    for attachment in attachments:
+        try:
+            attachment.unlink(missing_ok=True)
+        except OSError:
+            continue
 
     deleted = []
     for name in targets:
@@ -404,6 +500,7 @@ def session_delete_preview(safe_name):
     names = session_media_filenames(doc)
     in_use = _session_media_in_use(safe_name)
     media = [n for n in (names - in_use) if (IMAGES_DIR / n).is_file()]
+    media += [p for p in _own_attachments(doc, safe_name) if p.is_file()]
     return {"media": len(media), "shared": len(names & in_use)}
 
 

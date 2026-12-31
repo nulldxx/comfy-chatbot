@@ -105,9 +105,11 @@ class HealthAndModelTests(_Fixture):
         self.answers = [(200, {"data": [row("a", "unloaded"), row("b", "loaded"), row("c", "failed")]}),
                         (500, {})]
         self.assertEqual(basalt.list_models(HOST),
-                         {"models": ["a", "b"], "default": "b", "running": True})
+                         {"models": ["a", "b"], "default": "b", "chat_default": "b",
+                          "running": True})
         self.assertEqual(basalt.list_models(HOST),
-                         {"models": ["a", "b"], "default": "a", "running": False})
+                         {"models": ["a", "b"], "default": "a", "chat_default": "a",
+                          "running": False})
 
     def test_the_default_is_gemma_even_when_another_is_loaded(self):
         def default(*names, wanted="gemma4", loaded=()):
@@ -119,6 +121,11 @@ class HealthAndModelTests(_Fixture):
         self.assertEqual(default("a", "b", wanted="", loaded=["b"]), "b")
         self.assertIsNone(default())
 
+    def test_llm_chats_have_their_own_default(self):
+        self.assertEqual(basalt._defaults(["gemma4", "qwen4", "qwen4-unbound"]),
+                         {"default": "gemma4", "chat_default": "qwen4-unbound"})
+        self.assertEqual(basalt._defaults(["a", "gemma4"])["chat_default"], "gemma4")
+
     def test_the_expected_default_needs_no_connection(self):
         self.assertEqual(basalt.expected_default(HOST), config.BASALT_DEFAULT_MODEL)
         basalt._remember(HOST, ["qwen4", "gemma4-heretic"])
@@ -128,7 +135,8 @@ class HealthAndModelTests(_Fixture):
         (self.dir / ".basalt-models.json").write_text("{")
         with patch.object(config, "BASALT_PORT", 1):
             self.assertEqual(basalt.list_models(HOST),
-                             {"models": [], "default": None, "running": False})
+                             {"models": [], "default": None, "chat_default": None,
+                              "running": False})
 
 
 class ChatTests(_Fixture):
@@ -185,6 +193,19 @@ class ChatTests(_Fixture):
                          "Hello")
         # A long reply that hit the end is kept: dropping turns wouldn't help it.
         self.assertEqual(self._chat(stream(delta(content="long"), delta("length", 9000))), "long")
+
+    def test_streams_pieces_and_says_when_it_starts_again(self):
+        seen = []
+        self.answers = [stream(delta(content="Hel"), delta("length", 3)),
+                        stream(delta(content="Hel"), delta(content="lo"), delta("stop", 2))]
+        text = basalt.chat(HOST, "m", self.TURNS, threading.Event(), on_delta=seen.append,
+                           on_reset=lambda: seen.append(None), reasoning_effort="none")
+        self.assertEqual((text, seen), ("Hello", ["Hel", None, "Hel", "lo"]))
+        self.assertEqual(self.asked[0]["reasoning_effort"], "none")
+
+    def test_a_refusal_is_told_from_a_failure(self):
+        with self.assertRaises(basalt.RefusedError):
+            self._chat(error(400, "this model does not read video"))
 
     def test_a_question_too_long_by_itself_fails(self):
         with self.assertRaisesRegex(basalt.BasaltError, "context"):

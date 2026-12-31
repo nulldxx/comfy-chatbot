@@ -11,6 +11,8 @@ from comfy_chatbot.generation_pipeline import (
     AutoUpscale, GenerationRequest, ReferenceSet, UpscaleSpec, VideoSpec)
 from comfy_chatbot.generation_service import BATCH_STEP_KINDS
 from comfy_chatbot.image_store import resolve_input_image, resolve_reference
+from comfy_chatbot.llm_chats import MAX_ATTACHMENTS
+from comfy_chatbot.persistence import slugify
 from comfy_chatbot.services.errors import ApiError
 
 
@@ -362,20 +364,45 @@ def parse_llm_model(value):
     return value.strip()
 
 
-def parse_chat_messages(data):
-    """The /llm-chat turns in ``data["messages"]``, ending with the user's new one."""
-    messages = data.get("messages")
-    if not isinstance(messages, list) or not messages:
-        raise ApiError("messages must be a non-empty list")
+def json_object(request):
+    """The request's JSON body, which must be an object."""
+    data = request.get_json(force=True)
+    if not isinstance(data, dict):
+        raise ApiError("The request must be a JSON object")
+    return data
+
+
+def parse_chat_name(name):
+    if not name or slugify(name) != name:
+        raise ApiError("Invalid chat name")
+    return name
+
+
+def parse_attachments(data):
+    """The {kind, url, name} attachments of a question to an LLM chat."""
+    items = data.get("attachments") or []
+    if not isinstance(items, list) or len(items) > MAX_ATTACHMENTS:
+        raise ApiError(f"attachments must be a list of at most {MAX_ATTACHMENTS} files")
     out = []
-    for m in messages:
-        if (not isinstance(m, dict) or m.get("role") not in ("user", "assistant")
-                or not isinstance(m.get("content"), str) or not m["content"].strip()):
-            raise ApiError("Each message needs a role (user or assistant) and text content")
-        out.append({"role": m["role"], "content": m["content"]})
-    if out[-1]["role"] != "user":
-        raise ApiError("The last message must be the user's")
+    for item in items:
+        if not isinstance(item, dict) or not all(
+                isinstance(item.get(key), str) for key in ("kind", "url", "name")):
+            raise ApiError("Each attachment needs a kind, a url and a name")
+        out.append({"kind": item["kind"], "url": item["url"], "name": item["name"][:200]})
     return out
+
+
+def parse_llm_chat_settings(data):
+    """(system prompt, settings to save) of an LLM chat."""
+    system = data.get("system") or ""
+    if not isinstance(system, str):
+        raise ApiError("system must be text")
+    server = {key: data.get(field) for key, field in (
+        ("name", "server_name"), ("address", "server"), ("os", "server_os"))}
+    if any(value is not None and not isinstance(value, str) for value in server.values()):
+        raise ApiError("server must be text")
+    return system.strip(), {"model": parse_llm_model(data.get("model")),
+                            "server": server if server["address"] else None}
 
 
 def parse_sequence_llm(data):

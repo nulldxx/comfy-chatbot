@@ -284,6 +284,8 @@ SERVER_POWER_TIMEOUT = float(os.environ.get('SERVER_POWER_TIMEOUT', '15'))
 BASALT_PORT = int(os.environ.get('BASALT_PORT', '8080'))
 # The model used when a chat hasn't picked one: a name, or the start of one.
 BASALT_DEFAULT_MODEL = os.environ.get('BASALT_DEFAULT_MODEL', 'gemma4')
+# The same, for LLM chats. If the server doesn't have it they use the one above.
+BASALT_CHAT_MODEL = os.environ.get('BASALT_CHAT_MODEL', 'qwen4-unbound')
 # How long a job waits for an engine to answer after asking for it. Neither includes
 # loading a model.
 BASALT_START_TIMEOUT = float(os.environ.get('BASALT_START_TIMEOUT', '180'))

@@ -40,6 +40,10 @@ class _ContextFull(BasaltError):
     pass
 
 
+class RefusedError(BasaltError):
+    """Basalt won't take the request as it stands, such as media its model can't read."""
+
+
 def state(host, timeout=None):
     """"loaded", "loading" or "idle" (no model until the next request), or None if Basalt
     isn't taking requests. It answers 503 while it is still reading its configuration.
@@ -113,14 +117,23 @@ def _remember(host, models):
             log.warning("Could not remember Basalt's models: %s", e)
 
 
+def _named(models, wanted):
+    """The model called ``wanted``, or the first whose name starts with it, or None."""
+    if wanted in models:
+        return wanted
+    return next((name for name in models if wanted and name.startswith(wanted)), None)
+
+
 def _default_model(models, loaded=()):
     """The model that answers when none is picked: BASALT_DEFAULT_MODEL, exactly or as the
     start of a name, else a loaded one, else the first."""
-    wanted = config.BASALT_DEFAULT_MODEL
-    if wanted in models:
-        return wanted
-    matches = [name for name in models if wanted and name.startswith(wanted)]
-    return next(iter(matches or loaded or models), None)
+    return _named(models, config.BASALT_DEFAULT_MODEL) or next(iter(loaded or models), None)
+
+
+def _defaults(models, loaded=()):
+    """The default for /llm and for LLM chats."""
+    default = _default_model(models, loaded)
+    return {"default": default, "chat_default": _named(models, config.BASALT_CHAT_MODEL) or default}
 
 
 def expected_default(host):
@@ -129,7 +142,7 @@ def expected_default(host):
 
 
 def list_models(host):
-    """{models, default, running}. While Basalt is down these are the models it had last time."""
+    """{models, default, chat_default, running}. While Basalt is down these are the models it had last time."""
     try:
         response = requests.get(f"http://{host}:{config.BASALT_PORT}/v1/models",
                                 timeout=config.SERVER_PROBE_TIMEOUT)
@@ -138,12 +151,12 @@ def list_models(host):
                 for row in response.json()["data"]]
     except (requests.exceptions.RequestException, ValueError, KeyError, TypeError, AttributeError):
         models = _remembered().get(host) or []
-        return {"models": models, "default": _default_model(models), "running": False}
+        return {"models": models, **_defaults(models), "running": False}
     models = [name for name, status in rows if status != "failed"]
     if models:
         _remember(host, models)
     loaded = [name for name, status in rows if status in ("loaded", "loading")]
-    return {"models": models, "default": _default_model(models, loaded), "running": True}
+    return {"models": models, **_defaults(models, loaded), "running": True}
 
 
 # ---------------------------------------------------------------------------
@@ -151,16 +164,22 @@ def list_models(host):
 # ---------------------------------------------------------------------------
 
 def user_message(text, image=None):
-    """A user turn, with an optional image file. Basalt won't fetch a URL for a remote
-    client, so the image travels inline."""
-    if image is None:
-        return {"role": "user", "content": text}
-    path = Path(image)
-    mime = mimetypes.guess_type(path.name)[0] or "image/png"
-    data = base64.b64encode(path.read_bytes()).decode()
-    return {"role": "user", "content": [
-        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}},
-        {"type": "text", "text": text}]}
+    """A user turn, with an optional image file."""
+    return {"role": "user",
+            "content": text if image is None else media_content(text, [("image", image)])}
+
+
+def media_content(text, media):
+    """Message content for ``text`` and ``media``, (kind, path) pairs of kind "image" or
+    "video". Basalt won't fetch a URL for a remote client, so the files travel inline."""
+    parts = []
+    for kind, path in media:
+        path = Path(path)
+        mime = (mimetypes.guess_type(path.name, strict=False)[0]
+                or {"image": "image/png", "video": "video/mp4"}[kind])
+        data = base64.b64encode(path.read_bytes()).decode()
+        parts.append({"type": f"{kind}_url", f"{kind}_url": {"url": f"data:{mime};base64,{data}"}})
+    return parts + ([{"type": "text", "text": text}] if text else [])
 
 
 def _error(detail, status=None):
@@ -170,7 +189,7 @@ def _error(detail, status=None):
     message = str(message or f"Basalt returned HTTP {status}")
     if status in (None, 400) and "context" in message.lower():
         return _ContextFull(message)
-    return BasaltError(message)
+    return RefusedError(message) if status == 400 else BasaltError(message)
 
 
 def _events(response, cancel_event):
@@ -192,10 +211,10 @@ def _events(response, cancel_event):
         yield event
 
 
-def _ask(host, model, messages, cancel_event, on_progress):
+def _ask(host, model, messages, cancel_event, on_progress, on_delta, options):
     """One request. Returns (text, ran_out), ran_out meaning the context left little room."""
     body = json.dumps({"model": model, "messages": messages, "stream": True,
-                       "max_tokens": 0})            # 0 = whatever the context leaves
+                       "max_tokens": 0, **options})     # 0 = whatever the context leaves
     # http.client rather than requests, whose line iterator holds back short chunks.
     connection = http.client.HTTPConnection(host, config.BASALT_PORT, timeout=CONNECT_TIMEOUT)
     try:
@@ -224,7 +243,9 @@ def _ask(host, model, messages, cancel_event, on_progress):
                 if now != phase:
                     phase = now
                     on_progress(now)
-                parts.append(delta.get("content") or "")
+                if delta.get("content"):
+                    parts.append(delta["content"])
+                    on_delta(delta["content"])
     except (OSError, http.client.HTTPException, ValueError) as e:
         if cancel_event.is_set():
             raise JobCancelled() from e
@@ -246,15 +267,23 @@ def _drop_oldest(messages, exchanges):
     return system + turns[questions[min(exchanges, len(questions) - 1)]:]
 
 
-def chat(host, model, messages, cancel_event, on_progress=lambda message: None):
+def _ignore(*_args):
+    pass
+
+
+def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ignore,
+         on_reset=_ignore, **options):
     """The model's reply to ``messages`` (OpenAI-style turns, ending with a question).
 
     A conversation too long for the context loses its oldest turns until it fits.
+    ``on_delta`` gets the reply piece by piece, and ``on_reset`` is called if it has to
+    start again. ``options`` are further fields of the request.
     """
     drop = 1
     while True:
         try:
-            text, ran_out = _ask(host, model, messages, cancel_event, on_progress)
+            text, ran_out = _ask(host, model, messages, cancel_event, on_progress,
+                                 on_delta, options)
             full = None
         except _ContextFull as e:
             text, ran_out, full = "", True, e
@@ -262,6 +291,7 @@ def chat(host, model, messages, cancel_event, on_progress=lambda message: None):
         if shorter is None:
             break
         messages, drop = shorter, drop * 2
+        on_reset()
         on_progress("The conversation is too long for the model: forgetting its oldest turns…")
     if full is not None:
         raise full

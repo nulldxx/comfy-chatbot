@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import logging
 import time
 import uuid
 import threading
@@ -12,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, gpu_engine, grok
+from comfy_chatbot import basalt, gpu_engine, grok, llm_chats
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -25,12 +26,17 @@ from comfy_chatbot.prompt_builders import apply_replacements, build_video_prompt
 from comfy_chatbot.seed_store import forget as forget_seed
 from comfy_chatbot.llm_client import BadReplyError, Llm, LlmError
 from comfy_chatbot.prompt_writer import generate_prompt_sequence, generate_video_prompt_sequence
+from comfy_chatbot.services.errors import ApiError
+
+log = logging.getLogger("comfy_chatbot.app")
 
 # In-memory job tracking. Each job record carries:
 #   status:          "pending" | "running" | "done" | "error" | "cancelled"
 #   kind:            "image" | "video" | "text" | "sequence" | "sequence-run" | "batch-run" | "task"
 #   workflow_name:   filename of the workflow template (None for sequence jobs)
-#   recording_name:  chat file a sequence-run/batch-run appends images to (those kinds only)
+#   recording_name:  chat file a sequence-run/batch-run appends images to, or an LLM chat's
+#                    turn its question and answer
+#   question:        the question of an LLM chat's turn
 #   prompt:          user prompt (empty string for upscale/sequence)
 #   summary:         short human label for /jobs cards
 #   server:          ComfyUI server address (None for sequence jobs)
@@ -419,30 +425,160 @@ def _error_event(error):
     return event
 
 
-def _start_llm_job(server_address, model, messages, question):
-    """Ask for the reply to ``messages`` as a tracked job; return the job_id.
+def start_llm_question_job(prompt, image, model, server_address):
+    """Ask one question, optionally about an image file (/llm). "done" carries ``text``."""
+    def ask(emit, job_id):
+        return {"text": ask_basalt(job_id, server_address, model,
+                                   [basalt.user_message(prompt, image)], emit)}
 
-    The "done" event carries ``text``, and ``messages``, everything this added to the
-    conversation. Today that is one reply. A turn that uses tools would loop here and
-    return the calls and their results as well.
+    return start_background_job(ask, kind="text", summary=_build_summary(None, prompt, "text"))
+
+
+# ---------------------------------------------------------------------------
+# LLM chats (llm_chats.py holds their files and messages)
+# ---------------------------------------------------------------------------
+
+DELTA_SECONDS = 0.1
+
+# Held while checking that a chat has no turn running and starting one.
+_llm_turn_lock = threading.Lock()
+
+
+class _ReplyStream:
+    """Sends an answer to the job's watchers as it is written, a few pieces at a time."""
+
+    def __init__(self, channel):
+        self.channel, self.text = channel, ""
+        self.sent, self.last = 0, 0.0
+
+    def add(self, piece):
+        self.text += piece
+        if time.monotonic() - self.last >= DELTA_SECONDS:
+            self.flush()
+
+    def flush(self):
+        if self.sent < len(self.text):
+            self.channel.send(json.dumps({"type": "delta", "text": self.text[self.sent:]}))
+        self.sent, self.last = len(self.text), time.monotonic()
+
+    def reset(self):
+        self.text, self.sent = "", 0
+        self.channel.send(json.dumps({"type": "reset"}))
+
+
+def _active_turn_locked(name):
+    """(job_id, job) of the turn being answered in an LLM chat. Caller holds jobs_lock."""
+    return next(((job_id, job) for job_id, job in jobs.items()
+                 if job.get("question") and job.get("recording_name") == name
+                 and job["status"] not in TERMINAL_STATUSES), (None, None))
+
+
+def active_llm_turn(name):
+    """{job_id, question} of the turn being answered in an LLM chat, or None."""
+    with jobs_lock:
+        job_id, job = _active_turn_locked(name)
+        return {"job_id": job_id, "question": job["question"]} if job else None
+
+
+def drop_llm_turn(name):
+    """Stop the chat's turn, if any, without saving it: the chat is being deleted."""
+    with jobs_lock:
+        _, job = _active_turn_locked(name)
+        if job:
+            job["recording_name"] = None
+            job["cancel"].set()
+
+
+def _save_llm_turn(job_id, messages, system, settings):
+    """Save to whatever the chat is called by now. Under jobs_lock, like
+    append_image_to_recording, so that a rename or a deletion can't come in between."""
+    with jobs_lock:
+        name = jobs[job_id]["recording_name"]
+        if name:
+            llm_chats.append_turn(name, messages, system=system, settings=settings)
+
+
+def _name_llm_chat(job_id, title):
+    """Give a chat that has a made-up name a title. Returns its name either way."""
+    with jobs_lock:
+        name = jobs[job_id]["recording_name"]
+    if not title or not name or not llm_chats.is_temporary(name):
+        return name
+    for n in range(1, 100):
+        wanted = title if n == 1 else f"{title}-{n}"
+        try:
+            rename_and_retarget_session(name, wanted)
+            return wanted
+        except FileExistsError:
+            continue
+        except OSError:             # renamed or deleted by the user meanwhile
+            break
+    with jobs_lock:
+        return jobs[job_id]["recording_name"]
+
+
+def start_llm_chat_turn(name, question, system, settings, server_address):
+    """Answer ``question``, a message as llm_chats stores them, in the chat ``name``.
+
+    A failed turn saves nothing. A stopped one saves what was written, if anything.
     """
     def turn(emit, job_id):
-        text = ask_basalt(job_id, server_address, model, messages, emit)
-        return {"text": text, "messages": [{"role": "assistant", "content": text}]}
+        with jobs_lock:
+            job = jobs[job_id]
+        cancel_event, reply = job["cancel"], _ReplyStream(job["channel"])
+        host = gpu_engine.host_of(server_address)
+        title = llm_chats.fallback_title(question["content"])
+        with gpu_engine.llm_session(host, lambda h: busy_job_on(h, exclude=job_id),
+                                    cancel_event, emit):
+            model = settings["model"] or basalt.list_models(host)["chat_default"]
+            if not model:
+                raise basalt.BasaltError(f"Basalt on {host} has no usable models")
 
-    return start_background_job(turn, kind="text", summary=_build_summary(None, question, "text"))
+            def ask(earlier_media):
+                return basalt.chat(host, model,
+                                   llm_chats.basalt_messages(system, messages, earlier_media),
+                                   cancel_event, emit, reply.add, reply.reset)
 
+            stopped = False
+            try:
+                try:
+                    text = ask(True)
+                except basalt.RefusedError:
+                    # Perhaps the model was changed for one that can't read older media.
+                    if not llm_chats.has_earlier_media(messages):
+                        raise
+                    text = ask(False)
+            except JobCancelled:
+                text, stopped = reply.text.strip(), True
+                if not text:
+                    raise
+            reply.flush()
 
-def start_llm_question_job(prompt, image, model, server_address):
-    """Ask one question, optionally about an image file (/llm)."""
-    return _start_llm_job(server_address, model, [basalt.user_message(prompt, image)], prompt)
+            answer = {"role": "assistant", "content": text, **({"stopped": True} if stopped else {})}
+            _save_llm_turn(job_id, [question, answer], system, settings)
 
+            with jobs_lock:
+                current = job["recording_name"]
+            if current and llm_chats.is_temporary(current) and not stopped:
+                emit("Naming the chat…")
+                try:
+                    title = llm_chats.title_slug(basalt.chat(
+                        host, model, llm_chats.title_request(question["content"], text),
+                        cancel_event, reasoning_effort="none", max_tokens=40)) or title
+                except (basalt.BasaltError, JobCancelled) as e:
+                    log.info("Could not ask for a chat title: %s", e)
+        return {"text": text, "stopped": stopped, "name": _name_llm_chat(job_id, title)}
 
-def start_llm_chat_turn(messages, system, model, server_address):
-    """Ask for the next turn of a conversation (/llm-chat). ``messages`` are the user and
-    assistant turns so far, ending with the new question."""
-    conversation = ([{"role": "system", "content": system}] if system else []) + messages
-    return _start_llm_job(server_address, model, conversation, messages[-1]["content"])
+    with _llm_turn_lock:
+        if active_llm_turn(name):
+            raise ApiError("This chat is still being answered", 409)
+        saved = llm_chats.load(name)
+        if saved:
+            llm_chats.update_settings(name, system=system, settings=settings)
+        messages = [*(saved["messages"] if saved else []), question]
+        return start_background_job(
+            turn, kind="text", summary=_build_summary(None, question["content"], "text"),
+            recording_name=name, question=question)
 
 
 def _upscale_request(auto, url, server_address, server_os):
@@ -1614,13 +1750,14 @@ def run_background_job(job_id, fn):
         channel.close()
 
 
-def start_background_job(fn, kind="task", summary=None):
+def start_background_job(fn, kind="task", summary=None, **fields):
     """Run fn(emit, job_id) on a daemon thread as a tracked job; return its job_id.
 
     fn receives an ``emit(message)`` callable to push progress lines, and may
     return a dict whose keys are merged into the terminal ``done`` SSE event (so
     the client can render structured results). Any exception becomes an ``error``
-    event. Streamable at /api/progress/<job_id> like any generation job.
+    event. Streamable at /api/progress/<job_id> like any generation job. ``fields`` are
+    added to the job's record.
     """
     job_id = str(uuid.uuid4())
     with jobs_lock:
@@ -1639,6 +1776,7 @@ def start_background_job(fn, kind="task", summary=None):
             "started_at": time.time(),
             "finished_at": None,
             "error": None,
+            **fields,
         }
         _evict_old_jobs_locked()
 

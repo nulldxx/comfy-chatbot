@@ -8,7 +8,11 @@ from werkzeug.utils import secure_filename
 from comfy_chatbot import config
 from comfy_chatbot import media_metadata
 from comfy_chatbot import seed_store
-from comfy_chatbot.generation_service import rename_and_retarget_session
+from comfy_chatbot.generation_service import (
+    active_llm_turn,
+    drop_llm_turn,
+    rename_and_retarget_session,
+)
 from comfy_chatbot.image_store import select_images
 from comfy_chatbot.persistence import (
     delete_session,
@@ -140,7 +144,8 @@ def media_metadata_response(path, seed):
 @login_required
 @requires_output_storage
 def api_chats_list():
-    return jsonify(list_sessions())
+    """Every saved chat, newest first; with ``?q=``, those containing all its words."""
+    return jsonify(list_sessions(request.args.get("q", "")))
 
 
 @bp.route("/api/chats", methods=["POST"])
@@ -203,6 +208,9 @@ def api_chat_load(name):
         return jsonify({"error": "Chat not found"}), 404
     except Exception as e:
         return jsonify({"error": f"Could not read chat: {e}"}), 500
+    if data.get("kind") == "llm":
+        # An answer still being written: the client shows its question and rejoins it.
+        data["active_turn"] = active_llm_turn(safe)
     return jsonify(data)
 
 
@@ -240,6 +248,7 @@ def api_chat_delete(name):
     if not safe or safe != name:
         return jsonify({"error": "Invalid chat name"}), 400
     delete_media = request.args.get("media") == "1"
+    drop_llm_turn(safe)
     try:
         result = delete_session(safe, delete_media=delete_media)
     except FileNotFoundError:

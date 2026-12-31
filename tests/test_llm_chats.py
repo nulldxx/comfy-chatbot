@@ -1,0 +1,269 @@
+"""Tests for LLM chats: turns, titles, attachments and search. See ADR/llm-chats.md."""
+
+import json
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import patch
+
+from comfy_chatbot import basalt, gpu_engine, image_store, llm_chats, persistence
+from comfy_chatbot import generation_service as gs
+from comfy_chatbot.app import app
+
+NAME = "temp-20261231-101010"
+PIC = {"kind": "image", "url": "/references-file/a.png", "name": "cat.png"}
+CLIP = {"kind": "video", "url": "/references-file/b.mp4", "name": "b.mp4"}
+
+
+class _Fixture(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.refs = self.dir / ".references"
+        self.refs.mkdir()
+        (self.refs / "a.png").write_bytes(b"pic")
+        (self.refs / "b.mp4").write_bytes(b"clip!")
+        self.asked = []
+        for p in (patch.object(persistence, "IMAGES_DIR", self.dir),
+                  patch.object(image_store, "REFERENCES_DIR", self.refs),
+                  patch.object(gpu_engine, "llm_session", return_value=nullcontext()),
+                  patch.object(basalt, "list_models", return_value={"chat_default": "qwen4-unbound"}),
+                  patch.object(basalt, "chat", side_effect=self._basalt)):
+            p.start()
+            self.addCleanup(p.stop)
+        app.testing = True
+        self.client = app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["authenticated"] = True
+
+    def answer(self, messages, cancel, on_delta):
+        on_delta("Hello ")
+        on_delta("Ann")
+        return "Hello Ann"
+
+    def title(self, cancel):
+        return '"Greeting Ann"\n'
+
+    def _basalt(self, _host, model, messages, cancel, on_progress=None, on_delta=None,
+                on_reset=None, **options):
+        if options:
+            return self.title(cancel)
+        self.asked.append((model, messages))
+        return self.answer(messages, cancel, on_delta)
+
+    def ask(self, name=NAME, wait=True, **body):
+        resp = self.client.post(f"/api/llm-chats/{name}/turn", json={"server": "box:1", **body})
+        self.assertEqual(resp.status_code, 200, resp.get_json())
+        job = gs.jobs[resp.get_json()["job_id"]]
+        if wait:
+            self.finish(job)
+        return job
+
+    def finish(self, job):
+        deadline = time.time() + 5
+        while not job["channel"].closed and time.time() < deadline:
+            time.sleep(0.005)
+        return [json.loads(e) for e in job["channel"].snapshot()][-1]
+
+    def doc(self, name):
+        path = self.dir / "sessions" / f"{name}.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def hold(self):
+        """Make the model write "Part" and then wait to be released or cancelled."""
+        started, release = threading.Event(), threading.Event()
+
+        def answer(_messages, cancel, on_delta):
+            on_delta("Part ")
+            started.set()
+            while not release.is_set():
+                if cancel.wait(0.005):
+                    raise gs.JobCancelled()
+            return "Part two"
+        self.answer = answer
+        return started, release
+
+
+class TurnTests(_Fixture):
+    def test_a_turn_is_saved_and_the_chat_named(self):
+        job = self.ask(text=" hi, I'm Ann ", system=" Be a pirate ", server_name="Box")
+        events = [json.loads(e) for e in job["channel"].snapshot()]
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "delta"), "Hello Ann")
+        self.assertEqual(events[-1], {"type": "done", "text": "Hello Ann", "stopped": False,
+                                      "name": "greeting-ann"})
+        self.assertIsNone(self.doc(NAME))
+        doc = self.doc("greeting-ann")
+        self.assertEqual(doc["messages"], [{"role": "user", "content": "hi, I'm Ann"},
+                                           {"role": "assistant", "content": "Hello Ann"}])
+        self.assertEqual((doc["kind"], doc["system"], doc["recordingName"]),
+                         ("llm", "Be a pirate", "greeting-ann"))
+        self.assertEqual(doc["settings"], {"model": None, "server": {
+            "name": "Box", "address": "box:1", "os": None}})
+        self.assertEqual(self.asked[0][0], "qwen4-unbound")
+
+    def test_the_next_turn_sends_the_whole_conversation(self):
+        self.ask(text="one", system="S")
+        self.ask("greeting-ann", text="two", system="S", model="gemma4")
+        self.assertEqual(self.asked[1], ("gemma4", [
+            {"role": "system", "content": "S"}, {"role": "user", "content": "one"},
+            {"role": "assistant", "content": "Hello Ann"}, {"role": "user", "content": "two"}]))
+        self.assertEqual(self.doc("greeting-ann")["settings"]["model"], "gemma4")
+
+    def test_a_title_already_taken_gets_a_number(self):
+        self.ask(text="one")
+        self.assertEqual(self.finish(self.ask(text="one"))["name"], "greeting-ann-2")
+
+    def test_without_a_title_the_question_names_the_chat(self):
+        def fail(_cancel):
+            raise basalt.BasaltError("no")
+        self.title = fail
+        done = self.finish(self.ask(text="What is the tallest lighthouse in the world?"))
+        self.assertEqual(done["name"], "what-is-the-tallest-lighthouse-in")
+        self.title = lambda _cancel: "日本"
+        self.assertEqual(self.finish(self.ask(text="日本"))["name"], NAME)
+
+    def test_a_failure_saves_nothing(self):
+        def answer(_m, _c, on_delta):
+            on_delta("Hel")
+            raise basalt.BasaltError("boom")
+        self.answer = answer
+        self.assertEqual(self.finish(self.ask(text="x")), {"type": "error", "message": "boom"})
+        self.assertIsNone(self.doc(NAME))
+
+    def test_stop_keeps_what_was_written(self):
+        started, _ = self.hold()
+        job = self.ask(text="tell me a story", wait=False)
+        started.wait(5)
+        job["cancel"].set()
+        done = self.finish(job)
+        self.assertEqual((done["text"], done["stopped"], done["name"]),
+                         ("Part", True, "tell-me-a-story"))
+        self.assertEqual(self.doc("tell-me-a-story")["messages"][1],
+                         {"role": "assistant", "content": "Part", "stopped": True})
+
+    def test_stop_before_anything_was_written(self):
+        def answer(*_args):
+            raise gs.JobCancelled()
+        self.answer = answer
+        self.assertEqual(self.finish(self.ask(text="x"))["type"], "cancelled")
+        self.assertIsNone(self.doc(NAME))
+
+    def test_one_turn_at_a_time_and_loading_finds_it(self):
+        self.ask(text="one")
+        started, release = self.hold()
+        job = self.ask("greeting-ann", text="two", wait=False)
+        started.wait(5)
+        resp = self.client.post("/api/llm-chats/greeting-ann/turn", json={"text": "three"})
+        self.assertEqual(resp.status_code, 409)
+        loaded = self.client.get("/api/chats/greeting-ann").get_json()
+        self.assertEqual(loaded["active_turn"]["question"], {"role": "user", "content": "two"})
+        self.assertEqual(len(loaded["messages"]), 2)
+        release.set()
+        self.finish(job)
+        self.assertIsNone(self.client.get("/api/chats/greeting-ann").get_json()["active_turn"])
+
+    def test_renamed_while_being_answered(self):
+        self.ask(text="one")
+        started, release = self.hold()
+        job = self.ask("greeting-ann", text="two", wait=False)
+        started.wait(5)
+        self.client.post("/api/chats/rename", json={"from": "greeting-ann", "to": "mine"})
+        release.set()
+        self.assertEqual(self.finish(job)["name"], "mine")
+        self.assertEqual(len(self.doc("mine")["messages"]), 4)
+        self.assertIsNone(self.doc("greeting-ann"))
+
+    def test_deleted_while_being_answered(self):
+        self.ask(text="one")
+        started, _ = self.hold()
+        job = self.ask("greeting-ann", text="two", wait=False)
+        started.wait(5)
+        self.client.delete("/api/chats/greeting-ann?media=1")
+        self.finish(job)
+        self.assertIsNone(self.doc("greeting-ann"))
+
+    def test_settings_can_change_between_turns(self):
+        url = "/api/llm-chats/greeting-ann"
+        self.assertEqual(self.client.patch(url, json={"system": "x"}).status_code, 404)
+        self.ask(text="one")
+        self.assertEqual(self.client.patch(url, json={"system": "x", "model": "m"}).status_code, 200)
+        doc = self.doc("greeting-ann")
+        self.assertEqual((doc["system"], doc["settings"]["model"]), ("x", "m"))
+
+    def test_an_image_chat_is_left_alone(self):
+        persistence.save_session("pics", {"messages": []})
+        resp = self.client.post("/api/llm-chats/pics/turn", json={"text": "x"})
+        self.assertEqual((resp.status_code, resp.get_json()["error"]), (400, "pics is not an LLM chat"))
+
+
+class AttachmentTests(_Fixture):
+    def test_media_travels_inline_and_stays_in_the_conversation(self):
+        self.ask(attachments=[PIC, CLIP])
+        self.ask("greeting-ann", text="and now?")
+        for _, messages in self.asked:
+            self.assertEqual(messages[0]["content"], [
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,cGlj"}},
+                {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,Y2xpcCE="}}])
+
+    def test_the_oldest_media_gives_way(self):
+        turns = [{"role": "user", "content": "1", "attachments": [PIC]},
+                 {"role": "assistant", "content": "a"},
+                 {"role": "user", "content": "2", "attachments": [CLIP]}]
+        with patch.object(llm_chats, "MAX_MEDIA_BYTES", 6):
+            out = llm_chats.basalt_messages("", turns)
+        self.assertEqual(out[0]["content"], "[image no longer available: cat.png]\n1")
+        self.assertEqual(out[2]["content"][0]["type"], "video_url")
+
+    def test_too_much_media_is_refused(self):
+        with patch.object(llm_chats, "MAX_MEDIA_BYTES", 6):
+            resp = self.client.post(f"/api/llm-chats/{NAME}/turn", json={"attachments": [PIC, CLIP]})
+        self.assertEqual(resp.status_code, 413)
+
+    def test_a_model_that_cannot_read_older_media(self):
+        def answer(messages, _cancel, _on_delta):
+            if any(isinstance(m["content"], list) for m in messages):
+                raise basalt.RefusedError("no video input")
+            return "fine"
+        self.ask(text="look", attachments=[CLIP])
+        self.answer = answer
+        self.assertEqual(self.finish(self.ask("greeting-ann", text="so?"))["text"], "fine")
+        self.assertEqual(self.finish(self.ask("greeting-ann", attachments=[CLIP]))["message"],
+                         "no video input")
+
+    def test_deleting_the_chat_deletes_them_unless_shared(self):
+        self.ask(text="look", attachments=[PIC, CLIP])
+        persistence.save_session("other", {"messages": [], "settings": {
+            "references": {"videos": [CLIP["url"]], "enabled": {"videos": [True]}}}})
+        preview = self.client.get("/api/chats/greeting-ann/delete-preview").get_json()
+        self.assertEqual(preview["media"], 1)
+        self.client.delete("/api/chats/greeting-ann?media=1")
+        self.assertEqual([p.name for p in self.refs.iterdir()], ["b.mp4"])
+
+
+class ListTests(_Fixture):
+    def test_kinds_and_search(self):
+        self.ask(text="Tell me about the Eddystone Lighthouse", attachments=[PIC])
+        persistence.save_session("sea-views", {
+            "sessionImages": ["/images/x.png"], "imagePrompts": {"/images/x.png": "a Lighthouse at dusk"},
+            "messages": [{"role": "bot", "images": [], "text": "Done — 1 result(s)"}]})
+
+        def names(q=""):
+            return sorted(r["name"] for r in self.client.get("/api/chats", query_string={"q": q}).get_json())
+        rows = {r["name"]: r for r in self.client.get("/api/chats").get_json()}
+        self.assertEqual([(rows[n]["kind"], rows[n]["message_count"]) for n in ("greeting-ann", "sea-views")],
+                         [("llm", 2), ("image", 1)])
+        self.assertEqual(names("lighthouse"), ["greeting-ann", "sea-views"])
+        self.assertEqual(names("DUSK sea"), ["sea-views"])
+        self.assertEqual(names("cat.png"), ["greeting-ann"])
+        self.assertEqual(names("result(s)"), [])        # status lines aren't content
+        self.assertEqual(names("sea views"), ["sea-views"])
+        row = self.client.get("/api/chats?q=eddystone").get_json()[0]
+        self.assertEqual(row["snippet"], "Tell me about the Eddystone Lighthouse")
+
+
+if __name__ == "__main__":
+    unittest.main()
