@@ -22,7 +22,10 @@ max_requests_jitter = 0
 accesslog = "-"
 errorlog = "-"
 loglevel = "info"
-access_log_format = '%(h)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s" %(D)s'
+# Docker keeps this log outside the encrypted volumes, so the logger cuts chat names and
+# search text out of each address, and the referrer is left out. See ADR/private-logs.md.
+logger_class = "comfy_chatbot.gunicorn_logger.PrivateLogger"
+access_log_format = '%(h)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(a)s" %(D)s'
 
 proc_name = "comfy-chatbot"
 

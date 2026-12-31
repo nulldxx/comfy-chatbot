@@ -5,11 +5,10 @@ at the repository root, beside this package.
 
 from pathlib import Path
 
-from flask import Flask
-
 from comfy_chatbot import archive_browse
 from comfy_chatbot import config
 from comfy_chatbot import idle_lock
+from comfy_chatbot.privacy import PrivateFlask
 from comfy_chatbot.routes import BLUEPRINTS
 from comfy_chatbot.routes.errors import handle_api_error
 from comfy_chatbot.services import lockdown, volumes
@@ -17,8 +16,8 @@ from comfy_chatbot.services.errors import ApiError
 
 ROOT = Path(__file__).resolve().parent.parent
 
-app = Flask(__name__, template_folder=str(ROOT / "templates"),
-            static_folder=str(ROOT / "static"))
+app = PrivateFlask(__name__, template_folder=str(ROOT / "templates"),
+                   static_folder=str(ROOT / "static"))
 app.secret_key = config.SECRET_KEY
 # Touching app.logger installs Flask's handler on the logger the services use.
 app.logger  # noqa: B018

@@ -905,6 +905,10 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 - Non-root user execution in container
 - Secure session management with configurable secret key
 
+- **Docker's log is not encrypted**, so never log prompts, messages, chat or file names.
+  Request addresses are cut down by `loggable_path` (`privacy.py`), and uploads are held in
+  memory, not a temporary file. See `ADR/private-logs.md`.
+
 ### Performance Considerations
 - Gunicorn multi-worker configuration scales with CPU cores
 - Minimal Docker image for fast deployment
