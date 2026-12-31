@@ -922,6 +922,8 @@ Or use `sed -i "s/'/'/g; s/'/'/g" static/js/chat.js` to replace all curly single
 - **Docker's log is not encrypted**, so never log prompts, messages, chat or file names.
   Request addresses are cut down by `loggable_path` (`privacy.py`), and uploads are held in
   memory, not a temporary file. See `ADR/private-logs.md`.
+- **Nor is a browser's cache**: `forbid_storing` (`privacy.py`) sends everything but `/static`
+  as `no-store`. Never keep chat names or text in `localStorage`.
 
 ### Performance Considerations
 - Gunicorn multi-worker configuration scales with CPU cores

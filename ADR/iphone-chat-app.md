@@ -12,8 +12,10 @@ should be usable from an iPhone, at home and away, without the image features.
   imports `chat.js` or `commands.js`, so none of the image code is loaded. What both pages do as
   they open is in `startup.js`.
 - **Plain HTTP**, on the LAN and through WireGuard. Notifications, a microphone button and a
-  service worker would all need HTTPS and were left out. Nothing about chats is stored on the
-  phone, which would get round the encrypted volume.
+  service worker would all need HTTPS and were left out.
+- **The phone keeps no chats**, which would get round the encrypted volume. The app stores none,
+  and every response but the static files is sent `no-store` (`privacy.forbid_storing`), on the
+  main page too. iOS's own picture of the last screen is beyond the app's control.
 - **Installing** uses `static/chat.webmanifest` and the `apple-mobile-web-app-*` tags
   (`templates/_chat_app_head.html`), so it doesn't depend on the manifest alone.
 - **A login comes back to `/chat`** through `?next=`. `login()` used to follow any `next`, an

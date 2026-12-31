@@ -8,7 +8,7 @@ from pathlib import Path
 from comfy_chatbot import archive_browse
 from comfy_chatbot import config
 from comfy_chatbot import idle_lock
-from comfy_chatbot.privacy import PrivateFlask
+from comfy_chatbot.privacy import PrivateFlask, forbid_storing
 from comfy_chatbot.routes import BLUEPRINTS
 from comfy_chatbot.routes.errors import handle_api_error
 from comfy_chatbot.services import lockdown, volumes
@@ -24,6 +24,7 @@ app.logger  # noqa: B018
 for blueprint in BLUEPRINTS:
     app.register_blueprint(blueprint)
 app.register_error_handler(ApiError, handle_api_error)
+app.after_request(forbid_storing)
 
 print(f"comfy-chatbot starting — build {config.BUILD_VERSION}", flush=True)
 

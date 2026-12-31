@@ -1,4 +1,4 @@
-"""Keeps what the user writes and uploads off the unencrypted disk. See ADR/private-logs.md.
+"""Keeps what the user writes and uploads off unencrypted disks. See ADR/private-logs.md.
 
 Docker stores the log outside the encrypted volumes, and request addresses hold chat names,
 file names and search text.
@@ -17,6 +17,14 @@ def loggable_path(uri):
     if len(parts) > keep:
         return "/".join([*parts[:keep], "…"])
     return path + ("?…" if query else "")
+
+
+def forbid_storing(response):
+    """Tell the browser to keep no copy of anything but the app's own static files, as its
+    cache is as unencrypted as this disk. Registered as after_request."""
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 class PrivateRequest(Request):

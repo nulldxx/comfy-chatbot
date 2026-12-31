@@ -13,6 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from comfy_chatbot import generation_service  # noqa: E402
 from comfy_chatbot.app import app  # noqa: E402
 
 ROUTES = [
@@ -133,6 +134,33 @@ class TestUrlMap(unittest.TestCase):
                     resp = client.open(url, method=method)
                     self.assertEqual(resp.status_code, 302)
                     self.assertIn("/login", resp.location)
+
+
+class TestBrowsersKeepNothing(unittest.TestCase):
+    """A browser's cache is not encrypted (privacy.forbid_storing)."""
+
+    def test_only_static_files_may_be_stored(self):
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+        for url in ("/", "/chat", "/login", "/api/chats", "/api/chats?q=x", "/api/chats/none",
+                    "/api/progress/none", "/references-file/none.png", "/nowhere"):
+            with self.subTest(url=url):
+                self.assertEqual(client.get(url).headers["Cache-Control"], "no-store")
+        self.assertNotIn("no-store", client.get("/static/js/chat_app.js").headers["Cache-Control"])
+
+    def test_nor_a_streamed_answer(self):
+        channel = generation_service._JobChannel()
+        channel.send('{"type": "done", "text": "x"}')
+        with generation_service.jobs_lock:
+            generation_service.jobs["stream"] = {"channel": channel, "status": "done"}
+        self.addCleanup(generation_service.jobs.pop, "stream", None)
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+        response = client.get("/api/progress/stream")
+        self.assertEqual(response.mimetype, "text/event-stream")
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
 
 
 class TestImportStartsNoThreads(unittest.TestCase):

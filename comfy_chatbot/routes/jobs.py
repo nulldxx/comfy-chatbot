@@ -143,7 +143,7 @@ def api_progress(job_id):
     return Response(
         event_stream(),
         mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"X-Accel-Buffering": "no"},
     )
 
 
