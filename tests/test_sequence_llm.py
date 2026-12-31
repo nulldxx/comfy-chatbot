@@ -6,6 +6,8 @@ import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
+import requests
+
 from comfy_chatbot import generation_service as gs
 from comfy_chatbot import grok, image_store, profanity
 from comfy_chatbot.app import app
@@ -123,6 +125,49 @@ class RunTests(unittest.TestCase):
             "qwen:7b's reply wasn't usable — asking again (3/3)…"])
         self.assertEqual(events[-1]["reply"], "bad " * 200)
         self.assertNotIn("bad bad", gs.jobs["seq-llm"]["error"])
+
+
+class GrokRunTests(unittest.TestCase):
+    """run_sequence_run with Grok, down to the HTTP session."""
+
+    def _run(self, post):
+        job_id = "seq-grok"
+        channel = gs._JobChannel()
+        self.cancel = threading.Event()
+        self.session = MagicMock()
+        self.session.post.side_effect = post
+        gs.jobs[job_id] = {"channel": channel, "cancel": self.cancel,
+                           "retry": threading.Event(), "session": self.session, "server": None,
+                           "recording_name": "r", "kind": "sequence-run"}
+        self.addCleanup(gs.jobs.pop, job_id, None)
+        settings = {"server": "box:1", "server_os": "unix", "workflow": "t2i"}
+        with patch.object(grok, "GROK_API_KEY", "k"), \
+                patch.object(grok, "GROK_MODEL", "primary"), \
+                patch.object(grok, "GROK_FALLBACK_MODEL", "fallback"), \
+                patch.object(gs, "ask_basalt") as basalt, \
+                patch.object(gs, "_run_generation_core", return_value=["/images/a.png"]), \
+                patch.object(gs, "append_session_image"):
+            gs.run_sequence_run(job_id, "x", 1, [], False, settings, llm=None)
+        basalt.assert_not_called()
+        return [json.loads(m) for m in channel.snapshot()], gs.jobs[job_id]["status"]
+
+    def test_cancelling_a_request_in_flight_cancels_the_run(self):
+        def post(*_args, **_kwargs):
+            self.cancel.set()  # /api/cancel sets this, then closes the session
+            raise requests.ConnectionError("session closed")
+        _, status = self._run(post)
+        self.assertEqual(status, "cancelled")
+        self.assertEqual(self.session.post.call_count, 1)
+
+    def test_the_fallback_model_answers_when_the_primary_is_down(self):
+        good = MagicMock(status_code=200)
+        good.json.return_value = {"choices": [{"message": {"content": '{"prompts": ["a cat"]}'}}]}
+        events, status = self._run([MagicMock(status_code=500, text="down"), good])
+        self.assertEqual(status, "done")
+        self.assertEqual([c.kwargs["json"]["model"] for c in self.session.post.call_args_list],
+                         ["primary", "fallback"])
+        self.assertEqual([e["type"] for e in events[:2]], ["progress", "prompts"])
+        self.assertEqual(events[0]["message"], "Asking Grok for 1 prompt(s)…")
 
 
 class RouteTests(unittest.TestCase):
