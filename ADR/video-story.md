@@ -14,7 +14,7 @@ and shows them as an editable table. The user supplies the opening image; Grok w
 **no** still prompts.
 
 ### Server
-- `grok.generate_video_story(master, count, clip_seconds)` → `[{description, soundscape,
+- `prompt_writer.generate_video_story(master, count, clip_seconds)` → `[{description, soundscape,
   music: "N/A"}]`. The prompt reuses `/video-sequence`'s H3 description/soundscape rules
   (no appearance, `(S1)` speaker IDs, `<d>[English] …</d>`, single shot, no music) and
   adds the story rules: clip n+1 starts exactly where clip n ends, one beat per clip of
@@ -22,7 +22,7 @@ and shows them as an editable table. The user supplies the opening image; Grok w
   speaker IDs across clips. Parsed by `_parse_video_story` (accepts `clips` or `prompts`,
   drops items without a description).
 - The primary→fallback model loop, previously duplicated, is now
-  `grok._ask_with_fallback`, used by all three generators.
+  `llm_client.ask_for`, used by all three generators.
 - `POST /api/video-story {prompt, count, clip_seconds}` (`app.py`): validated by
   `_parse_sequence_request` (profanity filter, count clamp) plus `clip_seconds` ∈
   [0.5, 60]; runs on `start_background_job` (two Grok attempts can outlast the worker

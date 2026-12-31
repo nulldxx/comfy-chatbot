@@ -8,7 +8,7 @@ what went wrong.
 
 ## Decision
 
-- **Three attempts in all** (`LLM_ATTEMPTS`, `grok.py`), for `/sequence`, `/video-sequence` and
+- **Three attempts in all** (`LLM_ATTEMPTS`, `llm_client.py`), for `/sequence`, `/video-sequence` and
   `/video-story`, which share the code. The status line says when the model is asked again.
 - **Only an unusable reply is retried** (`BadReplyError`): no JSON, broken JSON, a leaked special
   token, or JSON without the list asked for. A model that can't be run, or a cancel, ends the

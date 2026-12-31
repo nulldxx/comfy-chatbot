@@ -9,9 +9,9 @@ from unittest.mock import MagicMock, patch
 import requests
 
 from comfy_chatbot import generation_service as gs
-from comfy_chatbot import grok, image_store, profanity
+from comfy_chatbot import grok, image_store, profanity, prompt_writer
 from comfy_chatbot.app import app
-from comfy_chatbot.grok import BadReplyError, LocalLlm
+from comfy_chatbot.llm_client import BadReplyError, Llm
 
 GOOD = '{"prompts": [{"prompt": "a cat", "description": "leaps", "soundscape": "thud"}]}'
 STORY = '{"clips": [{"description": "a bird lands", "soundscape": "wind"}]}'
@@ -24,11 +24,11 @@ class LocalGeneratorTests(unittest.TestCase):
 
     def test_every_generator_asks_the_local_model_only(self):
         for generate, args, reply in (
-                (grok.generate_prompt_sequence, ("x", 1), '{"prompts": ["a cat"]}'),
-                (grok.generate_video_prompt_sequence, ("x", 1), GOOD),
-                (grok.generate_video_story, ("x", 1, 5), STORY)):
+                (prompt_writer.generate_prompt_sequence, ("x", 1), '{"prompts": ["a cat"]}'),
+                (prompt_writer.generate_video_prompt_sequence, ("x", 1), GOOD),
+                (prompt_writer.generate_video_story, ("x", 1, 5), STORY)):
             ask = MagicMock(return_value=reply)
-            self.assertEqual(len(generate(*args, llm=LocalLlm("m", ask))), 1)
+            self.assertEqual(len(generate(*args, llm=Llm("m", ask))), 1)
             system, user, max_tokens = ask.call_args.args
             self.assertIn("valid JSON", system)
             self.assertIn("Master prompt: x", user)
@@ -39,7 +39,7 @@ class LocalGeneratorTests(unittest.TestCase):
         ask = MagicMock(side_effect=[
             "Sure!", '{"prompts": [', "<think>{maybe}</think>\n```json\n" + GOOD + "\n```"])
         notify = MagicMock()
-        out = grok.generate_video_prompt_sequence("x", 1, llm=LocalLlm("m", ask, notify))
+        out = prompt_writer.generate_video_prompt_sequence("x", 1, llm=Llm("m", ask, notify))
         self.assertEqual(out[0]["prompt"], "a cat")
         self.assertEqual([c.args[0] for c in notify.call_args_list], [
             "m's reply wasn't usable — asking again (2/3)…",
@@ -47,17 +47,17 @@ class LocalGeneratorTests(unittest.TestCase):
 
     def test_json_without_a_list_is_retried(self):
         for generate, args, reply in (
-                (grok.generate_prompt_sequence, ("x", 1), '{"prompts": ["a cat"]}'),
-                (grok.generate_video_prompt_sequence, ("x", 1), GOOD),
-                (grok.generate_video_story, ("x", 1, 5), STORY)):
+                (prompt_writer.generate_prompt_sequence, ("x", 1), '{"prompts": ["a cat"]}'),
+                (prompt_writer.generate_video_prompt_sequence, ("x", 1), GOOD),
+                (prompt_writer.generate_video_story, ("x", 1, 5), STORY)):
             ask = MagicMock(side_effect=['{"prompts": null}', reply])
-            self.assertEqual(len(generate(*args, llm=LocalLlm("m", ask))), 1)
+            self.assertEqual(len(generate(*args, llm=Llm("m", ask))), 1)
 
     def test_gives_up_naming_the_model_without_asking_grok(self):
         last = '{"prompts": ["' + "z" * 1000
         ask = MagicMock(side_effect=["no", "no", last + '"}'])
         with self.assertRaisesRegex(BadReplyError, r"qwen:7b: .*invalid JSON.*after 3 attempts") as caught:
-            grok.generate_prompt_sequence("x", 1, llm=LocalLlm("qwen:7b", ask))
+            prompt_writer.generate_prompt_sequence("x", 1, llm=Llm("qwen:7b", ask))
         self.assertEqual(ask.call_count, 3)
         self.assertEqual(caught.exception.reply, last + '"}')
         self.assertNotIn("zzz", str(caught.exception))
@@ -66,7 +66,7 @@ class LocalGeneratorTests(unittest.TestCase):
     def test_a_failure_to_run_is_not_retried(self):
         ask = MagicMock(side_effect=ValueError("model not found"))
         with self.assertRaisesRegex(ValueError, "model not found"):
-            grok.generate_prompt_sequence("x", 1, llm=LocalLlm("m", ask))
+            prompt_writer.generate_prompt_sequence("x", 1, llm=Llm("m", ask))
         self.assertEqual(ask.call_count, 1)
         self.chat.assert_not_called()
 

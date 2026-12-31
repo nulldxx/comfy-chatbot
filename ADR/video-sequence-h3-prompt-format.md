@@ -35,7 +35,7 @@ dialogue into one `audio` string, and had nowhere to put a score.
 - **One score per sequence.** Grok returns a top-level `music`; `_parse_video_prompts`
   copies it onto every shot (a per-shot `music` wins; blank → `N/A`), so clips cut
   together share a score but each image can still be edited on its own.
-- **Grok prompt** (`grok.generate_video_prompt_sequence`) teaches the guide's rules:
+- **Grok prompt** (`prompt_writer.generate_video_prompt_sequence`) teaches the guide's rules:
   style + shot size first, a restated first-frame anchor (the no-back-reference rule
   still holds, since each shot is rendered alone), action onset → development → result,
   the camera vocabulary with amplitude/speed, `(S1)` speaker IDs with a voice

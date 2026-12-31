@@ -3,8 +3,8 @@
 from flask import Blueprint, jsonify, request
 
 from comfy_chatbot import generation_service
-from comfy_chatbot import grok
 from comfy_chatbot import image_store
+from comfy_chatbot import prompt_writer
 from comfy_chatbot.generation_service import apply_sequence_replacements
 from comfy_chatbot.persistence import slugify
 from comfy_chatbot.routes import parsers
@@ -55,9 +55,9 @@ def api_video_story():
     server_address, _ = parsers.server_target(data)
 
     def job(emit, job_id):
-        local = generation_service.local_llm(job_id, llm, server_address, emit)
-        emit(f"Asking {local.name if local else 'Grok'} for a {count}-clip story…")
-        items = grok.generate_video_story(master, count, clip_seconds, llm=local)
+        writer = generation_service.sequence_llm(job_id, llm, server_address, emit)
+        emit(f"Asking {writer.name} for a {count}-clip story…")
+        items = prompt_writer.generate_video_story(master, count, clip_seconds, llm=writer)
         # /sequence-replacement applies here exactly as it does to /video-sequence
         # shots (run_sequence_run). Music is always N/A, so only these two fields.
         for item in items:

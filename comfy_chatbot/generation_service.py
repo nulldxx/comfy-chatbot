@@ -12,7 +12,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, gpu_engine
+from comfy_chatbot import basalt, gpu_engine, grok
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -23,8 +23,8 @@ from comfy_chatbot.generation_pipeline import (GenerationRequest, ReferenceSet, 
 from comfy_chatbot.persistence import append_session_image, append_session_note, rename_session
 from comfy_chatbot.prompt_builders import apply_replacements, build_video_prompt, derive_face_detail_prompt
 from comfy_chatbot.seed_store import forget as forget_seed
-from comfy_chatbot.grok import (BadReplyError, GrokError, LocalLlm, generate_prompt_sequence,
-                                generate_video_prompt_sequence)
+from comfy_chatbot.llm_client import BadReplyError, Llm, LlmError
+from comfy_chatbot.prompt_writer import generate_prompt_sequence, generate_video_prompt_sequence
 
 # In-memory job tracking. Each job record carries:
 #   status:          "pending" | "running" | "done" | "error" | "cancelled"
@@ -387,26 +387,27 @@ def ask_basalt(job_id, server_address, model, messages, emit, on_progress=None):
         return basalt.chat(host, model, messages, cancel_event, on_progress or emit)
 
 
-def local_llm(job_id, llm, server_address, emit):
-    """A grok.LocalLlm that asks ``llm`` ({model}, from routes.parsers.parse_sequence_llm)
-    as a step of an existing job. A ``model`` of None is Basalt's default. None for no
-    ``llm``, meaning Grok.
+def sequence_llm(job_id, choice, server_address, emit, cancel_event=None, session=None):
+    """The llm_client.Llm for ``choice`` (from routes.parsers.parse_sequence_llm), asked as a
+    step of an existing job: {model} is a Basalt model, with None for its default, and a
+    ``choice`` of None is Grok. ``cancel_event`` and ``session`` are for Grok (grok.as_llm);
+    a Basalt request is cancelled through the job.
 
-    The model's own progress is dropped, so the job's "Asking <model>…" status stays up;
+    A Basalt model's own progress is dropped, so the job's "Asking <model>…" status stays up;
     only a retry replaces it.
-    The reply may use all the context there is, so the generators' token limits, which are
+    Its reply may use all the context there is, so the generators' token limits, which are
     set for Grok and leave no room for thinking, aren't passed on.
     """
-    if llm is None:
-        return None
+    if choice is None:
+        return grok.as_llm(cancel_event=cancel_event, session=session)
 
     def ask(system, user, _max_tokens):
-        return ask_basalt(job_id, server_address, llm["model"], [
+        return ask_basalt(job_id, server_address, choice["model"], [
             {"role": "system", "content": system}, {"role": "user", "content": user},
         ], emit, on_progress=lambda message: None)
 
-    name = llm["model"] or basalt.expected_default(gpu_engine.host_of(server_address))
-    return LocalLlm(name, ask, notify=emit)
+    name = choice["model"] or basalt.expected_default(gpu_engine.host_of(server_address))
+    return Llm(name, ask, notify=emit)
 
 
 def _error_event(error):
@@ -825,14 +826,14 @@ def start_character_sheet_job(request, source, panels, compose):
 
 
 # ---------------------------------------------------------------------------
-# Grok prompt-sequence jobs
+# Prompt-sequence jobs
 # ---------------------------------------------------------------------------
 #
-# A /sequence (or /video-sequence) call makes one potentially-slow HTTP request
-# to the Grok API. Rather than block the request thread until it returns, we run
+# A /sequence (or /video-sequence) call makes one potentially-slow request
+# to an LLM. Rather than block the request thread until it returns, we run
 # it as a tracked job — exactly like a ComfyUI generation — so the client can
-# watch it over SSE and cancel it with the same ✕ button. Cancellation closes
-# the job's requests.Session, which aborts the in-flight call to Grok.
+# watch it over SSE and cancel it with the same ✕ button. Cancellation sets
+# the job's cancel event and closes its requests.Session, which aborts a call to Grok.
 
 def case_preserving_replace(text, src, dst):
     """Replace every occurrence of ``src`` in ``text`` case-insensitively, adapting
@@ -866,7 +867,7 @@ def dedupe_angle_tags(text):
     Tags match when their contents are equal ignoring case and surrounding
     whitespace — ``<lora:a:1>`` and ``<LORA:a:1>`` are the same tag, but
     ``<lora:a:1>`` and ``<lora:a:0.8>`` are not. A /sequence-replacement whose
-    "to" carries a LoRA tag adds it on every match, and Grok often repeats the
+    "to" carries a LoRA tag adds it on every match, and LLMs often repeat the
     subject several times per prompt."""
     if not text or "<" not in text:
         return text
@@ -904,7 +905,7 @@ def apply_sequence_replacements(text, replacements):
 # disconnects. A connected browser watches the same job over SSE and sees each
 # image arrive through an "image" event.
 
-# The fields of one /video-sequence shot (see grok.generate_video_prompt_sequence).
+# The fields of one /video-sequence shot (see prompt_writer.generate_video_prompt_sequence).
 # Everything but the still prompt is the image's videoMeta, from which the client
 # assembles the MiniMax H3 image2video prompt (buildVideoPrompt in utils.js).
 VIDEO_META_KEYS = ("description", "soundscape", "music")
@@ -1126,7 +1127,7 @@ class _StepRunner:
 
 def run_sequence_run(job_id, master, count, replacements, video, gen_settings, auto=None,
                      llm=None):
-    """Expand ``master`` via ``llm`` (see local_llm; None = Grok), then render every shot on this thread.
+    """Expand ``master`` via ``llm`` (see sequence_llm; None = Grok), then render every shot on this thread.
 
     Each shot is up to three ComfyUI stages: generate the still; face-detail it in
     place when ``auto["face"]`` is set (/face-detail-auto); then, for a /video-sequence
@@ -1146,22 +1147,19 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
     try:
         run.check_cancel()
 
-        local = local_llm(job_id, llm, run.server,
-                          lambda message: send("progress", message=message))
-        send("progress", message=f"Asking {local.name if local else 'Grok'} for {count} {'shot' if video else 'prompt'}(s)…")
+        writer = sequence_llm(job_id, llm, run.server,
+                              lambda message: send("progress", message=message),
+                              cancel_event=run.cancel_event, session=session)
+        send("progress", message=f"Asking {writer.name} for {count} {'shot' if video else 'prompt'}(s)…")
 
         if video:
-            shots = generate_video_prompt_sequence(
-                master, count, cancel_event=run.cancel_event, session=session, llm=local
-            )
+            shots = generate_video_prompt_sequence(master, count, llm=writer)
             for shot in shots:
                 item = {key: apply_sequence_replacements(shot.get(key, ""), replacements)
                         for key in VIDEO_SHOT_KEYS}
                 out.append(item)
         else:
-            prompts = generate_prompt_sequence(
-                master, count, cancel_event=run.cancel_event, session=session, llm=local
-            )
+            prompts = generate_prompt_sequence(master, count, llm=writer)
             for p in prompts:
                 out.append(apply_sequence_replacements(p, replacements))
 
@@ -1217,9 +1215,9 @@ def run_sequence_run(job_id, master, count, replacements, video, gen_settings, a
 
     except JobCancelled:
         run.finish("cancelled")
-    except GrokError as e:
+    except LlmError as e:
         # A cancel during the Grok call closes the session, surfacing as a
-        # GrokError from the aborted request — report it as a cancellation.
+        # LlmError from the aborted request — report it as a cancellation.
         if run.cancel_event.is_set():
             run.finish("cancelled")
         else:

@@ -1,4 +1,4 @@
-"""Tests for /video-story: grok.generate_video_story / _parse_video_story and
+"""Tests for /video-story: prompt_writer.generate_video_story / _parse_video_story and
 POST /api/video-story."""
 import json
 import os
@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from comfy_chatbot import grok
-from comfy_chatbot.grok import GrokError, _parse_video_story, generate_video_story
+from comfy_chatbot import grok, prompt_writer
+from comfy_chatbot.llm_client import LlmError
+from comfy_chatbot.prompt_writer import _parse_video_story, generate_video_story
 
 from comfy_chatbot import generation_service
 from comfy_chatbot import profanity
@@ -44,9 +45,9 @@ class TestParseVideoStory(unittest.TestCase):
         self.assertEqual(out[0]["description"], "A door opens.")
 
     def test_no_usable_clips_raises(self):
-        with self.assertRaises(GrokError):
+        with self.assertRaises(LlmError):
             _parse_video_story(_reply({"clips": [{"soundscape": "x"}]}))
-        with self.assertRaises(GrokError):
+        with self.assertRaises(LlmError):
             _parse_video_story("no json here")
 
 
@@ -59,7 +60,7 @@ class TestGenerateVideoStory(unittest.TestCase):
             return _reply({"clips": [{"description": "x", "soundscape": "y"}]})
 
         with patch.object(grok, "_chat", side_effect=fake_chat):
-            out = generate_video_story("two friends hiking", 4, 6.5)
+            out = generate_video_story("two friends hiking", 4, 6.5, llm=grok.as_llm())
         self.assertEqual(len(out), 1)
         self.assertIn("exactly 4 consecutive video clips", captured["user"])
         self.assertIn("about 6.5 seconds", captured["user"])
@@ -73,7 +74,7 @@ class TestGenerateVideoStory(unittest.TestCase):
             return _reply({"clips": [{"description": "x"}]})
 
         with patch.object(grok, "_chat", side_effect=fake_chat):
-            generate_video_story("a man with a British accent", 3, 5)
+            generate_video_story("a man with a British accent", 3, 5, llm=grok.as_llm())
         user = captured["user"]
         # Each clip opens with a one-sentence character summary, kept consistent...
         self.assertIn("OPEN with exactly one sentence summarising how the characters look", user)
@@ -92,7 +93,7 @@ class TestGenerateVideoStory(unittest.TestCase):
             return _reply({"clips": [{"description": "x"}]})
 
         with patch.object(grok, "_chat", side_effect=fake_chat):
-            generate_video_story("m", 2, 5.0)
+            generate_video_story("m", 2, 5.0, llm=grok.as_llm())
         self.assertIn("about 5 seconds", captured["user"])
 
     def test_falls_back_to_second_model(self):
@@ -107,7 +108,7 @@ class TestGenerateVideoStory(unittest.TestCase):
         with patch.object(grok, "GROK_MODEL", "a"), \
                 patch.object(grok, "GROK_FALLBACK_MODEL", "b"), \
                 patch.object(grok, "_chat", side_effect=fake_chat):
-            out = generate_video_story("m", 1, 5)
+            out = generate_video_story("m", 1, 5, llm=grok.as_llm())
         self.assertEqual(calls, ["a", "b"])
         self.assertEqual(out[0]["description"], "ok")
 
@@ -141,13 +142,15 @@ class TestVideoStoryEndpoint(unittest.TestCase):
 
         items = [{"description": "d", "soundscape": "s", "music": "N/A"}]
         with patch.object(generation_service, "start_background_job", side_effect=fake_start), \
-                patch.object(grok, "generate_video_story", return_value=items) as gen:
+                patch.object(prompt_writer, "generate_video_story", return_value=items) as gen:
             r = self._post({"prompt": "a story", "count": 3, "clip_seconds": 4,
                             "llm": {"model": "grok"}})
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.get_json(), {"job_id": "job-1"})
             result = captured["fn"](lambda msg: None, "job-1")
-        gen.assert_called_once_with("a story", 3, 4.0, llm=None)
+        gen.assert_called_once()
+        self.assertEqual(gen.call_args.args, ("a story", 3, 4.0))
+        self.assertEqual(gen.call_args.kwargs["llm"].name, "Grok")
         self.assertEqual(result["items"], items)
         self.assertEqual(result["clip_seconds"], 4.0)
         self.assertTrue(captured["summary"].startswith("Video story: "))
@@ -162,7 +165,7 @@ class TestVideoStoryEndpoint(unittest.TestCase):
         items = [{"description": "A bird flies; the bird lands",
                   "soundscape": "Bird song", "music": "N/A"}]
         with patch.object(generation_service, "start_background_job", side_effect=fake_start), \
-                patch.object(grok, "generate_video_story", return_value=items):
+                patch.object(prompt_writer, "generate_video_story", return_value=items):
             r = self._post({"prompt": "a story", "count": 1, "clip_seconds": 4,
                             "replacements": [["bird", "dog"]]})
             self.assertEqual(r.status_code, 200)
@@ -180,7 +183,7 @@ class TestVideoStoryEndpoint(unittest.TestCase):
             # than erroring on an unserialisable MagicMock job id.
             with patch.object(generation_service, "start_background_job",
                               return_value="job-1") as start, \
-                    patch.object(grok, "generate_video_story") as gen:
+                    patch.object(prompt_writer, "generate_video_story") as gen:
                 r = self._post({"prompt": "a damn story", "count": 3, "llm": {"model": "grok"}})
         finally:
             profanity.configure("")

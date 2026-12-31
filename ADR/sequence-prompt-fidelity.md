@@ -4,7 +4,7 @@
 was never truncated. Our instructions only asked Grok to keep the "core subject, scene,
 and overall style" and to vary "small details", which allows summarising.
 
-**Decision** (`grok.py`):
+**Decision** (`prompt_writer.py`):
 
 - `_KEEP_EVERY_DETAIL`, shared by `/sequence` and the still `prompt` of
   `/video-sequence`, requires every concrete detail and `<lora:...>` tag in every prompt. Only

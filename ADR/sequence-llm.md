@@ -26,8 +26,8 @@ master prompt off the box. `/llm` already ran a local model in ComfyUI.
   (`_apply_llm_overrides`). Templates need no new tokens, and their own `model` remains the
   default. A workflow with nowhere to put the model fails, rather than answering from
   another one.
-- **Instructions and parsing are shared with Grok.** The generators in `grok.py` take a
-  `LocalLlm`; `generation_service.local_llm` builds one that runs as a step of the
+- **Instructions and parsing are shared with Grok.** The generators in `prompt_writer.py` take an
+  `Llm`; `generation_service.sequence_llm` builds one that runs as a step of the
   existing job, so cancel and auto-purge work.
 - **No fallback to Grok.** An unusable reply is retried once with a new seed, then the run
   fails. A failure to run the model isn't retried.

@@ -768,9 +768,10 @@ loaded model, else the first. See `ADR/deprecate-grok.md`, `ADR/llm-picker.md` a
 - `state.sequenceLlm` (null = Basalt's default) is per chat and reset by `newChat`. Requests carry it
   as `llm: {model}` (`sequenceLlmPayload`), parsed by `parse_sequence_llm`, which returns
   `{model: None}` for the default and `None` for Grok.
-- Generators in `grok.py` take `llm=` (a `LocalLlm`, from
-  `generation_service.local_llm`). **It never falls back to Grok.** A new generator should
-  pass `llm` to `_ask_with_fallback`.
+- Generators in `prompt_writer.py` take `llm=`, an `Llm` (`llm_client.py`) from
+  `generation_service.sequence_llm`: a Basalt model, or Grok (`grok.as_llm`). **A Basalt model
+  never falls back to Grok.** A new generator ends in `ask_for(parse, llm, …)`. See
+  `ADR/split-grok-module.md`.
 - **An unusable reply is asked for again, up to 3 times in all** (`LLM_ATTEMPTS`). Parsers must
   raise `BadReplyError(message, reply)` for that. The last reply goes out whole as `reply` on the
   job's `error` event, and `llmReplyDetails` (`utils.js`) folds it under the error. See
@@ -1151,7 +1152,7 @@ Raw markdown for either is at the same path with `/raw/` in place of `/blob/`.
 
 ### Continuous video stories (`/video-story`, `story.js`)
 
-`/video-story <prompt>` asks the LLM (`grok.generate_video_story`, `POST /api/video-story`,
+`/video-story <prompt>` asks the LLM (`prompt_writer.generate_video_story`, `POST /api/video-story`,
 a background job) for `/iterations` clips (5 if unset) of one continuous story, each
 starting from the previous clip's last frame and sized to `videoClipSeconds(
 currentVideoSettings)`. No stills — the user brings the opening image. See
