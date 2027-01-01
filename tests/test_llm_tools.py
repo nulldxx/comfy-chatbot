@@ -34,6 +34,7 @@ class ToolSetsTests(unittest.TestCase):
         def ask(ability, _card):
             self.asked.append(ability)
             return (answers or {}).get(ability)
+        allowed = set(allowed)
         return ToolSets([GatedTools(s, allowed, ask) for s in (self.a, self.b)])
 
     def test_calls_reach_the_set_that_owns_them(self):
@@ -74,4 +75,4 @@ class ToolSetsTests(unittest.TestCase):
 
     def test_two_tools_cannot_share_a_name(self):
         with self.assertRaises(ValueError):
-            ToolSets([GatedTools(_Echo(x, "same"), (), print) for x in "ab"])
+            ToolSets([GatedTools(_Echo(x, "same"), set(), print) for x in "ab"])

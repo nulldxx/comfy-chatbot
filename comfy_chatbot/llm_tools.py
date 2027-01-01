@@ -70,10 +70,11 @@ class ToolSet:
 
 class ToolSets:
     """Several tool sets as the one that basalt.chat takes. ``gates`` are
-    tool_permissions.GatedTools, one for each set, so that a no to one leaves the others."""
+    tool_permissions.GatedTools, one for each set, so that a no to one leaves the others.
+    ``notes`` are further paragraphs for the system prompt."""
 
-    def __init__(self, gates):
-        self.gates = gates
+    def __init__(self, gates, notes=()):
+        self.gates, self.notes = gates, notes
         self.definitions = [d for gate in gates for d in gate.definitions]
         self._owners = {name: gate for gate in gates for name in gate.tools.names()}
         if len(self._owners) != len(self.definitions):
@@ -106,7 +107,7 @@ class ToolSets:
 
     @property
     def instructions(self):
-        return [gate.tools.instructions for gate in self.gates]
+        return [*(gate.tools.instructions for gate in self.gates), *self.notes]
 
     @property
     def steps(self):

@@ -11,6 +11,7 @@ from PIL import Image
 
 from comfy_chatbot import config, llm_chats, picture_decode, web_pictures, web_tools
 from comfy_chatbot.ComfyServer import JobCancelled
+from comfy_chatbot.tool_permissions import GatedTools
 from comfy_chatbot.web_tools import WebError, WebTools
 from tests.test_web_tools import _Site
 
@@ -227,6 +228,12 @@ class ToolTests(unittest.TestCase):
         self.assertIn("could be fetched", tools.steps[0]["error"])
         self.search_pictures.side_effect = lambda _q: []
         self.assertEqual(self.run_tool(tools, "find_pictures", query="cats"), "No pictures were found.")
+
+    def test_a_chat_that_has_earlier_chats_gets_no_pictures(self):
+        gate = GatedTools(self.tools(), {"chats"}, None)
+        for name, arguments in (("find_pictures", '{"query": "x"}'), ("show_pictures", '{"pictures": ["p1"]}')):
+            self.assertIn("can't have both", gate.run(name, arguments))
+        self.search_pictures.assert_not_called()
 
     def test_the_card(self):
         tools = self.tools()

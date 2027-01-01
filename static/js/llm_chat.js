@@ -360,6 +360,12 @@ function findRow({ name, text, matches }) {
   return row;
 }
 
+function chatSearchRow({ query, chats }) {
+  const row = document.createElement('span');
+  row.textContent = `“${query}”: ${chats.join(', ') || 'nothing found'}`;
+  return row;
+}
+
 // What a model can do with its tools, by the `kind` of the server's ToolSet.steps. `row` draws
 // one. Its text comes from the model or a web page, so never as HTML. Steps of kind "image" and
 // "pictures" are not among them: finishReply draws those for themselves.
@@ -370,6 +376,8 @@ const STEP_KINDS = {
   page_pictures: { icon: '🖼️', one: 'page\'s pictures', many: 'pages\' pictures', row: pageRow },
   document: { icon: '📄', one: 'reading', many: 'readings', row: documentRow },
   find: { icon: '📄', one: 'search in a file', many: 'searches in files', row: findRow },
+  chat_search: { icon: '💬', one: 'search in earlier chats', many: 'searches in earlier chats', row: chatSearchRow },
+  chat: { icon: '💬', one: 'earlier chat read', many: 'readings of earlier chats', row: documentRow },
   python: { icon: '🐍', one: 'Python run', many: 'Python runs', row: pythonRow },
 };
 

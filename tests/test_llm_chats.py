@@ -570,9 +570,9 @@ class WebTests(_Fixture):
             self.rolled = self.tools.run("roll", "{}")
             return self.looks_up(messages, cancel, on_delta)
         self.answer = answer
-        def with_dice(gates):
+        def with_dice(gates, _notes):
             dice = Dice(gates[0].tools.cancel_event, print)
-            return ToolSets([*gates, GatedTools(dice, [], gates[0].ask)])
+            return ToolSets([*gates, GatedTools(dice, gates[0].allowed, gates[0].ask)])
         with patch.object(gs.llm_tools, "ToolSets", side_effect=with_dice):
             job = self.ask(text="cats?", wait=False)
             first = self.reply_to_card(job, False)
@@ -590,6 +590,37 @@ class WebTests(_Fixture):
         self.assertEqual(done["steps"], [self.STEP])
         self.assertEqual(self.doc("greeting-ann")["allowed"], ["web"])
         self.assertTrue(self.asked[0][1][0]["content"].endswith("\n\nYou can roll dice."))
+
+    def offered(self):
+        return {d["function"]["name"] for d in self.tools.definitions} & {"web_search", "search_chats"}
+
+    def test_the_web_and_earlier_chats_are_never_mixed(self):
+        past = [{"role": "user", "content": "Which boiler?"}, {"role": "assistant", "content": "The Vaillant."}]
+        self.chat_file("heating", messages=past)
+        calls = {"web": ("web_search", '{"query": "boiler"}'), "chats": ("search_chats", '{"query": "boiler"}')}
+        for first, second in (("web", "chats"), ("chats", "web")):
+            with self.subTest(first=first):
+                def answer(_messages, _cancel, _on_delta, order=(first, second)):
+                    self.results = [self.tools.run(*calls[ability]) for ability in order]
+                    return "Found"
+                self.answer, self.asked = answer, []
+                name = f"new-{first}"
+                web_tools.search.reset_mock()
+                job = self.ask(name, text="boiler?", wait=False)
+                self.assertEqual(self.reply_to_card(job, True)["ability"], first)
+                done = self.finish(job)
+                self.assertEqual(self.offered(), {"web_search", "search_chats"})
+                self.assertIn("either the web or earlier chats", self.asked[0][1][0]["content"])
+                self.assertIn("new chat", self.results[1])
+                self.assertEqual(len(done["steps"]), 1)
+                self.assertEqual(web_tools.search.call_count, 1 if first == "web" else 0)
+                self.assertEqual(self.doc(name)["allowed"], [first])
+
+                self.answer = lambda *_: "Later"
+                self.ask(name, text="and now?")
+                self.assertEqual(self.offered(), {calls[first][0]})
+                self.assertIn("This chat can't", self.asked[1][1][0]["content"])
+                self.assertIn("new chat", self.tools.instructions[-1])
 
 
 class MemoryTests(_Fixture):

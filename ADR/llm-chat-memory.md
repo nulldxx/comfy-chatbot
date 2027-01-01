@@ -43,4 +43,4 @@ how they like answers.
 
 ## Not covered
 
-Searching old chats, learning from chats that already exist, and `/llm`, sequences and stories.
+Searching old chats (see `ADR/llm-search-chats.md`), learning from chats that already exist, and `/llm`, sequences and stories.

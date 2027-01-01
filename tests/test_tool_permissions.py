@@ -4,7 +4,7 @@ that does the asking is tested in test_llm_chats.py."""
 import threading
 import unittest
 
-from comfy_chatbot.tool_permissions import GatedTools
+from comfy_chatbot.tool_permissions import GatedTools, shut_out
 from comfy_chatbot.web_tools import WebTools
 
 SEARCH = ("web_search", '{"query": "cats"}')
@@ -32,7 +32,7 @@ class GatedToolsTests(unittest.TestCase):
         def ask(*question):
             self.asked.append(question)
             return answer
-        return GatedTools(self.tools, allowed, ask)
+        return GatedTools(self.tools, set(allowed), ask)
 
     def test_a_yes_is_asked_for_once_and_kept(self):
         gate = self.gate(True)
@@ -55,6 +55,49 @@ class GatedToolsTests(unittest.TestCase):
     def test_a_call_that_cannot_work_does_not_ask(self):
         self.assertEqual(self.gate(False).run("bad", "{}"), "ran")
         self.assertEqual(self.asked, [])
+
+
+class PrivateAndWebTests(unittest.TestCase):
+    """A chat never has both web access and private data."""
+
+    def gates(self, answers, allowed=()):
+        allowed, self.asked, out = set(allowed), [], []
+
+        def ask(ability, _card):
+            self.asked.append(ability)
+            return answers[ability]
+        for ability in ("web", "chats", "python"):
+            tools = _Tools()
+            tools.ability = ability
+            out.append(GatedTools(tools, allowed, ask))
+        return out
+
+    def test_what_shuts_out_what(self):
+        for ability, allowed, out in (
+                ("web", {"chats"}, True), ("chats", {"web"}, True), ("web", {"web"}, False),
+                ("chats", {"chats"}, False), ("web", set(), False), ("chats", set(), False),
+                ("web", {"python"}, False), ("python", {"web", "chats"}, False)):
+            self.assertEqual(shut_out(ability, allowed), out, (ability, allowed))
+
+    def test_a_yes_closes_the_other_at_once(self):
+        for first, second in ((0, 1), (1, 0)):
+            gates = self.gates({"web": True, "chats": True, "python": True})
+            self.assertEqual(gates[first].run("a", "{}"), "ran")
+            self.assertIn("new chat", gates[second].run("a", "{}"))
+            self.assertIn("new chat", gates[second].run("bad", "{}"))   # nor calls that ask nothing
+            self.assertEqual(gates[2].run("a", "{}"), "ran")
+            self.assertEqual((gates[second].tools.ran, len(self.asked)), ([], 2))
+
+    def test_a_no_closes_nothing(self):
+        web, chats, _ = self.gates({"web": False, "chats": True})
+        web.run("a", "{}")
+        self.assertEqual(chats.run("a", "{}"), "ran")
+
+    def test_a_chat_that_somehow_has_both_gets_neither(self):
+        web, chats, _ = self.gates({}, allowed=["web", "chats"])
+        for gate in (web, chats):
+            self.assertIn("new chat", gate.run("a", "{}"))
+            self.assertEqual(gate.tools.ran, [])
 
 
 class WebPermissionTests(unittest.TestCase):
