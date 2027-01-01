@@ -765,12 +765,22 @@ See `ADR/llm-chats.md`.
 Models are offered every tool, and the chat asks the user the first time one is used. See
 `ADR/llm-tool-permissions.md`.
 
-- A tool set has `definitions`, `run`, `ability` (what a yes is saved under) and
-  `permission(name, arguments)` (the card's text, or None if the call would fail anyway).
-  `GatedTools` wraps it. Never pass a set to `basalt.chat` without it.
+- `GatedTools` wraps each tool set. Never let `basalt.chat` have a set without it.
 - A yes is saved in the chat document's `allowed`, a no lasts one answer. Only the server writes
   `allowed`; never move it into `settings`, which pages send whole.
 - The card's text comes from the model: draw it with `textContent`.
+
+### Adding a tool to LLM chats (`llm_tools.py`)
+
+See `ADR/llm-tool-sets.md`.
+
+- Subclass `ToolSet` (`definitions`, `ability`, `instructions`, `card`, `call`) and add it to
+  `_llm_tools` (`generation_service.py`). `ToolSets` joins the sets for `basalt.chat`.
+- Record what was done in `self.steps`, with a `kind`, and give that kind an entry in `STEP_KINDS`
+  (`llm_chat.js`). They are saved as the answer's `steps`, and not sent back to the model.
+- Answers from before this have `web` instead of `steps`. Readers must accept both.
+- A limit on calls belongs to the set; `MAX_TOOL_ROUNDS` is for the whole answer.
+- `basalt_messages` tells every chat today's date, in the time zone `TZ`.
 
 ### Web search in LLM chats (`web_tools.py`)
 
@@ -783,8 +793,7 @@ Gives the model `web_search` (SearXNG, `SEARXNG_URL`) and `read_page`, once the 
   ones. Don't loosen either: pages are untrusted, and the app can reach the home network.
 - `WEB_PROXY` sends page reads through an HTTP proxy. Nothing may fall back to going around it.
 - Never log queries, addresses or page text. Search with POST.
-- `web` on a saved answer is what it looked up (`WebTools.steps`), drawn by `webSteps`
-  (`llm_chat.js`). It isn't sent back to the model.
+- Only `search` and `page` steps may add to `_known`, never another tool's.
 
 ### Memory in LLM chats (🧠, `memory_store.py`, `memory.js`)
 

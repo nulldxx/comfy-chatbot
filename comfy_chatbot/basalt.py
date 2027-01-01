@@ -327,7 +327,7 @@ def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ign
     start again. ``options`` are further fields of the request.
 
     ``tools`` has ``definitions``, offered to the model, and ``run(name, arguments)``, which
-    returns a call's result as text (web_tools.WebTools). What the model writes beside a call
+    returns a call's result as text (llm_tools.ToolSets). What the model writes beside a call
     is not part of the reply.
     """
     drop, rounds = 1, 0

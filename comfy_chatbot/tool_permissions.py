@@ -3,11 +3,8 @@ See ADR/llm-tool-permissions.md."""
 
 
 class GatedTools:
-    """A tool set for basalt.chat that runs a call only if the user allows its ability.
-
-    ``tools`` has ``definitions`` and ``run``, as basalt.chat wants them, and also ``ability``,
-    the name a permission is saved under, and ``permission(name, arguments)``: what to show the
-    user ({title, detail, note}), or None for a call that will only be answered with an error.
+    """A tool set (``tools``, an llm_tools.ToolSet) that runs a call only if the user allows
+    its ability.
 
     ``allowed`` holds the abilities the chat already has. ``ask(ability, card)`` returns True,
     False, or None if nobody answered. A yes is added to ``allowed``; a no lasts as long as

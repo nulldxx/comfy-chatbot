@@ -296,28 +296,46 @@ function showReply() {
 
 const count = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
 
-// What the model looked up for an answer, folded: `steps` as WebTools.steps on the server.
-function webSteps(steps) {
+function searchRow(step) {
+  const what = document.createElement('span');
+  what.textContent = `“${step.query}”`;
+  return what;
+}
+
+function pageRow(step) {
+  const link = document.createElement('a');
+  link.textContent = step.title || step.url;
+  if (/^https?:/i.test(step.url)) {
+    link.href = step.url;
+    link.title = step.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  }
+  return link;
+}
+
+// What a model can do with its tools, by the `kind` of the server's ToolSet.steps. `row` draws
+// one. Its text comes from the model or a web page, so never as HTML.
+const STEP_KINDS = {
+  search: { icon: '🌐', one: 'search', many: 'searches', row: searchRow },
+  page: { icon: '🌐', one: 'page', many: 'pages', row: pageRow },
+};
+
+// The steps of an answer, folded, or null if there are none this page knows.
+function toolSteps(all) {
+  const steps = (all || []).filter(step => Object.hasOwn(STEP_KINDS, step.kind));
+  if (!steps.length) return null;
   const details = document.createElement('details');
   details.className = 'llm-steps';
   const summary = document.createElement('summary');
-  const pages = steps.filter(step => step.kind === 'page');
-  summary.textContent = '🌐 ' + [
-    ...count(steps.length - pages.length, 'search', 'searches'),
-    ...count(pages.length, 'page', 'pages'),
-  ].join(', ');
+  const used = Object.entries(STEP_KINDS).filter(([kind]) => steps.some(step => step.kind === kind));
+  const icons = [...new Set(used.map(([, { icon }]) => icon))].join('');
+  summary.textContent = `${icons} ` + used.flatMap(([kind, { one, many }]) =>
+    count(steps.filter(step => step.kind === kind).length, one, many)).join(', ');
   const list = document.createElement('ul');
   steps.forEach(step => {
     const row = document.createElement('li');
-    const what = document.createElement(step.kind === 'page' ? 'a' : 'span');
-    what.textContent = step.kind === 'page' ? step.title || step.url : `“${step.query}”`;
-    if (step.kind === 'page' && /^https?:/i.test(step.url)) {
-      what.href = step.url;
-      what.title = step.url;
-      what.target = '_blank';
-      what.rel = 'noopener noreferrer';
-    }
-    row.appendChild(what);
+    row.appendChild(STEP_KINDS[step.kind].row(step));
     if (step.error) {
       const failed = document.createElement('span');
       failed.className = 'llm-web-error';
@@ -372,8 +390,9 @@ function askPermission(reply, jobId, asked) {
   reply.bubble.appendChild(card);
 }
 
-// `stopped` and `web` are the saved answer's, or the "done" event's. Only the event has `memory`.
-function finishReply(reply, text, { stopped, web, memory }) {
+// `stopped` and `steps` are the saved answer's, or the "done" event's. Older answers have `web`
+// for `steps`. Only the event has `memory`.
+function finishReply(reply, text, { stopped, web, steps = web, memory }) {
   const { bubble, status, body } = reply;
   closePermission(reply);
   status.remove();
@@ -385,7 +404,8 @@ function finishReply(reply, text, { stopped, web, memory }) {
     note.textContent = 'Stopped';
     bubble.appendChild(note);
   }
-  if (web && web.length) bubble.appendChild(webSteps(web));
+  const done = toolSteps(steps);
+  if (done) bubble.appendChild(done);
   if (memory && memory.length) {
     bubble.appendChild(memoryNote(memory));
     refreshMemoryPanel();

@@ -31,11 +31,10 @@ question would need the web.
 
 ## Consequences
 
-- Where `SEARXNG_URL` is set, every LLM chat carries the web tools and their instructions, which
-  include today's date.
+- Where `SEARXNG_URL` is set, every LLM chat carries the web tools and their instructions.
 - A yes can't be taken back within a chat. Start a new one.
 - A new chat whose first answer fails after a yes has no file, so it asks again.
 
 ## Not covered
 
-More than one tool set in an answer (issue #31).
+More than one tool set in an answer: see `ADR/llm-tool-sets.md`.

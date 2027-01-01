@@ -19,8 +19,8 @@ def api_llm_chat_turn(name):
 
     The job streams the answer as "delta" events ("reset" means it starts again) and saves
     both. "done" carries ``text``, ``name`` (the chat may have been given a title),
-    ``stopped`` and, if the model used the web, ``web`` (WebTools.steps),
-    and ``memory``, the changes made to what is remembered (memory_store.apply). The other
+    ``stopped`` and, if the model used its tools, ``steps``
+    (ToolSets.steps), and ``memory``, the changes made to what is remembered (memory_store.apply). The other
     fields are as for PATCH, and apply to a new chat.
 
     A "permission" event ({id, ability, title, detail, note}) means the model waits for the

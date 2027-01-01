@@ -245,14 +245,15 @@ describe('a tool that needs permission', () => {
 
 test('what was looked up is shown', async () => {
   await ask('news?');
-  const web = [
+  const steps = [
+    { kind: 'from a newer server' },
     { kind: 'search', query: 'news', results: ['https://a.com'] },
     { kind: 'page', url: 'https://a.com', title: '<b>A</b>' },
     { kind: 'page', url: 'javascript:x', title: '', error: 'no' }];
-  streams[0].say({ type: 'done', text: 'Hi', stopped: false, web });
-  const steps = () => bubbles()[1].children.find(c => c.className === 'llm-steps');
-  expect(steps().children[0].textContent).toBe('🌐 1 search, 2 pages');
-  const rows = steps().children[1].children;
+  streams[0].say({ type: 'done', text: 'Hi', stopped: false, steps });
+  const shown = () => bubbles()[1].children.find(c => c.className === 'llm-steps');
+  expect(shown().children[0].textContent).toBe('🌐 1 search, 2 pages');
+  const rows = shown().children[1].children;
   expect(rows[1].children[0].textContent).toBe('<b>A</b>');
   expect(rows[1].children[0].href).toBe('https://a.com');
   expect(rows[2].children[0].href).toBeUndefined();
@@ -261,9 +262,9 @@ test('what was looked up is shown', async () => {
   chat.leaveLlmChat();
   chat.showSavedLlmChat({
     recordingName: 'saved', settings: {},
-    messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b', web }],
+    messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b', web: steps }],
   });
-  expect(steps()).toBeDefined();
+  expect(shown().children[0].textContent).toBe('🌐 1 search, 2 pages');
 });
 
 test('the memory switch is saved and sent, and what was remembered is shown', async () => {

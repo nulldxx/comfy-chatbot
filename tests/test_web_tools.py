@@ -320,9 +320,12 @@ class ToolTests(unittest.TestCase):
     def test_addresses_from_the_user_and_from_earlier_answers(self):
         tools = self.tools(
             {"role": "user", "content": "Read (https://b.com/a_(b)), and www.c.org/d."},
-            {"role": "assistant", "content": "", "web": [
-                {"kind": "search", "query": "q", "results": ["https://d.com/1"]},
-                {"kind": "page", "url": "https://e.com/2", "title": ""}]})
+            {"role": "assistant", "content": "", "web": [       # as saved before "steps"
+                {"kind": "search", "query": "q", "results": ["https://d.com/1"]}]},
+            {"role": "assistant", "content": "", "steps": [
+                {"kind": "page", "url": "https://e.com/2", "title": ""},
+                {"kind": "other", "url": "https://evil.com/", "results": ["https://evil.com/"]}]})
+        self.assertIn("only addresses from", self.read(tools, "https://evil.com/"))
         for url in ("https://b.com/a_(b", "https://www.c.org/d", "https://d.com/1", "https://e.com/2"):
             self.assertIn("text of", self.read(tools, url), url)
 

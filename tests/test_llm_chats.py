@@ -10,9 +10,11 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from comfy_chatbot import basalt, config, gpu_engine, image_store, llm_chats, memory_store, persistence, web_tools
+from comfy_chatbot import basalt, config, gpu_engine, image_store, llm_chats, llm_tools, memory_store, persistence, web_tools
 from comfy_chatbot import generation_service as gs
 from comfy_chatbot.app import app
+from comfy_chatbot.llm_tools import ToolSets
+from comfy_chatbot.tool_permissions import GatedTools
 
 NAME = "temp-20261231-101010"
 TODAY = "Today is Friday 01 January 2027."
@@ -326,19 +328,19 @@ class WebTests(_Fixture):
         job = self.ask(text="cats?", system="S", wait=False)
         card = self.reply_to_card(job, True)
         self.assertEqual((card["ability"], card["detail"]), ("web", "cats"))
-        self.assertEqual(self.finish(job)["web"], [self.STEP])
+        self.assertEqual(self.finish(job)["steps"], [self.STEP])
         self.assertIn({"type": "permission_closed", "id": card["id"], "allowed": True}, self.events(job))
         self.assertIn("Searching for “cats”…", [e.get("message") for e in self.events(job)])
         self.assertEqual(self.answer_card(job, card["id"], True).status_code, 409)
         doc = self.doc("greeting-ann")
         self.assertEqual(doc["allowed"], ["web"])
-        self.assertEqual(doc["messages"][1], {"role": "assistant", "content": "Found", "web": [self.STEP]})
+        self.assertEqual(doc["messages"][1], {"role": "assistant", "content": "Found", "steps": [self.STEP]})
         self.assertTrue(self.asked[0][1][0]["content"].startswith(f"S\n\n{TODAY}\n\nYou can search"))
 
         again = self.ask("greeting-ann", text="more")
         self.assertNotIn("permission", [e["type"] for e in self.events(again)])
         self.assertEqual(self.asked[1][1][2], {"role": "assistant", "content": "Found"})
-        self.assertIn("a.com", self.tools.tools._known)     # its pages can be opened again
+        self.assertIn("a.com", self.tools.gates[0].tools._known)     # its pages can be opened again
 
     def test_a_yes_is_saved_at_once_in_an_existing_chat(self):
         self.chat_file()
@@ -357,7 +359,7 @@ class WebTests(_Fixture):
             job = self.ask(name, text="cats?", wait=False)
             self.reply_to_card(job, False)
             done = self.finish(job)
-            self.assertEqual((done["text"], "web" in done), ("Found", False))
+            self.assertEqual((done["text"], "steps" in done), ("Found", False))
             self.assertNotIn("allowed", self.doc("greeting-ann"))
 
     def test_no_reply_counts_as_no(self):
@@ -395,9 +397,9 @@ class WebTests(_Fixture):
             raise gs.JobCancelled()
         self.answer = answer
         self.chat_file(allowed=["web"])
-        self.assertEqual(self.finish(self.ask("old", text="cats?"))["web"], [self.STEP])
+        self.assertEqual(self.finish(self.ask("old", text="cats?"))["steps"], [self.STEP])
         self.assertEqual(self.doc("old")["messages"][1],
-                         {"role": "assistant", "content": "Found", "web": [self.STEP], "stopped": True})
+                         {"role": "assistant", "content": "Found", "steps": [self.STEP], "stopped": True})
 
     def test_a_model_that_refuses_tools_answers_without(self):
         def answer(_messages, _cancel, _on_delta):
@@ -416,6 +418,43 @@ class WebTests(_Fixture):
         self.chat_file(allowed=["web"])
         self.assertEqual(self.finish(self.ask("old", text="hi"))["type"], "error")
         self.assertEqual(len(self.asked), 1)
+
+    def test_each_tool_set_asks_for_itself(self):
+        class Dice(llm_tools.ToolSet):
+            definitions = [{"type": "function", "function": {"name": "roll"}}]
+            ability, instructions = "dice", "You can roll dice."
+
+            def card(self, name, arguments):
+                return {"title": "Roll?", "detail": "", "note": ""}
+
+            def call(self, name, arguments):
+                self.steps.append({"kind": "roll"})
+                return "6"
+
+        def answer(messages, cancel, on_delta):
+            self.rolled = self.tools.run("roll", "{}")
+            return self.looks_up(messages, cancel, on_delta)
+        self.answer = answer
+        def with_dice(gates):
+            dice = Dice(gates[0].tools.cancel_event, print)
+            return ToolSets([*gates, GatedTools(dice, [], gates[0].ask)])
+        with patch.object(gs.llm_tools, "ToolSets", side_effect=with_dice):
+            job = self.ask(text="cats?", wait=False)
+            first = self.reply_to_card(job, False)
+            self.assertEqual(first["ability"], "dice")
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                cards = [e for e in self.events(job) if e["type"] == "permission"]
+                if len(cards) == 2:
+                    break
+                time.sleep(0.005)
+            self.assertEqual(cards[1]["ability"], "web")
+            self.answer_card(job, cards[1]["id"], True)
+            done = self.finish(job)
+        self.assertIn("did not allow", self.rolled)
+        self.assertEqual(done["steps"], [self.STEP])
+        self.assertEqual(self.doc("greeting-ann")["allowed"], ["web"])
+        self.assertTrue(self.asked[0][1][0]["content"].endswith("\n\nYou can roll dice."))
 
 
 class MemoryTests(_Fixture):

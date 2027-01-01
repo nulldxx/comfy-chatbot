@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, config, gpu_engine, grok, llm_chats, memory_store, tool_permissions, web_tools
+from comfy_chatbot import basalt, config, gpu_engine, grok, llm_chats, llm_tools, memory_store, tool_permissions, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -607,6 +607,17 @@ def _update_memories(job_id, host, model, messages, memories, emit):
         return []
 
 
+def _llm_tools(job_id, messages, allowed, cancel_event, emit):
+    """The tools for a chat's next answer, or None if none are set up. Each set asks the user
+    for itself before its first use."""
+    sets = []
+    if web_tools.available():
+        sets.append(web_tools.WebTools(messages, cancel_event, emit))
+    return llm_tools.ToolSets([
+        tool_permissions.GatedTools(s, allowed, partial(_ask_permission, job_id, emit))
+        for s in sets]) if sets else None
+
+
 def start_llm_chat_turn(name, question, system, settings, server_address):
     """Answer ``question``, a message as llm_chats stores them, in the chat ``name``.
 
@@ -624,17 +635,14 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
             if not model:
                 raise basalt.BasaltError(f"Basalt on {host} has no usable models")
 
-            web = web_tools.WebTools(messages, cancel_event, emit) if web_tools.available() else None
-            tools = web and tool_permissions.GatedTools(
-                web, allowed, partial(_ask_permission, job_id, emit))
-
+            tools = _llm_tools(job_id, messages, allowed, cancel_event, emit)
             memories = _known_memories(settings)
 
             def ask(earlier_media, tools):
                 return basalt.chat(
                     host, model,
-                    llm_chats.basalt_messages(system, messages, earlier_media, web=bool(tools),
-                                              memories=memories or ()),
+                    llm_chats.basalt_messages(system, messages, earlier_media, memories or (),
+                                              tools.instructions if tools else ()),
                     cancel_event, emit, reply.add, reply.reset, tools=tools)
 
             stopped = False
@@ -659,7 +667,7 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
                     raise
             reply.flush()
 
-            steps = {"web": web.steps} if web and web.steps else {}
+            steps = {"steps": tools.steps} if tools and tools.steps else {}
             answer = {"role": "assistant", "content": text, **steps,
                       **({"stopped": True} if stopped else {})}
             _save_llm_turn(job_id, [question, answer], system, settings,
