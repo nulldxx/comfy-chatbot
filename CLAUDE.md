@@ -814,6 +814,20 @@ the rest. See `ADR/llm-documents.md`.
 - Never log a document's name or text, or what was searched for.
 - pypdf often has security fixes: keep it up to date. `test-docker/check_pdf.py` checks the image.
 
+### Pictures in LLM chats (🎨, `image_tools.py`, `llm_images.js`)
+
+The model proposes a picture or an edit with a prompt it wrote, and the user's click makes it. See
+`ADR/llm-images.md`.
+
+- **A tool must never start or wait for a ComfyUI job**: the answer holds the GPU, so it would wait
+  for itself. Only `POST /api/llm-chats/<name>/images` starts one.
+- The workflows and LoRAs are `LLM_IMAGE_WORKFLOW`, `LLM_IMAGE_LORAS` and `LLM_EDIT_WORKFLOW`.
+- `GENERATE_GUIDE` and `EDIT_GUIDE` come from the image models' own prompt guides. After changing
+  them, try them on the real models.
+- A proposal is a step of kind `image` in the answer, and its `files` are gallery files that go with
+  the chat. Only `add_images` writes them, and the names it gives never change.
+- `_wait_for_images` must come before `llm_session`, and the history be read after it.
+
 ### Web search in LLM chats (`web_tools.py`)
 
 Gives the model `web_search` (SearXNG, `SEARXNG_URL`) and `read_page`, once the user allows it. See

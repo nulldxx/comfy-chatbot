@@ -153,9 +153,10 @@ function rejoin(card, tries) {
 
 // A chat was opened: `active` is its active_images, those still being made.
 export function rejoinPictures(active) {
-  for (const { id, job_id: jobId } of active || []) {
+  for (const { id, job_id: jobId, prompt } of active || []) {
     const card = cards.get(id);
     if (!card) continue;
+    card.prompt.value = prompt;
     busy(card);
     watch(card, jobId);
   }

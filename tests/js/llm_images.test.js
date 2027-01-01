@@ -106,7 +106,8 @@ test('cancel works even before the job has an id', async () => {
 });
 
 test('opening a chat rejoins its running pictures, and leaving stops the watching', () => {
-  chat.showSavedLlmChat(saved([STEP, { ...STEP, id: 'p2' }], [{ id: 'p2', job_id: 'j2' }]));
+  chat.showSavedLlmChat(saved([STEP, { ...STEP, id: 'p2' }], [{ id: 'p2', job_id: 'j2', prompt: 'a fox' }]));
+  expect(parts(cards()[1]).prompt.value).toBe('a fox');
   expect(streams.map(s => s.url)).toEqual(['/api/progress/j2']);
   expect(cards().map(card => parts(card).make.hidden)).toEqual([false, true]);
   chat.leaveLlmChat();

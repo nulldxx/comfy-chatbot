@@ -203,10 +203,11 @@ class MakingTests(_Images):
     def test_loading_the_chat_finds_it_and_it_is_made_once_at_a_time(self):
         self.chat(STEP, {**STEP, "id": "p2"})
         started, release = self.hold_core()
-        job = self.make(wait=False)
+        job = self.make(prompt="a dog <lora:x:1>", wait=False)
         started.wait(5)
         active, = self.client.get(f"/api/chats/{CHAT}").get_json()["active_images"]
-        self.assertEqual((active["id"], gs.jobs[active["job_id"]] is job), ("p1", True))
+        self.assertEqual((active["id"], active["prompt"], gs.jobs[active["job_id"]] is job),
+                         ("p1", "a dog <lora:x:1>", True))
         self.assertIn("already", self.make(status=409))
         other = self.make("p2", wait=False)
         release.set()

@@ -509,9 +509,11 @@ def _image_jobs_locked(name):
 
 
 def active_llm_images(name):
-    """[{job_id, id}] of the pictures being made for an LLM chat, by their proposal's id."""
+    """[{job_id, id, prompt}] of the pictures being made for an LLM chat. ``id`` is the
+    proposal's, and ``prompt`` is as the user left it: the chat has it once the picture is made."""
     with jobs_lock:
-        return [{"job_id": job_id, "id": job["proposal"]} for job_id, job in _image_jobs_locked(name)]
+        return [{"job_id": job_id, "id": job["proposal"], "prompt": job["prompt"]}
+                for job_id, job in _image_jobs_locked(name)]
 
 
 def drop_llm_jobs(name):
@@ -793,7 +795,7 @@ def start_llm_image(name, proposal_id, prompt):
             step, prompt, server.get("address") or config.COMFY_SERVER,
             server.get("os") or config.COMFY_SERVER_OS)
         return start_generation_job(request, save=partial(_save_llm_images, prompt),
-                                    recording_name=name, proposal=proposal_id)
+                                    recording_name=name, proposal=proposal_id, prompt=prompt)
 
 
 def _upscale_request(auto, url, server_address, server_os):
