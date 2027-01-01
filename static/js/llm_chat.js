@@ -1,4 +1,4 @@
-// An LLM chat: plain messages go to a Basalt model, with the pictures, videos and data files
+// An LLM chat: plain messages go to a Basalt model, with the pictures, videos and documents
 // attached to them. See ADR/llm-chats.md.
 //
 // The server holds the conversation and saves it; this draws it. Leaving the chat stops
@@ -14,8 +14,12 @@ import { memoryNote, refreshMemoryPanel, showMemoryPanel } from './memory.js';
 const REJOIN_MS = 2000;
 const REJOIN_TRIES = 30;
 
-// Files that code run for the chat can read. Mirrors DATA_EXTS in config.py.
-const DATA_EXTS = ['.csv', '.tsv', '.json', '.txt', '.md', '.xlsx'];
+// Documents, data and source files. Mirrors DATA_EXTS in config.py.
+export const DATA_EXTS = [
+  '.pdf', '.csv', '.tsv', '.json', '.txt', '.md', '.xlsx', '.log', '.xml', '.yaml', '.yml', '.toml',
+  '.ini', '.html', '.css', '.js', '.ts', '.py', '.sh', '.ps1', '.sql', '.c', '.h', '.cpp', '.cs',
+  '.java', '.go', '.rs', '.rb', '.php',
+];
 export const ATTACHMENT_ACCEPT = ['image/*', 'video/*', ...DATA_EXTS].join(',');
 
 const trayEl = document.getElementById('attach-tray');
@@ -245,12 +249,11 @@ function dropFromTray(item) {
 
 // What a dropped file is to an LLM, or null. Some systems give videos no MIME type.
 export function attachmentKind(file) {
+  const name = (file.name || '').toLowerCase();
+  if (DATA_EXTS.some(ext => name.endsWith(ext))) return 'data';     // first: .ts is also a video type
   const kind = (file.type || '').split('/')[0];
   if (['image', 'video', 'audio'].includes(kind)) return kind;
-  const name = (file.name || '').toLowerCase();
-  if (isVideoUrl(name)) return 'video';
-  if (DATA_EXTS.some(ext => name.endsWith(ext))) return 'data';
-  return null;
+  return isVideoUrl(name) ? 'video' : null;
 }
 
 // `prepare(file)` may resolve to another file to upload in its place.
@@ -262,7 +265,7 @@ export function attachFiles(files, { prepare = async file => file } = {}) {
       continue;
     }
     if (!kind) {
-      error(`${file.name}: only pictures, videos and data files (${DATA_EXTS.join(' ')}) can be attached.`);
+      error(`${file.name}: only pictures, videos, PDFs, spreadsheets (.xlsx), and text, data and source files can be attached.`);
       continue;
     }
     const item = { kind, name: file.name, url: null };
@@ -343,11 +346,25 @@ function pythonRow(step) {
   return row;
 }
 
+function documentRow({ name, pages: [first, last] }) {
+  const row = document.createElement('span');
+  row.textContent = `${name}, ${first === last ? `page ${first}` : `pages ${first}–${last}`}`;
+  return row;
+}
+
+function findRow({ name, text, matches }) {
+  const row = document.createElement('span');
+  row.textContent = `“${text}” in ${name}: ${matches || 'not'} found`;
+  return row;
+}
+
 // What a model can do with its tools, by the `kind` of the server's ToolSet.steps. `row` draws
 // one. Its text comes from the model or a web page, so never as HTML.
 const STEP_KINDS = {
   search: { icon: '🌐', one: 'search', many: 'searches', row: searchRow },
   page: { icon: '🌐', one: 'page', many: 'pages', row: pageRow },
+  document: { icon: '📄', one: 'reading', many: 'readings', row: documentRow },
+  find: { icon: '📄', one: 'search in a file', many: 'searches in files', row: findRow },
   python: { icon: '🐍', one: 'Python run', many: 'Python runs', row: pythonRow },
 };
 

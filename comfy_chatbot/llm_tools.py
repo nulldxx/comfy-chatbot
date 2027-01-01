@@ -20,7 +20,8 @@ class ToolSet:
     - ``instructions``: a paragraph for the system prompt
     - ``call(name, arguments)``: runs a tool and returns text for the model
     - ``card(name, arguments)``: what to show the user before the first call in a chat
-      ({title, detail, note}), or None if call() would refuse anyway
+      ({title, detail, note}), or None to go ahead without asking, as when
+      call() would refuse anyway
 
     Both get the model's arguments as a dict, unchecked. ``steps`` records what was done, to be
     saved with the answer: dicts with a ``kind``, which STEP_KINDS in llm_chat.js draws.

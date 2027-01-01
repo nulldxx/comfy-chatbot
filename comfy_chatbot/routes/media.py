@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, request, send_from_directory, session
 from werkzeug.utils import secure_filename
 
 from comfy_chatbot import config
-from comfy_chatbot import image_store, python_tools
+from comfy_chatbot import documents, image_store, python_tools
 from comfy_chatbot.image_store import MAX_MASK_BYTES, register_draw_token, register_mask_token
 from comfy_chatbot.routes.decorators import login_required, requires_output_storage
 from comfy_chatbot.services.errors import ApiError
@@ -147,7 +147,7 @@ _REFERENCE_KIND_EXTS = {
     "image": config.IMAGE_EXTS,
     "video": config.VIDEO_EXTS,
     "audio": config.AUDIO_EXTS,
-    "data": config.DATA_EXTS,           # for the code an LLM chat runs
+    "data": config.DATA_EXTS,           # for an LLM chat
 }
 _MAX_DATA_BYTES = 20 * 1024 * 1024
 
@@ -175,8 +175,8 @@ def api_upload_reference():
     ext = Path(f.filename).suffix.lower()
     if ext not in allowed:
         return jsonify({"error": f"Unsupported {kind} type '{ext}'"}), 400
-    if kind == "data" and not python_tools.available():
-        raise ApiError("Files like this need the Python sandbox, which is not set up")
+    if ext == ".xlsx" and not python_tools.available():
+        raise ApiError("Spreadsheets need the Python sandbox, which is not set up")
 
     _MAX_REFERENCE_BYTES = 100 * 1024 * 1024  # 100 MB (reference clips can be large)
     raw = f.read()
@@ -185,7 +185,8 @@ def api_upload_reference():
     if len(raw) > _MAX_REFERENCE_BYTES:
         return jsonify({"error": "Reference too large (100 MB limit)"}), 413
     if kind == "data" and len(raw) > _MAX_DATA_BYTES:
-        raise ApiError("Data files are limited to 20 MB", 413)
+        raise ApiError("Documents and data files are limited to 20 MB", 413)
+    text = documents.extract_pdf(raw) if ext == ".pdf" else None
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{timestamp}_ref_{uuid.uuid4().hex[:8]}{ext}"
@@ -198,7 +199,10 @@ def api_upload_reference():
         # over it — so without this every reference upload died with ENOENT.
         config.REFERENCES_DIR.mkdir(parents=True, exist_ok=True)
         path.write_bytes(raw)
+        if text is not None:
+            documents.text_path(path).write_text(text, encoding="utf-8")
     except OSError as e:
+        path.unlink(missing_ok=True)
         return jsonify({"error": f"Could not save file: {e}"}), 500
     return jsonify({"url": f"/references-file/{filename}"})
 

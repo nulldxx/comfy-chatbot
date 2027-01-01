@@ -368,6 +368,8 @@ class WebTools(ToolSet):
     def __init__(self, messages, cancel_event, on_progress):
         super().__init__(cancel_event, on_progress)
         self._known = {}
+        self._has_files = any(item.get("kind") == "data" for message in messages
+                              for item in message.get("attachments") or [])
         for message in messages:
             if message["role"] == "user":
                 for url in _ADDRESS.findall(message["content"]):
@@ -398,10 +400,12 @@ class WebTools(ToolSet):
             value = self._known.get(_key(value))
         if value is None:
             return None
+        files = (" A page could trick the model into searching for what your attached files say."
+                 if self._has_files else "")
         return {"title": "🌐 Search the web?" if name == "web_search" else "🌐 Read a web page?",
                 "detail": value,
                 "note": "This allows searching and reading pages. Searches go to public search "
-                        "engines, and sites that are read see where the request comes from."}
+                        "engines, and sites that are read see where the request comes from." + files}
 
     def call(self, name, arguments):
         value = self._value(name, arguments)

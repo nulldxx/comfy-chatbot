@@ -238,9 +238,13 @@ MEDIA_EXTS = IMAGE_EXTS | VIDEO_EXTS
 # Reference audio clips accepted by the /references table (MiniMax H3 R2V). Not
 # gallery media — only ever uploaded to REFERENCES_DIR and fed into a workflow.
 AUDIO_EXTS = {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac"}
-# Files for code to read, attached to an LLM chat. Mirrored as DATA_EXTS in
-# static/js/llm_chat.js.
-DATA_EXTS = {".csv", ".tsv", ".json", ".txt", ".md", ".xlsx"}
+# Documents, data and source files that can be attached to an LLM chat. All but .pdf and
+# .xlsx are read as plain text. Mirrored as DATA_EXTS in static/js/llm_chat.js.
+DATA_EXTS = {
+    ".pdf", ".csv", ".tsv", ".json", ".txt", ".md", ".xlsx", ".log", ".xml", ".yaml", ".yml",
+    ".toml", ".ini", ".html", ".css", ".js", ".ts", ".py", ".sh", ".ps1", ".sql", ".c", ".h",
+    ".cpp", ".cs", ".java", ".go", ".rs", ".rb", ".php",
+}
 # MiniMax H3's total reference-file budget. A reference video charges once per track
 # fed to the workflow, so a clip contributing both its video and its audio costs 2.
 # Mirrored client-side as REFERENCE_MAX_FILES in static/js/state.js.

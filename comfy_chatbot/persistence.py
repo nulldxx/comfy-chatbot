@@ -467,10 +467,12 @@ def delete_session(safe_name, delete_media=False):
     path.unlink()
 
     for attachment in attachments:
-        try:
-            attachment.unlink(missing_ok=True)
-        except OSError:
-            continue
+        # With a PDF's text (documents.text_path).
+        for file in (attachment, attachment.with_name(attachment.name + ".txt")):
+            try:
+                file.unlink(missing_ok=True)
+            except OSError:
+                continue
 
     deleted = []
     for name in targets:

@@ -797,8 +797,22 @@ unless `PYTHON_SANDBOX_SOCKET` is set. See `ADR/llm-run-python.md`.
 - What comes back is untrusted: `serve_reference` shows only media and makes the rest a download.
 - `named_files` (`llm_chats.py`) gives attachments the names that the code sees. Names must not
   change as a chat grows.
-- Attached data files (`DATA_EXTS`, in `config.py` and `llm_chat.js`) reach the model as text.
 - Never log code, output or file names.
+
+### Documents in LLM chats (`documents.py`, `document_tools.py`, `pdf_text.py`)
+
+Attached documents, data and source files (`DATA_EXTS`, in `config.py` and `llm_chat.js`) reach the
+model as text: a short one whole, a long one's start, with `read_document` and `search_document` for
+the rest. See `ADR/llm-documents.md`.
+
+- PDFs are untrusted. Only `pdf_text.py` may open one: a separate process with limits on time and
+  memory, and an empty environment. It must import nothing from the app.
+- A PDF's text is taken out on upload and kept beside it as `<file>.pdf.txt`. Whatever deletes the
+  one must delete the other.
+- These tools never ask for permission: `card` returns None.
+- Document text must not reach the memory check or `WebTools._known`.
+- Never log a document's name or text, or what was searched for.
+- pypdf often has security fixes: keep it up to date. `test-docker/check_pdf.py` checks the image.
 
 ### Web search in LLM chats (`web_tools.py`)
 

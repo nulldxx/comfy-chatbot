@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, config, gpu_engine, grok, llm_chats, llm_tools, memory_store, python_tools, tool_permissions, web_tools
+from comfy_chatbot import basalt, config, document_tools, gpu_engine, grok, llm_chats, llm_tools, memory_store, python_tools, tool_permissions, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -610,9 +610,12 @@ def _update_memories(job_id, host, model, messages, memories, emit):
 
 
 def _llm_tools(job_id, messages, allowed, cancel_event, emit):
-    """The tools for a chat's next answer, or None if none are set up. Each set asks the user
-    for itself before its first use."""
+    """The tools for a chat's next answer, or None if none are set up. Each set that
+    needs permission asks for itself before its first use."""
     sets = []
+    reader = document_tools.DocumentTools(messages, cancel_event, emit)
+    if reader:
+        sets.append(reader)
     if web_tools.available():
         sets.append(web_tools.WebTools(messages, cancel_event, emit))
     if python_tools.available():

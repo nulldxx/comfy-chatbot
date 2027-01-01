@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from comfy_chatbot import config, llm_chats
+from comfy_chatbot import config, documents, llm_chats
 from comfy_chatbot.ComfyServer import JobCancelled
 from comfy_chatbot.image_store import delete_references, save_reference
 from comfy_chatbot.llm_tools import ToolSet
@@ -135,6 +135,9 @@ class PythonTools(ToolSet):
         self._files, room = {}, MAX_INPUT_BYTES
         for name, item in reversed(llm_chats.named_files(messages)):
             stored = llm_chats.stored_file(item)
+            if stored and stored[0].suffix.lower() == ".pdf":       # which the sandbox can't read
+                name, text = f"{name}.txt", documents.text_path(stored[0])
+                stored = (text, text.stat().st_size) if text.is_file() else None
             if stored and stored[1] <= room:
                 room -= stored[1]
                 self._files[name] = stored[0]

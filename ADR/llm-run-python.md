@@ -57,9 +57,9 @@ leave things behind and use everything up. CI runs it on every push and before a
   need updating by hand.
 - A kernel exploit could still escape, as a container shares the host's kernel. gVisor would be next.
 - In a chat that also allows the web, a hostile file could talk the model into searching for its
-  contents. See #34 and #37.
+  contents. See `ADR/llm-documents.md`.
 - The model doesn't see the charts it makes.
 
 ## Not covered
 
-PDFs and reading long documents in parts (#37). Whether `calculate` (#33) is still worth having.
+PDFs and reading long documents in parts came later: see `ADR/llm-documents.md`. Whether `calculate` (#33) is still worth having.

@@ -52,7 +52,7 @@ export function makeCommandHandler(deps) {
     messagesEl.innerHTML = '';
     deps.updateHeaderStatus();
     addMessage('bot', kind === 'llm'
-      ? 'New LLM chat. Ask anything, and drop in pictures, videos or data files to talk about them. <code>/help</code> says more.'
+      ? 'New LLM chat. Ask anything, and drop in pictures, videos or documents to talk about them. <code>/help</code> says more.'
       : 'New chat started. Describe the image you\'d like to generate.');
     document.dispatchEvent(new CustomEvent('chats-changed'));
   }

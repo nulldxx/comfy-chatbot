@@ -7,7 +7,7 @@ import { addMessage, inputEl, messagesEl, sendBtn } from './dom.js';
 import { escapeHtml } from './utils.js';
 import { api, loginUrl } from './api.js';
 import {
-  attachFiles, isAnswering, leaveLlmChat, resumeLlmTurn, sendLlmMessage, showSavedLlmChat,
+  attachFiles, DATA_EXTS, isAnswering, leaveLlmChat, resumeLlmTurn, sendLlmMessage, showSavedLlmChat,
   stopLlmTurn, syncLlmHeader,
 } from './llm_chat.js';
 import { closeLightbox, openLightbox } from './lightbox.js';
@@ -36,7 +36,7 @@ function newChat() {
   clearChat();
   messagesEl.innerHTML = `<div class="chat-app-welcome">
     <img src="/static/img/chat-app-welcome.webp" alt="" draggable="false">
-    <p>Ask anything, or attach a picture to talk about it.</p></div>`;
+    <p>Ask anything, or attach a picture or document to talk about it.</p></div>`;
   syncLlmHeader();
   document.dispatchEvent(new CustomEvent('chats-changed'));
 }
@@ -105,6 +105,7 @@ inputEl.addEventListener('keydown', e => {
 
 const attach = files => attachFiles(files, { prepare: preparePhoto });
 const fileInput = document.getElementById('file-input');
+fileInput.accept = ['image/*', ...DATA_EXTS].join(',');
 document.getElementById('attach-btn').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => {
   attach([...fileInput.files]);

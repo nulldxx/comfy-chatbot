@@ -235,6 +235,16 @@ else
 fi
 echo ""
 
+# Test 11: reading PDFs
+echo -e "${BLUE}📄 Test 11: Testing PDF reading...${NC}"
+if $COMPOSE_CMD exec -T comfy-chatbot python - < "$SCRIPT_DIR/check_pdf.py"; then
+    echo -e "${GREEN}✅ PDFs can be read${NC}"
+else
+    echo -e "${RED}❌ PDF reading failed${NC}"
+    exit 1
+fi
+echo ""
+
 image_id=$(docker inspect --format '{{.Image}}' "$($COMPOSE_CMD ps -q comfy-chatbot)")
 image_mb=$(( $(docker image inspect --format '{{.Size}}' "$image_id") / 1000000 ))
 echo -e "${BLUE}📏 Image size: ${image_mb} MB${NC}"

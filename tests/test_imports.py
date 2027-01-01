@@ -50,6 +50,13 @@ try:
 except ImportError as e:
     print(f"❌ Pillow import failed: {e}")
 
+try:
+    import cryptography
+    import pypdf
+    print(f"✅ pypdf import successful (version: {pypdf.__version__}, cryptography {cryptography.__version__})")
+except ImportError as e:
+    print(f"❌ pypdf or cryptography import failed: {e}")
+
 print("\n🔍 Summary:")
 print("All imports should work for both local development and Docker deployment")
 print("requests is required for Docker health checks")
