@@ -57,8 +57,8 @@ class _Site(unittest.TestCase):
         connect = web_tools.socket.create_connection
         real = web_tools._public_addresses
 
-        def addresses(host, port):
-            return ["127.0.0.1"] if host == "example.com" else real(host, port)
+        def addresses(host, *args):
+            return ["127.0.0.1"] if host == "example.com" else real(host, *args)
         for p in (patch.object(web_tools, "_public_addresses", addresses),
                   patch.object(web_tools.socket, "create_connection",
                                lambda _address, timeout: connect(("127.0.0.1", self.port), timeout))):
@@ -167,12 +167,18 @@ class PageTests(_Site):
             self.read()
 
 
+def answer(*addresses):
+    """What the DNS service says of a name with these addresses."""
+    return {"Status": 0, "Answer": [{"type": 28 if ":" in a else 1, "data": a} for a in addresses]}
+
+
 class ProxyTests(unittest.TestCase):
     """Pages read through WEB_PROXY, here a proxy that answers for the site itself."""
 
     def setUp(self):
         test = self
         self.asked, self.status = [], 200
+        self.reply = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nhello"
 
         class Proxy(BaseHTTPRequestHandler):
             def do_CONNECT(self):
@@ -182,7 +188,7 @@ class ProxyTests(unittest.TestCase):
                 if test.status == 200:
                     while self.rfile.readline().strip():
                         pass
-                    self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nhello")
+                    self.wfile.write(test.reply)
 
             def log_message(self, *_args):
                 pass
@@ -193,13 +199,21 @@ class ProxyTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
-    def read(self, *addresses, proxy=None):
-        info = [(None, None, None, "", (a, 80)) for a in addresses]
-        real, self.opened = web_tools.socket.getaddrinfo, []
+    def read(self, *addresses, proxy=None, url="http://example.com/", dns=None):
+        """Read a page whose site has these addresses, or for which ``dns`` answers."""
+        real, self.opened, self.looked_up = web_tools.socket.getaddrinfo, [], []
         connect = web_tools.socket.create_connection
 
+        def ask(host, kind, *_args):
+            self.looked_up.append((host, kind))
+            if dns:
+                return dns(host, kind)
+            return answer(*(a for a in addresses if (":" in a) == (kind == "AAAA")))
+
         def lookup(host, *args, **kwargs):
-            return info if host == "example.com" else real(host, *args, **kwargs)
+            if host != "127.0.0.1":
+                raise AssertionError("looked up locally")
+            return real(host, *args, **kwargs)
 
         def opened(address, *args, **kwargs):
             self.opened.append(address)
@@ -207,18 +221,83 @@ class ProxyTests(unittest.TestCase):
                 raise OSError("not through the proxy")
             return connect(address, *args, **kwargs)
         with patch.object(config, "WEB_PROXY", proxy or f"http://127.0.0.1:{self.port}"), \
+                patch.object(web_tools, "_ask_dns", ask), \
                 patch.object(web_tools.socket, "getaddrinfo", lookup), \
                 patch.object(web_tools.socket, "create_connection", opened):
-            return web_tools.read_page("http://example.com/", threading.Event())
+            return web_tools.read_page(url, threading.Event())
 
     def test_the_proxy_is_given_the_address_checked(self):
         self.assertEqual(self.read("2606:2800:21f::1", "8.8.8.8"), ("", "hello"))
         self.assertEqual(self.asked, ["8.8.8.8:80"])
+        self.assertEqual(self.looked_up, [("example.com", "A")])
+
+    def test_ipv6_is_for_sites_with_nothing_else(self):
+        self.assertEqual(self.read("2606:2800:21f::1"), ("", "hello"))
+        self.assertEqual(self.looked_up, [("example.com", "A"), ("example.com", "AAAA")])
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("2606:2800:21f::1", self.asked[0])
 
     def test_private_addresses_are_still_refused(self):
         with self.assertRaisesRegex(WebError, "public internet"):
             self.read("8.8.8.8", "192.168.1.1")
         self.assertEqual(self.asked, [])
+
+    def test_aliases_are_skipped(self):
+        reply = answer("8.8.8.8")
+        reply["Answer"].insert(0, {"type": 5, "data": "other.example."})
+        self.assertEqual(self.read(dns=lambda *_: reply), ("", "hello"))
+        self.assertEqual(self.asked, ["8.8.8.8:80"])
+
+    def test_names_that_lead_nowhere(self):
+        with self.assertRaisesRegex(WebError, "no such site"):
+            self.read(dns=lambda *_: {"Status": 3})
+        self.assertEqual(len(self.looked_up), 1)
+        with self.assertRaisesRegex(WebError, "no such site"):
+            self.read()
+        self.assertEqual(self.asked, [])
+
+    def test_a_failed_lookup_is_not_tried_locally(self):
+        def fail(*_):
+            raise WebError("The site did not answer")
+        for dns in (fail, lambda *_: {"Status": 2}, lambda *_: {}, lambda *_: [],
+                    lambda *_: {"Status": 0, "Answer": [{"type": 1, "data": "nonsense"}]}):
+            with self.assertRaisesRegex(WebError, "could not be looked up"):
+                self.read(dns=dns)
+            self.assertEqual(self.opened, [])
+
+    def test_what_is_never_looked_up(self):
+        self.assertEqual(self.read(url="http://8.8.8.8/"), ("", "hello"))
+        self.assertEqual(self.looked_up, [])
+        for url in ("http://router/", "http://localhost/", "http://192.168.1.1/", "http://[::1]/"):
+            with self.assertRaises(WebError, msg=url):
+                self.read(url=url)
+            self.assertEqual((self.looked_up, self.opened), ([], []))
+
+    def test_a_redirect_is_looked_up_the_same_way(self):
+        self.reply = b"HTTP/1.1 302 Found\r\nLocation: http://other.example/\r\n\r\n"
+        with self.assertRaisesRegex(WebError, "public internet"):
+            self.read(dns=lambda host, _kind: answer(
+                "8.8.8.8" if host == "example.com" else "10.0.0.1"))
+        self.assertEqual(self.looked_up, [("example.com", "A"), ("other.example", "A")])
+        self.assertEqual(self.asked, ["8.8.8.8:80"])
+
+    def test_the_question_goes_through_the_proxy(self):
+        self.status = 502
+        with patch.object(config, "WEB_PROXY", f"http://127.0.0.1:{self.port}"), \
+                self.assertRaisesRegex(WebError, "could not be looked up"):
+            web_tools.read_page("http://example.com/", threading.Event())
+        self.assertEqual(self.asked, ["1.1.1.1:443"])
+
+    def test_the_question(self):
+        for body, error in ((b'{"Status": 0}', None), (b"", ValueError), (b"<html>", ValueError)):
+            with patch.object(web_tools, "_get", return_value=(None, "", body)) as get:
+                if error:
+                    with self.assertRaises(error):
+                        web_tools._ask_dns("a&b.example", "A", 1, None)
+                else:
+                    self.assertEqual(web_tools._ask_dns("a&b.example", "A", 1, None), {"Status": 0})
+            self.assertEqual(get.call_args[0][0],
+                             "https://1.1.1.1/dns-query?name=a%26b.example&type=A")
 
     def test_nothing_goes_around_a_proxy_that_fails(self):
         self.status = 502
@@ -231,7 +310,7 @@ class ProxyTests(unittest.TestCase):
         for wrong in ("127.0.0.1:8888", "proxy", "http://proxy", "http://proxy:x", "socks5://proxy:1"):
             with self.assertRaisesRegex(WebError, "not set up", msg=wrong):
                 self.read("8.8.8.8", proxy=wrong)
-            self.assertEqual(self.opened, [])
+            self.assertEqual((self.opened, self.looked_up), ([], []))
 
 
 class TextTests(unittest.TestCase):

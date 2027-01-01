@@ -65,8 +65,8 @@ services:
       # Web search in LLM chats , which a chat asks you to allow: the searxng service
       # below. Leave blank to do without.
       - SEARXNG_URL=http://searxng:8080
-      # An HTTP proxy, such as a VPN's, to read web pages through: http://host:port. Searches
-      # need outgoing.proxies in SearXNG's settings.yml instead.
+      # An HTTP proxy, such as a VPN's, to read web pages, and look up their names,
+      # through: http://host:port. Searches need outgoing.proxies in SearXNG's settings.yml instead.
       - WEB_PROXY=
       # Python in LLM chats, which a chat asks you to allow: the python-sandbox service
       # below. Leave blank to do without.

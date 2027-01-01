@@ -306,7 +306,8 @@ BASALT_CHAT_MODEL = os.environ.get('BASALT_CHAT_MODEL', 'qwen4-unbound')
 # means the models aren't offered the web. See web_tools.py.
 SEARXNG_URL = os.environ.get('SEARXNG_URL', '').rstrip('/')
 # An HTTP proxy, such as a VPN's, that the pages LLM chats read are fetched through:
-# http://host:port. Empty fetches them directly. SearXNG has its own setting for searches.
+# http://host:port. Their names are looked up through it too. Empty does both directly.
+# SearXNG has its own setting for searches.
 WEB_PROXY = os.environ.get('WEB_PROXY', '').strip()
 # The socket of the sandbox that runs Python for LLM chats, once the user allows it in a chat.
 # Empty means the models aren't offered Python. See python_tools.py.

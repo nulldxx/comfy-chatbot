@@ -838,6 +838,7 @@ Gives the model `web_search` (SearXNG, `SEARXNG_URL`) and `read_page`, once the 
 - **`read_page` opens only addresses the chat already holds** (`WebTools._known`), and only public
   ones. Don't loosen either: pages are untrusted, and the app can reach the home network.
 - `WEB_PROXY` sends page reads through an HTTP proxy. Nothing may fall back to going around it.
+  With it set, never look a site's name up locally: `_lookup_by_proxy` asks 1.1.1.1 through the proxy.
 - Never log queries, addresses or page text. Search with POST.
 - Only `search` and `page` steps may add to `_known`, never another tool's.
 

@@ -10,6 +10,7 @@ Never log a query, an address or a page: the log is not encrypted.
 
 import http.client
 import ipaddress
+import json
 import re
 import socket
 import ssl
@@ -35,6 +36,10 @@ MAX_CALLS = 12
 SEARCH_TIMEOUT = (3, 15)
 PAGE_SECONDS = 15
 MIN_MAIN_CHARS = 500
+# Looks up names when there is a WEB_PROXY. An address, so that it needs no looking up itself.
+DNS_URL = "https://1.1.1.1/dns-query"
+_DNS_TYPES = {"A": 1, "AAAA": 28}
+_DNS_NO_SUCH_NAME = 3
 
 DEFINITIONS = [
     {"type": "function", "function": {
@@ -105,13 +110,54 @@ def _is_public(address):
     return ip.is_global and not ip.is_multicast
 
 
-def _public_addresses(host, port):
-    """The addresses of ``host``, all of which must be public."""
+def _ask_dns(host, kind, deadline, cancel_event):
+    """The answer about ``host`` from DNS_URL, asked through WEB_PROXY like any page."""
+    _, _, body = _get(f"{DNS_URL}?name={quote(host, safe='')}&type={kind}", deadline,
+                      cancel_event, accept="application/dns-json")
+    return json.loads(body)
+
+
+def _lookup_by_proxy(host, deadline, cancel_event):
+    """The addresses of ``host``, without the local DNS server hearing of it. If this fails
+    so does the page: never look the name up locally instead."""
+    _proxy()                                        # says so if it is set up wrongly
+    if "." not in host:                             # a name on the home network
+        raise WebError("There is no such site")
+    # VPNs often have no IPv6, so it is only for sites with nothing else.
+    for kind, number in _DNS_TYPES.items():
+        try:
+            answer = _ask_dns(host, kind, deadline, cancel_event)
+            status = answer["Status"]
+            found = [str(ipaddress.ip_address(row["data"])) for row in answer.get("Answer") or []
+                     if row["type"] == number]      # the others are aliases on the way
+        except (WebError, ValueError, KeyError, TypeError, AttributeError) as e:
+            raise WebError("The site's address could not be looked up") from e
+        if status not in (0, _DNS_NO_SUCH_NAME):
+            raise WebError("The site's address could not be looked up")
+        if found or status == _DNS_NO_SUCH_NAME:
+            return found
+    return []
+
+
+def _lookup(host, port, deadline, cancel_event):
     try:
-        found = [info[4][0] for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+        return [str(ipaddress.ip_address(host))]
+    except ValueError:
+        pass
+    if config.WEB_PROXY:
+        return _lookup_by_proxy(host, deadline, cancel_event)
+    try:
+        return [info[4][0] for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
     except (OSError, UnicodeError) as e:
         raise WebError("There is no such site") from e
-    if not found or not all(_is_public(address) for address in found):
+
+
+def _public_addresses(host, port, deadline, cancel_event):
+    """The addresses of ``host``, all of which must be public."""
+    found = _lookup(host, port, deadline, cancel_event)
+    if not found:
+        raise WebError("There is no such site")
+    if not all(_is_public(address) for address in found):
         raise WebError("That address is not on the public internet")
     return list(dict.fromkeys(found))
 
@@ -133,10 +179,8 @@ def _split(url):
     return parts.scheme, host, port or default, path
 
 
-def _open(address, port, timeout):
-    """A socket to an address, through WEB_PROXY if there is one and never around it."""
-    if not config.WEB_PROXY:
-        return socket.create_connection((address, port), timeout)
+def _proxy():
+    """The (host, port) of WEB_PROXY."""
     try:
         proxy = urlsplit(config.WEB_PROXY)
         proxy_host, proxy_port = proxy.hostname, proxy.port
@@ -144,7 +188,14 @@ def _open(address, port, timeout):
         proxy_host = None
     if not proxy_host or not proxy_port or proxy.scheme != "http" or proxy.username is not None:
         raise WebError("The web proxy is not set up correctly")
-    tunnel = http.client.HTTPConnection(proxy_host, proxy_port, timeout=timeout)
+    return proxy_host, proxy_port
+
+
+def _open(address, port, timeout):
+    """A socket to an address, through WEB_PROXY if there is one and never around it."""
+    if not config.WEB_PROXY:
+        return socket.create_connection((address, port), timeout)
+    tunnel = http.client.HTTPConnection(*_proxy(), timeout=timeout)
     # CONNECT for http as well, as it names the address that was checked.
     tunnel.set_tunnel(address, port)
     try:
@@ -155,14 +206,11 @@ def _open(address, port, timeout):
     return tunnel.sock
 
 
-def _connect(scheme, host, port, deadline):
+def _connect(scheme, host, port, deadline, cancel_event):
     """A socket to ``host``. It goes to an address that was checked, not to the name, which
     could resolve to something else the second time."""
     failure = None
-    addresses = _public_addresses(host, port)
-    if config.WEB_PROXY:
-        addresses.sort(key=lambda address: ":" in address)      # VPNs often have no IPv6
-    for address in addresses:
+    for address in _public_addresses(host, port, deadline, cancel_event):
         try:
             sock = _open(address, port, max(0.1, deadline - time.monotonic()))
             break
@@ -184,10 +232,11 @@ def _shut(sock):
         pass
 
 
-def _get(url, deadline, cancel_event):
+def _get(url, deadline, cancel_event,
+         accept="text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1"):
     """One request, without following redirects: (location, content type, body)."""
     scheme, host, port, path = _split(url)
-    sock = _connect(scheme, host, port, deadline)
+    sock = _connect(scheme, host, port, deadline, cancel_event)
     # The socket's own timeout is for one read, which a site sending a byte at a time never
     # reaches.
     timer = threading.Timer(max(0.1, deadline - time.monotonic()), _shut, (sock,))
@@ -201,7 +250,7 @@ def _get(url, deadline, cancel_event):
         connection.request("GET", path, headers={
             "Host": f"[{host}]" if ":" in host else host,
             "User-Agent": "Mozilla/5.0 (compatible; page reader)",
-            "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+            "Accept": accept,
             "Accept-Language": "en;q=0.9,*;q=0.5",
             "Accept-Encoding": "identity", "Connection": "close"})
         response = connection.getresponse()
@@ -210,7 +259,7 @@ def _get(url, deadline, cancel_event):
         if response.status != 200:
             raise WebError(f"The site answered HTTP {response.status}")
         kind = (response.getheader("Content-Type") or "text/html").lower()
-        if not re.match(r"text/|application/(xhtml\+xml|json)", kind):
+        if not re.match(r"text/|application/(xhtml\+xml|(dns-)?json)", kind):
             raise WebError("That is not a page of text")
         body = b""
         while len(body) < MAX_PAGE_BYTES:
