@@ -769,6 +769,7 @@ A per-chat switch, off by default, that gives the model `web_search` (SearXNG, `
   the rounds: the last result must also carry `LAST_ROUND_NOTE`, or qwen4 writes its call as text.
 - **`read_page` opens only addresses the chat already holds** (`WebTools._known`), and only public
   ones. Don't loosen either: pages are untrusted, and the app can reach the home network.
+- `WEB_PROXY` sends page reads through an HTTP proxy. Nothing may fall back to going around it.
 - Never log queries, addresses or page text. Search with POST.
 - `web` on a saved answer is what it looked up (`WebTools.steps`), drawn by `webSteps`
   (`llm_chat.js`). It isn't sent back to the model.

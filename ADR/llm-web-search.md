@@ -21,6 +21,9 @@ Qwen4 and Gemma 4, so the model can decide when to look something up.
   Links inside pages are therefore not offered.
 - **Only the public internet can be reached.** Every address a name resolves to must be public, the
   connection goes to the address that was checked, and each redirect is checked again.
+- **Pages can be read through an HTTP proxy**, such as a VPN's (`WEB_PROXY`). The proxy is asked
+  to CONNECT to the address that was checked, for http too, so the rule above still holds. If it
+  fails, so does the page: nothing goes around it. SearXNG needs its own `outgoing.proxies`.
 - **Limits**: 6 rounds and 12 calls a turn; 8 results; 12,000 characters, 2 MB and 15 s a page.
 - **The last round is announced in its result** (`LAST_ROUND_NOTE`) as well as by
   `tool_choice: "none"`. With that alone, qwen4-unbound wrote its next call out as the answer every
@@ -31,7 +34,8 @@ Qwen4 and Gemma 4, so the model can decide when to look something up.
 
 ## Consequences
 
-- Sites that are read see the appliance's address. Some refuse automated readers (blender.org
+- Sites that are read see the appliance's address, or the proxy's. Names are looked up by the
+  appliance either way, so its DNS server sees them. Some refuse automated readers (blender.org
   answers 403); the model is told and tries another.
 - Searched answers took 7 to 16 seconds with Qwen4.
 - SearXNG leaves out Wikipedia, Wikidata and OpenStreetMap as engines unless

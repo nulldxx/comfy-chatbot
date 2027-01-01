@@ -167,6 +167,73 @@ class PageTests(_Site):
             self.read()
 
 
+class ProxyTests(unittest.TestCase):
+    """Pages read through WEB_PROXY, here a proxy that answers for the site itself."""
+
+    def setUp(self):
+        test = self
+        self.asked, self.status = [], 200
+
+        class Proxy(BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                test.asked.append(self.path)
+                self.send_response(test.status)
+                self.end_headers()
+                if test.status == 200:
+                    while self.rfile.readline().strip():
+                        pass
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nhello")
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+        self.port = server.server_port
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+    def read(self, *addresses, proxy=None):
+        info = [(None, None, None, "", (a, 80)) for a in addresses]
+        real, self.opened = web_tools.socket.getaddrinfo, []
+        connect = web_tools.socket.create_connection
+
+        def lookup(host, *args, **kwargs):
+            return info if host == "example.com" else real(host, *args, **kwargs)
+
+        def opened(address, *args, **kwargs):
+            self.opened.append(address)
+            if address[0] != "127.0.0.1":
+                raise OSError("not through the proxy")
+            return connect(address, *args, **kwargs)
+        with patch.object(config, "WEB_PROXY", proxy or f"http://127.0.0.1:{self.port}"), \
+                patch.object(web_tools.socket, "getaddrinfo", lookup), \
+                patch.object(web_tools.socket, "create_connection", opened):
+            return web_tools.read_page("http://example.com/", threading.Event())
+
+    def test_the_proxy_is_given_the_address_checked(self):
+        self.assertEqual(self.read("2606:2800:21f::1", "8.8.8.8"), ("", "hello"))
+        self.assertEqual(self.asked, ["8.8.8.8:80"])
+
+    def test_private_addresses_are_still_refused(self):
+        with self.assertRaisesRegex(WebError, "public internet"):
+            self.read("8.8.8.8", "192.168.1.1")
+        self.assertEqual(self.asked, [])
+
+    def test_nothing_goes_around_a_proxy_that_fails(self):
+        self.status = 502
+        with self.assertRaisesRegex(WebError, "did not answer"):
+            self.read("8.8.8.8")
+        self.assertEqual(self.opened, [("127.0.0.1", self.port)])
+        with self.assertRaisesRegex(WebError, "did not answer"):
+            self.read("8.8.8.8", proxy="http://127.0.0.1:1")
+        self.assertEqual(self.opened, [("127.0.0.1", 1)])
+        for wrong in ("127.0.0.1:8888", "proxy", "http://proxy", "http://proxy:x", "socks5://proxy:1"):
+            with self.assertRaisesRegex(WebError, "not set up", msg=wrong):
+                self.read("8.8.8.8", proxy=wrong)
+            self.assertEqual(self.opened, [])
+
+
 class TextTests(unittest.TestCase):
     def test_menus_and_scripts_are_left_out(self):
         self.assertEqual(web_tools.page_text(

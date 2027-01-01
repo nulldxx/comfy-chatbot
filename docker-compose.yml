@@ -63,6 +63,9 @@ services:
       # Web search in LLM chats (the 🌐 switch): the searxng service below. Leave blank to
       # hide the switch.
       - SEARXNG_URL=http://searxng:8080
+      # An HTTP proxy, such as a VPN's, to read web pages through: http://host:port. Searches
+      # need outgoing.proxies in SearXNG's settings.yml instead.
+      - WEB_PROXY=
 
       # Path inside the container where workflow templates live
       - COMFY_WORKFLOW_DIR=/app/workflows

@@ -131,15 +131,40 @@ def _split(url):
     return parts.scheme, host, port or default, path
 
 
+def _open(address, port, timeout):
+    """A socket to an address, through WEB_PROXY if there is one and never around it."""
+    if not config.WEB_PROXY:
+        return socket.create_connection((address, port), timeout)
+    try:
+        proxy = urlsplit(config.WEB_PROXY)
+        proxy_host, proxy_port = proxy.hostname, proxy.port
+    except ValueError:
+        proxy_host = None
+    if not proxy_host or not proxy_port or proxy.scheme != "http" or proxy.username is not None:
+        raise WebError("The web proxy is not set up correctly")
+    tunnel = http.client.HTTPConnection(proxy_host, proxy_port, timeout=timeout)
+    # CONNECT for http as well, as it names the address that was checked.
+    tunnel.set_tunnel(address, port)
+    try:
+        tunnel.connect()
+    except (OSError, http.client.HTTPException):
+        tunnel.close()
+        raise
+    return tunnel.sock
+
+
 def _connect(scheme, host, port, deadline):
     """A socket to ``host``. It goes to an address that was checked, not to the name, which
     could resolve to something else the second time."""
     failure = None
-    for address in _public_addresses(host, port):
+    addresses = _public_addresses(host, port)
+    if config.WEB_PROXY:
+        addresses.sort(key=lambda address: ":" in address)      # VPNs often have no IPv6
+    for address in addresses:
         try:
-            sock = socket.create_connection((address, port), max(0.1, deadline - time.monotonic()))
+            sock = _open(address, port, max(0.1, deadline - time.monotonic()))
             break
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             failure = e
     else:
         raise WebError("The site did not answer") from failure

@@ -298,6 +298,9 @@ BASALT_CHAT_MODEL = os.environ.get('BASALT_CHAT_MODEL', 'qwen4-unbound')
 # SearXNG, which searches the web for LLM chats that have it switched on. Empty hides the
 # switch. See web_tools.py.
 SEARXNG_URL = os.environ.get('SEARXNG_URL', '').rstrip('/')
+# An HTTP proxy, such as a VPN's, that the pages LLM chats read are fetched through:
+# http://host:port. Empty fetches them directly. SearXNG has its own setting for searches.
+WEB_PROXY = os.environ.get('WEB_PROXY', '').strip()
 # How long a job waits for an engine to answer after asking for it. Neither includes
 # loading a model.
 BASALT_START_TIMEOUT = float(os.environ.get('BASALT_START_TIMEOUT', '180'))
