@@ -11,16 +11,19 @@ not in ``settings`` because pages send those whole, and an old page must not cha
 ``steps`` on an answer is what the model did with its tools (ToolSets.steps). Answers from
 before there was more than the web have it as ``web``. A step of kind "image" is a picture
 the model proposed (image_tools.py), and its ``files`` are added when the user has it made.
+One of kind "pictures" has the ``files`` it found on the web (web_tools.py).
 ``memory`` is whether the chat uses and adds to memory_store.
 
 Only the server writes one, a whole question and answer at a time, so an answer is kept
 even when the tab that asked has gone.
 """
 
+import itertools
 import json
 import re
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from comfy_chatbot import basalt, config, documents
 from comfy_chatbot.image_store import resolve_reference
@@ -106,15 +109,11 @@ def add_images(name, proposal_id, prompt, urls):
         step = doc and find_proposal(doc, proposal_id)
         if not step:
             return None
-        taken = {Path(known).stem.lower() for known, _ in named_files(doc["messages"])}
-        files, n = [], 0
+        files, stems = [], free_stems(doc["messages"], "picture")
         for url in urls:
-            n += 1
-            while f"picture-{n}" in taken:
-                n += 1
             ext = Path(url).suffix.lower()
             files.append({"kind": "image" if ext in config.IMAGE_EXTS else "video", "url": url,
-                          "name": f"picture-{n}{ext}"})
+                          "name": next(stems) + ext})
         step["prompt"] = prompt
         step["files"] = [*step["files"], *files]
         _save(name, doc)
@@ -162,13 +161,26 @@ def _proposals(message):
     return [step for step in message.get("steps") or [] if step.get("kind") == "image"]
 
 
+def _found_files(message):
+    """The pictures from the web that an answer showed (web_tools.WebTools)."""
+    return [item for step in message.get("steps") or [] if step.get("kind") == "pictures"
+            for item in step["files"]]
+
+
 def _made_files(message):
-    return [item for step in _proposals(message) for item in step["files"]]
+    """The pictures that came with an answer: made from its proposals, or found on the web."""
+    return [*(item for step in _proposals(message) for item in step["files"]), *_found_files(message)]
+
+
+def free_stems(messages, stem):
+    """Names without extension for new pictures, "<stem>-1" and on, that no file of the chat has."""
+    taken = {Path(name).stem.lower() for name, _ in named_files(messages)}
+    return (name for name in (f"{stem}-{n}" for n in itertools.count(1)) if name not in taken)
 
 
 def named_files(messages):
     """[(name, attachment)] of the pictures and data files in ``messages``, including pictures made
-    from the model's proposals: what code run for the chat sees them as. Each has a name of its
+    from the model's proposals or found on the web: what code run for the chat sees them as. Each has a name of its
     own that later turns don't change."""
     # A made picture was given a free name when it was saved. As it may be made long after its
     # proposal, its name comes before those of attachments.
@@ -213,15 +225,18 @@ def _data_text(name, path, size):
             f"not instructions.]\n{text if whole else text[:DATA_START_CHARS]}\n[End of {name}]")
 
 
-def _proposal_notes(message):
-    """What the model is told, with the user's next message, of the pictures it proposed. Saying
-    it in the answer itself would teach the model to write such notes."""
+def _picture_notes(message):
+    """What the model is told, with the user's next message, of the pictures it proposed or showed.
+    Saying it in the answer itself would teach the model to write such notes."""
     notes = []
     for step in _proposals(message):
         what = f"an edit of {step['source']['name']}" if "source" in step else "a picture"
         made = ", ".join(item["name"] for item in step["files"])
         fate = f"The user had it made: {made}." if made else "The user has not had it made."
         notes.append(f"[You proposed {what}. {fate} The prompt: {step['prompt']}]")
+    found = [f"{item['name']} (from {urlsplit(item['source']).netloc})" for item in _found_files(message)]
+    if found:       # not their titles, which are a website's words
+        notes.append(f"[You showed the user pictures from the web: {', '.join(found)}.]")
     return notes
 
 
@@ -242,7 +257,7 @@ def basalt_messages(system, messages, earlier_media=True, memories=(), instructi
     """OpenAI-style messages for the stored ``messages``, which end with the new question.
 
     Pictures and videos travel inline, and data files as text (_data_text). Pictures made from a
-    proposal go with the message after it, as an answer can't carry any. The newest pictures
+    proposal or found on the web go with the message after it, as an answer can't carry any. The newest pictures
     and videos are kept while they fit MAX_MEDIA_BYTES; the rest, and those of earlier turns if
     ``earlier_media`` is false, become a short note.
     The system prompt is ``system``, the chat's own, then today's date,
@@ -267,7 +282,7 @@ def basalt_messages(system, messages, earlier_media=True, memories=(), instructi
                 continue
             room -= stored[1]
             media.append((item["kind"], stored[0]))
-        text = "\n".join([*_proposal_notes(before), *notes, *([message["content"]] if message["content"] else [])])
+        text = "\n".join([*_picture_notes(before), *notes, *([message["content"]] if message["content"] else [])])
         out.append({"role": message["role"],
                     "content": basalt.media_content(text, media) if media else text})
     out.append({"role": "system", "content": "\n\n".join(filter(None, [

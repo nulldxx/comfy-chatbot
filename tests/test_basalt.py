@@ -291,6 +291,23 @@ class ToolTests(_Fixture):
         with self.assertRaisesRegex(basalt.BasaltError, "context"):
             self._chat(self.CALL, full)
 
+    LOOKED = [basalt.text_part("p1"), basalt.media_part("image", "image/jpeg", b"x")]
+
+    def test_pictures_in_a_result(self):
+        rounds = basalt.MAX_TOOL_ROUNDS
+        self._chat(*[self.CALL] * rounds, reply("ok"), tools=_Tools(lambda: list(self.LOOKED)))
+        results = [m["content"] for m in self.asked[-1]["messages"] if m["role"] == "tool"]
+        self.assertEqual(results, [self.LOOKED] * (rounds - 1) + [
+            [*self.LOOKED, basalt.text_part(basalt.LAST_ROUND_NOTE)]])
+
+    def test_a_model_that_cannot_see_gets_the_text(self):
+        tools = _Tools(lambda: list(self.LOOKED))
+        self.assertEqual(self._chat(self.CALL, error(400, "no vision"), self.CALL, reply("ok"), tools=tools), "ok")
+        results = [m["content"] for m in self.asked[-1]["messages"] if m["role"] == "tool"]
+        self.assertEqual(results, [basalt.NO_PICTURES_NOTE + "\np1"] * 2)
+        with self.assertRaises(basalt.RefusedError):
+            self._chat(self.CALL, error(400, "no vision"), error(400, "no"), tools=tools)
+
     def test_cancel_while_a_tool_runs(self):
         def run():
             raise JobCancelled()

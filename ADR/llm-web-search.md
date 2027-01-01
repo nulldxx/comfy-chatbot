@@ -52,4 +52,5 @@ Qwen4 and Gemma 4, so the model can decide when to look something up.
 
 ## Not covered
 
-PDFs, pages that need JavaScript, following links, and `/llm`, sequences and stories.
+PDFs, pages that need JavaScript, following links, and `/llm`, sequences and stories. Pictures are in
+`ADR/llm-web-pictures.md`.

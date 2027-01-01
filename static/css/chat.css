@@ -2099,6 +2099,11 @@ body.llm-chat .image-only { display: none; }
 .llm-steps .llm-output { color: var(--g-300); border-left: 2px solid var(--neon); }
 .llm-file { color: var(--neon); overflow-wrap: anywhere; }
 .bubble > .llm-media { margin-top: 8px; }
+.llm-found { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.llm-found figure { margin: 0; max-width: min(260px, 100%); }
+.llm-found img { max-width: 100%; max-height: 260px; }
+.llm-found figcaption { margin-top: 4px; font-size: 0.8rem; overflow-wrap: anywhere; }
+.llm-found figcaption a { color: var(--neon); }
 
 .llm-permission, .llm-picture {
   margin-top: 8px; padding: 12px; overflow-wrap: anywhere;

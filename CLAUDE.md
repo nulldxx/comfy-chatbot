@@ -842,6 +842,19 @@ Gives the model `web_search` (SearXNG, `SEARXNG_URL`) and `read_page`, once the 
 - Never log queries, addresses or page text. Search with POST.
 - Only `search` and `page` steps may add to `_known`, never another tool's.
 
+### Pictures from the web in LLM chats (`web_pictures.py`, `picture_decode.py`)
+
+`find_pictures` and `page_pictures` give the model candidates to look at, and `show_pictures` puts the
+chosen ones under the answer. They are in `WebTools`. See `ADR/llm-web-pictures.md`.
+
+- **The model gives a candidate's number, never an address**, and which are fetched must not depend on
+  it. Nothing found here may add to `WebTools._known`.
+- Only `picture_decode.py` may open a downloaded picture: a separate, limited process that imports
+  nothing from the app. Keep what it makes, never the original bytes. `test-docker/check_pictures.py`
+  checks the image.
+- A tool's result may be a list of `basalt.text_part` and `media_part`. `basalt.chat` leaves the
+  pictures out for a model that can't see.
+
 ### Memory in LLM chats (🧠, `memory_store.py`, `memory.js`)
 
 A list of facts about the user, given to every LLM chat with `settings.memory` on. After each answer

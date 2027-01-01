@@ -33,6 +33,7 @@ MAX_TOOL_ROUNDS = 6
 # tool_choice "none" alone doesn't do it: qwen4 then writes its next call out as the answer.
 LAST_ROUND_NOTE = ("\n\n[That was the last tool call allowed for this question. Answer now from "
                    "what you have, and say what you could not find.]")
+NO_PICTURES_NOTE = "[You can't see pictures. Go by their titles and sites.]"
 DROPPED_RESULT = "[This result was dropped to make room.]"
 
 _models_lock = threading.Lock()
@@ -175,6 +176,15 @@ def user_message(text, image=None):
             "content": text if image is None else media_content(text, [("image", image)])}
 
 
+def text_part(text):
+    return {"type": "text", "text": text}
+
+
+def media_part(kind, mime, data):
+    url = f"data:{mime};base64,{base64.b64encode(data).decode()}"
+    return {"type": f"{kind}_url", f"{kind}_url": {"url": url}}
+
+
 def media_content(text, media):
     """Message content for ``text`` and ``media``, (kind, path) pairs of kind "image" or
     "video". Basalt won't fetch a URL for a remote client, so the files travel inline."""
@@ -183,9 +193,8 @@ def media_content(text, media):
         path = Path(path)
         mime = (mimetypes.guess_type(path.name, strict=False)[0]
                 or {"image": "image/png", "video": "video/mp4"}[kind])
-        data = base64.b64encode(path.read_bytes()).decode()
-        parts.append({"type": f"{kind}_url", f"{kind}_url": {"url": f"data:{mime};base64,{data}"}})
-    return parts + ([{"type": "text", "text": text}] if text else [])
+        parts.append(media_part(kind, mime, path.read_bytes()))
+    return parts + ([text_part(text)] if text else [])
 
 
 def _error(detail, status=None):
@@ -310,8 +319,21 @@ def _run_calls(message, tools, last):
                 "content": tools.run(call["function"]["name"], call["function"]["arguments"])}
                for call in message["tool_calls"]]
     if last:
-        results[-1]["content"] += LAST_ROUND_NOTE
+        content = results[-1]["content"]
+        results[-1]["content"] = ([*content, text_part(LAST_ROUND_NOTE)] if isinstance(content, list)
+                                  else content + LAST_ROUND_NOTE)
     return [message, *results]
+
+
+def _without_pictures(messages):
+    """``messages`` with the pictures in tool results left out, or None if there are none."""
+    out, changed = [], False
+    for m in messages:
+        if m["role"] == "tool" and isinstance(m["content"], list):
+            text = "\n".join(part["text"] for part in m["content"] if part["type"] == "text")
+            m, changed = {**m, "content": f"{NO_PICTURES_NOTE}\n{text}"}, True
+        out.append(m)
+    return out if changed else None
 
 
 def _ignore(*_args):
@@ -327,10 +349,11 @@ def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ign
     start again. ``options`` are further fields of the request.
 
     ``tools`` has ``definitions``, offered to the model, and ``run(name, arguments)``, which
-    returns a call's result as text (llm_tools.ToolSets). What the model writes beside a call
-    is not part of the reply.
+    returns a call's result (llm_tools.ToolSets): text, or a list of text_part and media_part.
+    A model that can't see gets only the text. What the model writes beside a call is not part
+    of the reply.
     """
-    drop, rounds = 1, 0
+    drop, rounds, blind = 1, 0, False
     if tools:
         options["tools"] = tools.definitions
     while True:
@@ -340,10 +363,18 @@ def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ign
             text, full = message["content"], None
         except _ContextFull as e:
             message, text, ran_out, full = {}, "", True, e
+        except RefusedError:
+            plain = None if blind else _without_pictures(messages)
+            if plain is None:
+                raise
+            messages, blind = plain, True
+            continue
         if message.get("tool_calls") and rounds < MAX_TOOL_ROUNDS and tools:
             rounds += 1
             on_reset()
             messages = [*messages, *_run_calls(message, tools, rounds == MAX_TOOL_ROUNDS)]
+            if blind:
+                messages = _without_pictures(messages) or messages
             if rounds == MAX_TOOL_ROUNDS:
                 options["tool_choice"] = "none"
             continue

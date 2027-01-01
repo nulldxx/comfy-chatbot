@@ -18,7 +18,8 @@ class ToolSet:
     - ``definitions``: the tools, as an OpenAI-style request describes them
     - ``ability``: the name a permission is saved under
     - ``instructions``: a paragraph for the system prompt
-    - ``call(name, arguments)``: runs a tool and returns text for the model
+    - ``call(name, arguments)``: runs a tool and returns text for the model, or a list of
+      basalt.text_part and basalt.media_part
     - ``card(name, arguments)``: what to show the user before the first call in a chat
       ({title, detail, note}), or None to go ahead without asking, as when
       call() would refuse anyway
@@ -50,7 +51,7 @@ class ToolSet:
         return self.card(name, self._parse(arguments)) if name in self.names() else None
 
     def run(self, name, arguments):
-        """The result of a call, as text for the model. ``arguments`` is JSON from the model."""
+        """The result of a call, for the model. ``arguments`` is JSON from the model."""
         if self.cancel_event.is_set():
             raise JobCancelled()
         if name not in self.names():

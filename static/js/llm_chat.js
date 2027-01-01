@@ -302,16 +302,38 @@ function searchRow(step) {
   return what;
 }
 
-function pageRow(step) {
+function webLink(url, text) {
   const link = document.createElement('a');
-  link.textContent = step.title || step.url;
-  if (/^https?:/i.test(step.url)) {
-    link.href = step.url;
-    link.title = step.url;
+  link.textContent = text || url;
+  if (/^https?:/i.test(url)) {
+    link.href = url;
+    link.title = url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
   }
   return link;
+}
+
+const pageRow = step => webLink(step.url, step.title);
+
+function pictureSearchRow({ query, found }) {
+  const row = document.createElement('span');
+  row.textContent = `“${query}”: looked at ${found}`;
+  return row;
+}
+
+// The pictures an answer found on the web, each with a link to where it is from.
+function foundPictures(files) {
+  const grid = document.createElement('div');
+  grid.className = 'llm-found';
+  for (const file of files) {
+    const item = document.createElement('figure');
+    const caption = document.createElement('figcaption');
+    caption.append(webLink(file.source, file.title || file.source.split('/')[2]));
+    item.append(mediaBox(file), caption);
+    grid.appendChild(item);
+  }
+  return grid;
 }
 
 function pythonRow(step) {
@@ -339,11 +361,13 @@ function findRow({ name, text, matches }) {
 }
 
 // What a model can do with its tools, by the `kind` of the server's ToolSet.steps. `row` draws
-// one. Its text comes from the model or a web page, so never as HTML. A step of kind "image" is
-// not among them: it has a card of its own (llm_images.js).
+// one. Its text comes from the model or a web page, so never as HTML. Steps of kind "image" and
+// "pictures" are not among them: finishReply draws those for themselves.
 const STEP_KINDS = {
   search: { icon: '🌐', one: 'search', many: 'searches', row: searchRow },
   page: { icon: '🌐', one: 'page', many: 'pages', row: pageRow },
+  picture_search: { icon: '🖼️', one: 'picture search', many: 'picture searches', row: pictureSearchRow },
+  page_pictures: { icon: '🖼️', one: 'page\'s pictures', many: 'pages\' pictures', row: pageRow },
   document: { icon: '📄', one: 'reading', many: 'readings', row: documentRow },
   find: { icon: '📄', one: 'search in a file', many: 'searches in files', row: findRow },
   python: { icon: '🐍', one: 'Python run', many: 'Python runs', row: pythonRow },
@@ -434,6 +458,7 @@ function finishReply(reply, text, { stopped, web, steps = web, memory }) {
   }
   for (const step of steps || []) {
     if (step.kind === 'image') bubble.appendChild(proposalCard(step));
+    else if (step.kind === 'pictures') bubble.appendChild(foundPictures(step.files));
     else (step.files || []).forEach(file => bubble.appendChild(mediaBox(file)));
   }
   const done = toolSteps(steps);

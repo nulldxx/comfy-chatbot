@@ -245,6 +245,16 @@ else
 fi
 echo ""
 
+# Test 12: pictures from the web
+echo -e "${BLUE}🖼️ Test 12: Testing picture decoding...${NC}"
+if $COMPOSE_CMD exec -T comfy-chatbot python - < "$SCRIPT_DIR/check_pictures.py"; then
+    echo -e "${GREEN}✅ Pictures can be decoded${NC}"
+else
+    echo -e "${RED}❌ Picture decoding failed${NC}"
+    exit 1
+fi
+echo ""
+
 image_id=$(docker inspect --format '{{.Image}}' "$($COMPOSE_CMD ps -q comfy-chatbot)")
 image_mb=$(( $(docker image inspect --format '{{.Size}}' "$image_id") / 1000000 ))
 echo -e "${BLUE}📏 Image size: ${image_mb} MB${NC}"

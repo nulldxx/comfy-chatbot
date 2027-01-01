@@ -215,6 +215,25 @@ test('a Python run: code and output as text, and its files under the answer', as
   expect(rows[1].children[1].textContent).toContain('ended with an error');
 });
 
+test('pictures from the web, each with a link to its source', async () => {
+  await ask('cats?');
+  const file = (n, title, source) => ({ kind: 'image', url: `/references-file/${n}.jpg`, name: `found-${n}.jpg`, title, source });
+  streams[0].say({ type: 'done', text: 'Here', stopped: false, steps: [
+    { kind: 'picture_search', query: '<b>', found: 5 },
+    { kind: 'page_pictures', url: 'https://a.com', found: 0, error: 'no' },
+    { kind: 'pictures', files: [file(1, '<b>Cat</b>', 'https://a.com/1'), file(2, '', 'https://b.com/2'),
+      file(3, 'Bad', 'javascript:x')] }] });
+  const { children } = bubbles()[1];
+  const figures = children.find(c => c.className === 'llm-found').children;
+  expect(figures.map(f => f.children[0].children[0].src)).toEqual([1, 2, 3].map(n => `/references-file/${n}.jpg`));
+  const links = figures.map(f => f.children[1].children[0]);
+  expect(links.map(a => a.textContent)).toEqual(['<b>Cat</b>', 'b.com', 'Bad']);
+  expect(links.map(a => a.href)).toEqual(['https://a.com/1', 'https://b.com/2', undefined]);
+  const fold = children.find(c => c.className === 'llm-steps');
+  expect(fold.children[0].textContent).toBe('🖼️ 1 picture search, 1 page\'s pictures');
+  expect(fold.children[1].children[0].children[0].textContent).toBe('“<b>”: looked at 5');
+});
+
 test('what was read in a document', async () => {
   await ask('the end?');
   const steps = [{ kind: 'find', name: '<b>.pdf', text: 'deposit', matches: 0 },
