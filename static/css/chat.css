@@ -2046,24 +2046,29 @@ body.llm-chat .image-only { display: none; }
   color: var(--g-200); padding: 7px 8px; font-size: 0.85rem; font-family: inherit;
   min-width: 0; max-width: 240px;
 }
-#llm-instructions, #llm-web { flex: none; }
-#llm-web { filter: grayscale(1); }
-#llm-web.active { filter: none; }
-:is(#llm-instructions, #llm-web).active { border-color: var(--neon); color: var(--neon); }
-#llm-instructions-panel {
+#llm-instructions, #llm-web, #llm-memory { flex: none; }
+:is(#llm-web, #llm-memory) { filter: grayscale(1); }
+:is(#llm-web, #llm-memory).active { filter: none; }
+:is(#llm-instructions, #llm-web, #llm-memory).active { border-color: var(--neon); color: var(--neon); }
+#llm-instructions-panel, #llm-memory-panel {
   flex-shrink: 0; position: relative; z-index: 2;
   padding: 12px 20px; background: var(--bg-elev); border-bottom: 1px solid var(--g-800);
 }
-#llm-instructions-panel textarea {
+#llm-instructions-panel textarea, #llm-memory-panel :is(textarea, input[type=text]) {
   width: 100%; resize: vertical;
   background: var(--g-950); border: 1px solid var(--g-800); border-radius: 8px;
   color: var(--g-200); padding: 8px 12px; font: inherit; font-size: 0.9rem;
 }
 #llm-instructions-panel > div { display: flex; gap: 8px; margin-top: 8px; }
-#llm-instructions-panel .sel-btn { flex: none; }
+#llm-instructions-panel .sel-btn, #llm-memory-panel .sel-btn { flex: none; width: auto; }
+#llm-memory-panel { max-height: 60%; overflow-y: auto; }
+#llm-memory-panel #llm-memory-list textarea { field-sizing: content; resize: none; }
+.llm-memory-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.llm-memory-row label { flex: 1; cursor: pointer; }
+.llm-steps .sel-btn { width: auto; padding: 2px 8px; }
 
 #attach-tray { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-#attach-tray[hidden], #llm-instructions-panel[hidden] { display: none; }
+#attach-tray[hidden], #llm-instructions-panel[hidden], #llm-memory-panel[hidden] { display: none; }
 .attach-chip {
   display: flex; align-items: center; gap: 8px; min-height: 48px; max-width: 240px;
   background: var(--g-900); border: 1px solid var(--g-800); border-radius: 10px;
@@ -2082,10 +2087,10 @@ body.llm-chat .image-only { display: none; }
 .llm-turn.bot { width: 75%; }
 .llm-turn.bot .bubble { min-width: 0; }
 
-.llm-web-steps { margin-top: 8px; font-size: 0.85rem; color: var(--g-400); overflow-wrap: anywhere; }
-.llm-web-steps summary { cursor: pointer; }
-.llm-web-steps ul { padding-left: 1.5em; margin-top: 4px; }
-.llm-web-steps a { color: var(--neon); }
+.llm-steps { margin-top: 8px; font-size: 0.85rem; color: var(--g-400); overflow-wrap: anywhere; }
+.llm-steps summary { cursor: pointer; }
+.llm-steps ul { padding-left: 1.5em; margin-top: 4px; }
+.llm-steps a { color: var(--neon); }
 .llm-web-error { color: var(--warn); }
 
 .llm-md { overflow-wrap: anywhere; }

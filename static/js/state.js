@@ -302,6 +302,9 @@ export function applySnapshot(target, snapshot) {
   for (const s of snapshotted()) target[s.field] = s.copy(snapshot[s.key]);
 }
 
+// The settings of a new LLM chat. A saved one without `memory` is from before it existed: off.
+export const newLlmChat = () => ({ system: '', model: null, web: false, memory: true });
+
 export const state = {
   // Every user setting; see SETTINGS above.
   ...defaultSettings(),
@@ -324,7 +327,7 @@ export const state = {
   // What the open chat is: 'image' (prompts generate) or 'llm' (messages go to an LLM).
   // Set only by newChat; see llm_chat.js.
   chatKind:                    'image',
-  // An LLM chat's { system, model }; model null = the server's default. null in an image
+  // An LLM chat's newLlmChat(); model null = the server's default. null in an image
   // chat. The server keeps the messages.
   llmChat:                     null,
 

@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from comfy_chatbot import basalt, config, gpu_engine, image_store, llm_chats, persistence, web_tools
+from comfy_chatbot import basalt, config, gpu_engine, image_store, llm_chats, memory_store, persistence, web_tools
 from comfy_chatbot import generation_service as gs
 from comfy_chatbot.app import app
 
@@ -27,8 +27,9 @@ class _Fixture(unittest.TestCase):
         self.refs.mkdir()
         (self.refs / "a.png").write_bytes(b"pic")
         (self.refs / "b.mp4").write_bytes(b"clip!")
-        self.asked = []
+        self.asked, self.checks = [], []
         for p in (patch.object(persistence, "IMAGES_DIR", self.dir),
+                  patch.object(config, "MEMORIES_FILE", self.dir / ".memories.json"),
                   patch.object(image_store, "REFERENCES_DIR", self.refs),
                   patch.object(gpu_engine, "llm_session", return_value=nullcontext()),
                   patch.object(basalt, "list_models", return_value={"chat_default": "qwen4-unbound"}),
@@ -48,9 +49,15 @@ class _Fixture(unittest.TestCase):
     def title(self, cancel):
         return '"Greeting Ann"\n'
 
+    def check(self, cancel):
+        return "{}"
+
     def _basalt(self, _host, model, messages, cancel, on_progress=None, on_delta=None,
                 on_reset=None, tools=None, **options):
         self.tools = tools
+        if "list of memories" in messages[0]["content"]:
+            self.checks.append(messages)
+            return self.check(cancel)
         if options:
             return self.title(cancel)
         self.asked.append((model, messages))
@@ -102,7 +109,7 @@ class TurnTests(_Fixture):
                                            {"role": "assistant", "content": "Hello Ann"}])
         self.assertEqual((doc["kind"], doc["system"], doc["recordingName"]),
                          ("llm", "Be a pirate", "greeting-ann"))
-        self.assertEqual(doc["settings"], {"model": None, "web": False, "server": {
+        self.assertEqual(doc["settings"], {"model": None, "web": False, "memory": False, "server": {
             "name": "Box", "address": "box:1", "os": None}})
         self.assertEqual(self.asked[0][0], "qwen4-unbound")
 
@@ -314,6 +321,82 @@ class WebTests(_Fixture):
             self.assertNotIn(" hidden>🌐", self.client.get(page).get_data(as_text=True))
             with patch.object(config, "SEARXNG_URL", ""):
                 self.assertIn(" hidden>🌐", self.client.get(page).get_data(as_text=True))
+
+
+class MemoryTests(_Fixture):
+    def texts(self):
+        return [m["text"] for m in memory_store.load()]
+
+    def test_off_neither_reads_nor_adds(self):
+        memory_store.add("Has a dog")
+        self.ask(text="I have a cat")
+        self.assertEqual(self.checks, [])
+        self.assertEqual(self.asked[0][1][0]["role"], "user")
+        resp = self.client.post(f"/api/llm-chats/{NAME}/turn", json={"text": "x", "memory": "yes"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_a_fact_reaches_the_next_chat(self):
+        self.check = lambda _cancel: '```json\n{"add": ["Has a cat"]}\n```'
+        done = self.finish(self.ask(text="I have a cat", memory=True))
+        entry, = memory_store.load()
+        self.assertEqual(done["memory"], [{"op": "add", "id": entry["id"], "text": "Has a cat"}])
+        self.assertNotIn("memory", self.doc("greeting-ann")["messages"][1])
+        self.check = lambda _cancel: "{}"
+        self.assertNotIn("memory", self.finish(self.ask(text="Hi", memory=True, system="S")))
+        system = self.asked[1][1][0]
+        self.assertEqual(system["role"], "system")
+        self.assertTrue(system["content"].startswith("S\n\n"))
+        self.assertIn("- Has a cat", system["content"])
+
+    def test_the_check_sees_only_what_the_user_wrote(self):
+        self.answer = lambda *_args: "SECRET ANSWER"
+        for text in ("one", "two", "three", "four"):
+            self.ask("chat", text=text, memory=True, system="SECRET SYSTEM")
+        shown = json.dumps(self.checks[-1])
+        self.assertNotIn("SECRET", shown)
+        self.assertIn("two\\n---\\nthree", shown)
+        self.assertNotIn("one\\n", self.checks[-1][1]["content"])
+        self.assertIn("Newest message:\n<message>\nfour\n</message>", self.checks[-1][1]["content"])
+
+    def test_trouble_with_the_check_keeps_the_answer(self):
+        def fail(_cancel):
+            raise basalt.BasaltError("no")
+        for check in (fail, lambda _cancel: "Nothing to do", lambda _cancel: "[1]",
+                      lambda _cancel: '{"add": [3, ""], "update": [1], "remove": ["1", 9, true]}'):
+            self.check = check
+            done = self.finish(self.ask(text="I have a cat", memory=True))
+            self.assertEqual((done["type"], done["text"]), ("done", "Hello Ann"))
+            self.assertNotIn("memory", done)
+        self.assertEqual(self.texts(), [])
+
+    def test_stop_during_the_check_changes_nothing(self):
+        def check(cancel):
+            cancel.set()
+            return '{"add": ["Has a cat"]}'
+        self.check = check
+        done = self.finish(self.ask("chat", text="I have a cat", memory=True))
+        self.assertEqual((done["type"], done["stopped"]), ("done", False))
+        self.assertEqual(self.texts(), [])
+        self.assertEqual(len(self.doc("chat")["messages"]), 2)
+
+    def test_a_stopped_answer_is_not_checked(self):
+        started, _release = self.hold()
+        job = self.ask(text="I have a cat", memory=True, wait=False)
+        started.wait(5)
+        job["cancel"].set()
+        self.finish(job)
+        self.assertEqual(self.checks, [])
+
+    def test_unreadable_memories_do_not_stop_an_answer(self):
+        config.MEMORIES_FILE.write_text("{")
+        self.assertEqual(self.finish(self.ask(text="Hi", memory=True))["type"], "done")
+        self.assertEqual(config.MEMORIES_FILE.read_text(), "{")
+
+    def test_a_full_list_is_mentioned(self):
+        memory_store.add("Has a cat")
+        with patch.object(config, "MEMORY_MAX_ENTRIES", 1):
+            self.ask(text="Hi", memory=True)
+        self.assertIn("The list is full", self.checks[0][0]["content"])
 
 
 class ListTests(_Fixture):

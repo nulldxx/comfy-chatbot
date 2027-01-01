@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, gpu_engine, grok, llm_chats, web_tools
+from comfy_chatbot import basalt, gpu_engine, grok, llm_chats, memory_store, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -536,6 +536,34 @@ def _name_llm_chat(job_id, title):
         return jobs[job_id]["recording_name"]
 
 
+def _known_memories(settings):
+    """The memories for a chat's next answer, or None if it doesn't use memory."""
+    if not settings["memory"]:
+        return None
+    try:
+        return memory_store.load()
+    except ApiError as e:           # the panel says so; an answer needn't wait for it
+        log.warning("Answering without memory: %s", e)
+        return None
+
+
+def _update_memories(job_id, host, model, messages, memories, emit):
+    """Have the model note what the newest of ``messages`` says about the user. Returns the
+    changes made. The answer is already saved, so nothing that goes wrong here may fail the job."""
+    with jobs_lock:
+        job = jobs[job_id]
+    emit("Updating memory…")
+    try:
+        reply = basalt.chat(host, model, llm_chats.memory_request(messages, memories),
+                            job["cancel"], reasoning_effort="none", max_tokens=600)
+        if job["cancel"].is_set():
+            return []
+        return memory_store.apply(llm_chats.parse_memory_reply(reply, memories))
+    except (basalt.BasaltError, JobCancelled, ApiError, OSError) as e:
+        log.info("Could not update the memories: %s", type(e).__name__)
+        return []
+
+
 def start_llm_chat_turn(name, question, system, settings, server_address):
     """Answer ``question``, a message as llm_chats stores them, in the chat ``name``.
 
@@ -556,10 +584,13 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
             web = (web_tools.WebTools(messages, cancel_event, emit)
                    if settings["web"] and web_tools.available() else None)
 
+            memories = _known_memories(settings)
+
             def ask(earlier_media):
                 return basalt.chat(
                     host, model,
-                    llm_chats.basalt_messages(system, messages, earlier_media, web=bool(web)),
+                    llm_chats.basalt_messages(system, messages, earlier_media, web=bool(web),
+                                              memories=memories or ()),
                     cancel_event, emit, reply.add, reply.reset, tools=web)
 
             stopped = False
@@ -582,6 +613,10 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
                       **({"stopped": True} if stopped else {})}
             _save_llm_turn(job_id, [question, answer], system, settings)
 
+            changes = []
+            if memories is not None and question["content"] and not stopped:
+                changes = _update_memories(job_id, host, model, messages, memories, emit)
+
             with jobs_lock:
                 current = job["recording_name"]
             if current and llm_chats.is_temporary(current) and not stopped:
@@ -592,7 +627,8 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
                         cancel_event, reasoning_effort="none", max_tokens=40)) or title
                 except (basalt.BasaltError, JobCancelled) as e:
                     log.info("Could not ask for a chat title: %s", e)
-        return {"text": text, "stopped": stopped, **steps, "name": _name_llm_chat(job_id, title)}
+        return {"text": text, "stopped": stopped, **steps,
+                **({"memory": changes} if changes else {}), "name": _name_llm_chat(job_id, title)}
 
     with _llm_turn_lock:
         if active_llm_turn(name):

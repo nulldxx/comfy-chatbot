@@ -1,0 +1,17 @@
+<div id="llm-memory-panel" hidden>
+  <div class="llm-memory-row">
+    <label><input type="checkbox" id="llm-memory-on"> Use memory in this chat</label>
+    <button id="llm-memory-close" class="sel-btn">Close</button>
+  </div>
+  <p class="status-text">What the model remembers about you, in every chat with this switched on. It adds to the list from what you write; you can change it here.</p>
+  <div class="llm-memory-row">
+    <input type="text" id="llm-memory-new" placeholder="Add something to remember…" aria-label="New memory" autocomplete="off">
+    <button id="llm-memory-add" class="sel-btn">Add</button>
+  </div>
+  <div id="llm-memory-status" class="status-text" role="status"></div>
+  <div id="llm-memory-list"></div>
+  <div class="llm-memory-row">
+    <button id="llm-memory-clear" class="sel-btn">Delete all</button>
+    <button id="llm-memory-clear-cancel" class="sel-btn" hidden>Cancel</button>
+  </div>
+</div>

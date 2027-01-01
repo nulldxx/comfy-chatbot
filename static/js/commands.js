@@ -2,7 +2,7 @@
 // themselves live in commands/<area>.js.
 
 import { registry } from './commands/index.js';
-import { state, resetSettings } from './state.js';
+import { newLlmChat, state, resetSettings } from './state.js';
 import { notifyCharacterSheetChanged } from './charsheet.js';
 import { escapeHtml, expandAliases } from './utils.js';
 import { messagesEl, addMessage, sendBtn } from './dom.js';
@@ -31,7 +31,7 @@ export function makeCommandHandler(deps) {
     state.videoStory = null;
     document.dispatchEvent(new CustomEvent('video-story-changed'));
     state.characterSheet = null;
-    state.llmChat = kind === 'llm' ? { system: '', model: null, web: false } : null;
+    state.llmChat = kind === 'llm' ? newLlmChat() : null;
     notifyCharacterSheetChanged();
     state.fauxFullscreenEls.clear();
     document.body.style.overflow = '';

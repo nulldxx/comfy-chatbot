@@ -9,6 +9,7 @@ import { addMessage, inputEl, messagesEl, scrollBottom, sendBtn } from './dom.js
 import { escapeHtml, isVideoUrl } from './utils.js';
 import { api, cancelJob, streamJob } from './api.js';
 import { addCodeCopyButtons, copyButton, renderMarkdown } from './markdown.js';
+import { memoryNote, refreshMemoryPanel, showMemoryPanel } from './memory.js';
 
 const REJOIN_MS = 2000;
 const REJOIN_TRIES = 30;
@@ -16,6 +17,9 @@ const REJOIN_TRIES = 30;
 const trayEl = document.getElementById('attach-tray');
 const modelEl = document.getElementById('llm-model');
 const webBtn = document.getElementById('llm-web');
+const memoryBtn = document.getElementById('llm-memory');
+const memoryPanel = document.getElementById('llm-memory-panel');
+const memorySwitch = document.getElementById('llm-memory-on');
 const instructionsBtn = document.getElementById('llm-instructions');
 const instructionsPanel = document.getElementById('llm-instructions-panel');
 const instructionsText = document.getElementById('llm-instructions-text');
@@ -46,13 +50,16 @@ export function leaveLlmChat() {
   clearTray();
   modelsFrom = null;
   instructionsPanel.hidden = true;
+  showMemoryPanel(false);
   sendBtn.disabled = false;
 }
 
 // Draw a saved chat. The caller has already reset everything with newChat('llm').
 export function showSavedLlmChat(data) {
   const settings = data.settings || {};
-  state.llmChat = { system: data.system || '', model: settings.model || null, web: !!settings.web };
+  state.llmChat = {
+    system: data.system || '', model: settings.model || null, web: !!settings.web, memory: !!settings.memory,
+  };
   state.currentServer = settings.server || null;
   state.recordingName = data.recordingName;
   modelsFrom = null;                    // so that the picker is drawn for this chat
@@ -83,6 +90,7 @@ function settingsPayload() {
     system: state.llmChat.system,
     model: state.llmChat.model,
     web: !!state.llmChat.web,
+    memory: !!state.llmChat.memory,
     ...(server ? { server: server.address, server_os: server.os, server_name: server.name } : {}),
   };
 }
@@ -117,6 +125,8 @@ export function syncLlmHeader() {
   instructionsBtn.classList.toggle('active', !!state.llmChat.system);
   webBtn.classList.toggle('active', !!state.llmChat.web);
   webBtn.setAttribute('aria-pressed', !!state.llmChat.web);
+  memoryBtn.classList.toggle('active', !!state.llmChat.memory);
+  memorySwitch.checked = !!state.llmChat.memory;
   sendBtn.textContent = turn ? 'Stop' : 'Send';
   const address = state.currentServer ? state.currentServer.address : DEFAULT_SERVER;
   if (address === modelsFrom) return;
@@ -137,6 +147,7 @@ export function syncLlmHeader() {
 function toggleInstructions(open = instructionsPanel.hidden) {
   instructionsPanel.hidden = !open;
   if (!open) return;
+  showMemoryPanel(false);
   instructionsText.value = state.llmChat.system;
   instructionsText.focus();
 }
@@ -147,6 +158,15 @@ modelEl.addEventListener('change', () => {
 });
 webBtn.addEventListener('click', () => {
   state.llmChat.web = !state.llmChat.web;
+  syncLlmHeader();
+  saveLlmSettings();
+});
+memoryBtn.addEventListener('click', () => {
+  toggleInstructions(false);
+  showMemoryPanel(memoryPanel.hidden);
+});
+memorySwitch.addEventListener('change', () => {
+  state.llmChat.memory = memorySwitch.checked;
   syncLlmHeader();
   saveLlmSettings();
 });
@@ -288,7 +308,7 @@ const count = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
 // What the model looked up for an answer, folded: `steps` as WebTools.steps on the server.
 function webSteps(steps) {
   const details = document.createElement('details');
-  details.className = 'llm-web-steps';
+  details.className = 'llm-steps';
   const summary = document.createElement('summary');
   const pages = steps.filter(step => step.kind === 'page');
   summary.textContent = '🌐 ' + [
@@ -319,8 +339,8 @@ function webSteps(steps) {
   return details;
 }
 
-// `stopped` and `web` are the saved answer's, or the "done" event's.
-function finishReply({ bubble, status, body }, text, { stopped, web }) {
+// `stopped` and `web` are the saved answer's, or the "done" event's. Only the event has `memory`.
+function finishReply({ bubble, status, body }, text, { stopped, web, memory }) {
   status.remove();
   renderMarkdown(body, text);
   addCodeCopyButtons(body);
@@ -331,6 +351,10 @@ function finishReply({ bubble, status, body }, text, { stopped, web }) {
     bubble.appendChild(note);
   }
   if (web && web.length) bubble.appendChild(webSteps(web));
+  if (memory && memory.length) {
+    bubble.appendChild(memoryNote(memory));
+    refreshMemoryPanel();
+  }
   bubble.appendChild(copyButton(text, 'Copy this reply'));
 }
 

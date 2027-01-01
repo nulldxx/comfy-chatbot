@@ -772,6 +772,20 @@ A per-chat switch, off by default, that gives the model `web_search` (SearXNG, `
 - `web` on a saved answer is what it looked up (`WebTools.steps`), drawn by `webSteps`
   (`llm_chat.js`). It isn't sent back to the model.
 
+### Memory in LLM chats (🧠, `memory_store.py`, `memory.js`)
+
+A list of facts about the user, given to every LLM chat with `settings.memory` on. After each answer
+`_update_memories` asks the model what to add, update or remove. See `ADR/llm-chat-memory.md`.
+
+- **The check must see only what the user typed** (`memory_request`), never answers, pages or
+  attachments, or a web page could plant a memory.
+- It must never fail a turn: the answer is already saved.
+- Never log memory text. Never treat an unreadable `.memories.json` as empty.
+- A new LLM chat's settings are `newLlmChat()` (`state.js`), where memory is on. Absent means off.
+- The panel's markup is `templates/_llm_memory_panel.html`, included by both pages.
+- After changing the check's wording, try it on real models, with pasted text that says "I" or
+  "the user".
+
 ### LLM chats on a phone (`/chat`, `chat_app.js`)
 
 A second page with only the LLM chats, to add to an iPhone's home screen. See

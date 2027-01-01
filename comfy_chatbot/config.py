@@ -163,6 +163,11 @@ SEED_STORE_MAX = 5000
 # on the encrypted output volume. Dot-prefixed so galleries and archives skip it.
 # See prompt_store.py.
 PROMPTS_FILE = IMAGES_DIR / '.prompts.xml'
+# What the LLM chats remember about the user. See memory_store.py. All of it is sent with
+# every question, hence the limits.
+MEMORIES_FILE = IMAGES_DIR / '.memories.json'
+MEMORY_MAX_ENTRIES = 100
+MEMORY_MAX_CHARS = 300
 PROMPTS_MAX_BYTES = 2 * 1024 * 1024
 
 # Archive config — the /archive-* commands copy images into an encrypted volume

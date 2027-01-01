@@ -11,6 +11,7 @@ from werkzeug.utils import secure_filename
 
 from comfy_chatbot import config
 from comfy_chatbot import image_store
+from comfy_chatbot import memory_store
 from comfy_chatbot import prompt_store
 from comfy_chatbot.persistence import (
     aliases_file,
@@ -32,8 +33,8 @@ bp = Blueprint("settings", __name__)
 def api_settings_backup():
     """Stream a ZIP of every server-side settings file for backup.
 
-    Bundles macros.json, aliases.json, servers.json and prompts.xml (the
-    /prompts database) at top level, plus the
+    Bundles macros.json, aliases.json, servers.json, prompts.xml (the
+    /prompts database) and memories.json (what LLM chats remember) at top level, plus the
     entire sessions/ directory. Absent files are skipped — each may legitimately
     not exist yet. The zip is built in memory and returned as an attachment.
     """
@@ -45,6 +46,7 @@ def api_settings_backup():
                 (aliases_file(), "aliases.json"),
                 (config.COMFY_WORKFLOW_DIR / "servers.json", "servers.json"),
                 (prompt_store.PROMPTS_FILE, "prompts.xml"),
+                (config.MEMORIES_FILE, "memories.json"),
             ]:
                 if Path(path).is_file():
                     zf.write(path, arcname)
@@ -84,6 +86,8 @@ def classify_settings_json(data, filename=""):
         return "unknown"
     if isinstance(data.get("servers"), list):
         return "servers"
+    if memory_store.parse_backup(data) is not None:     # or it would pass for macros
+        return "unknown"
     if any(k in data for k in ("sessionImages", "messages", "saved_at", "recordingName")):
         return "session"
     if name.endswith("macros.json"):
@@ -193,7 +197,7 @@ def _handle_restore_zip(raw, fname, apply):
     except zipfile.BadZipFile:
         return jsonify({"error": "Not a valid ZIP file"}), 400
 
-    macros = aliases = servers = prompts_xml = None
+    macros = aliases = servers = prompts_xml = memories = None
     sessions = []  # list of (stem, data)
     for member in zf.namelist():
         base = member.rsplit("/", 1)[-1]
@@ -208,6 +212,8 @@ def _handle_restore_zip(raw, fname, apply):
                 prompts_xml = prompt_store.validate(zf.read(member).decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 prompts_xml = None
+        elif "/" not in member and base == "memories.json":
+            memories = memory_store.parse_backup(_load_json_bytes(zf.read(member)))
         elif member.startswith("sessions/") and base.endswith(".json"):
             data = _load_json_bytes(zf.read(member))
             if isinstance(data, dict):
@@ -219,13 +225,15 @@ def _handle_restore_zip(raw, fname, apply):
         "servers": len(servers.get("servers", [])) if isinstance(servers, dict) else 0,
         "sessions": len(sessions),
         "prompts": prompt_store.count_prompts(prompts_xml) if prompts_xml else 0,
+        "memories": len(memories or []),
     }
     if not any(counts.values()):
         return jsonify({"detected": {"kind": "unknown", "name": fname}})
 
     summary = (f"a settings backup ({counts['macros']} macros, "
                f"{counts['aliases']} aliases, {counts['servers']} servers, "
-               f"{counts['sessions']} sessions, {counts['prompts']} prompts)")
+               f"{counts['sessions']} sessions, {counts['prompts']} prompts, "
+               f"{counts['memories']} memories)")
     if not apply:
         return jsonify({"detected": {"kind": "backup", "counts": counts,
                                      "summary": summary, "name": fname}})
@@ -234,6 +242,9 @@ def _handle_restore_zip(raw, fname, apply):
     if prompts_xml:
         prompt_store.replace(prompts_xml)
         restored["prompts"] = counts["prompts"]
+    if memories:
+        memory_store.replace(memories)
+        restored["memories"] = counts["memories"]
     if isinstance(macros, dict):
         restored["macros"] = _restore_macros(macros)
     if isinstance(aliases, dict):

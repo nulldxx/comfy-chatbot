@@ -17,7 +17,7 @@
 }
 .chat-app #llm-controls { flex: 1; justify-content: center; margin: 0; }
 .chat-app #llm-model { height: 44px; font-size: 16px; text-overflow: ellipsis; }
-.chat-app #llm-instructions, .chat-app #llm-web, .chat-app #sidebar-toggle, .chat-app #new-chat {
+.chat-app #llm-instructions, .chat-app #llm-web, .chat-app #llm-memory, .chat-app #sidebar-toggle, .chat-app #new-chat {
   width: 44px; height: 44px; padding: 0; flex: none;
   font-size: 1.1rem; text-align: center;
 }
@@ -25,8 +25,9 @@
   background: var(--g-950); border: 1px solid var(--g-800); border-radius: 8px;
   color: var(--neon); cursor: pointer;
 }
-.chat-app #llm-instructions-panel { padding: 12px; }
-.chat-app #llm-instructions-panel .sel-btn { min-height: 44px; }
+.chat-app #llm-instructions-panel, .chat-app #llm-memory-panel { padding: 12px; }
+.chat-app :is(#llm-instructions-panel, #llm-memory-panel, .llm-steps) .sel-btn { min-height: 44px; min-width: 44px; }
+.chat-app #llm-memory-panel label { display: flex; align-items: center; min-height: 44px; gap: 8px; }
 
 /* The chat list slides over the chat */
 .chat-app #sidebar, .chat-app #sidebar.collapsed {
@@ -73,6 +74,6 @@
 .chat-app.keyboard #bottom { padding-bottom: 8px; }
 .chat-app #input-row { gap: 8px; }
 .chat-app #send-btn { padding: 10px 14px; }
-.chat-app :is(#prompt-input, #sidebar-search, .sidebar-rename-input, #llm-instructions-text) { font-size: 16px; }
+.chat-app :is(#prompt-input, #sidebar-search, .sidebar-rename-input, #llm-instructions-text, #llm-memory-new, #llm-memory-list textarea) { font-size: 16px; }
 .chat-app .attach-remove { min-width: 40px; min-height: 40px; }
 .chat-app #lightbox-close { top: calc(16px + env(safe-area-inset-top)); padding: 8px; }

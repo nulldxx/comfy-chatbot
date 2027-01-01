@@ -2,7 +2,7 @@
 // most of its code with the main page, but must not import chat.js or commands.js, which bring
 // in everything to do with images. See ADR/iphone-chat-app.md.
 
-import { state } from './state.js';
+import { newLlmChat, state } from './state.js';
 import { addMessage, inputEl, messagesEl, sendBtn } from './dom.js';
 import { escapeHtml } from './utils.js';
 import { api, loginUrl } from './api.js';
@@ -25,7 +25,7 @@ const REOPEN_WITHIN_MS = 30 * 60 * 1000;
 function clearChat() {
   leaveLlmChat();
   state.chatKind = 'llm';
-  state.llmChat = { system: '', model: null, web: false };
+  state.llmChat = newLlmChat();
   state.currentServer = null;
   state.recordingName = newTempSessionName();
   state.history.length = 0;
