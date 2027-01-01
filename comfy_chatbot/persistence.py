@@ -65,7 +65,7 @@ def _chat_texts(doc):
     return texts
 
 
-def _snippet(texts, words, around=40):
+def snippet(texts, words, around=40):
     """The first piece of ``texts`` holding one of ``words``, with a little either side."""
     for text in texts:
         flat = " ".join(text.split())
@@ -76,11 +76,11 @@ def _snippet(texts, words, around=40):
     return ""
 
 
-def list_sessions(query=""):
+def list_sessions(query="", kind=None):
     """Return a list of session summary dicts, sorted newest-first.
 
     With a ``query``, only chats whose name and text together contain all of its words,
-    each with a ``snippet`` of the text that matched.
+    each with a ``snippet`` of the text that matched. ``kind`` is "llm" or "image" for only those.
     """
     words = query.lower().split()
     d = IMAGES_DIR / "sessions"
@@ -102,11 +102,13 @@ def list_sessions(query=""):
             row = {"name": f.stem, "kind": "image", "saved_at": "", "image_count": 0,
                    "message_count": 0}
             texts = []
+        if kind and row["kind"] != kind:
+            continue
         if words:
             haystack = "\n".join([f.stem, f.stem.replace("-", " "), *texts]).lower()
             if not all(word in haystack for word in words):
                 continue
-            row["snippet"] = _snippet(texts, words)
+            row["snippet"] = snippet(texts, words)
         result.append(row)
     return result
 

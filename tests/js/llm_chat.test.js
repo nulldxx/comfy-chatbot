@@ -226,6 +226,17 @@ test('what was read in a document', async () => {
     ['“deposit” in <b>.pdf: not found', '<b>.pdf, pages 41–43', '<b>.pdf, page 9']);
 });
 
+test('which earlier chats were used', async () => {
+  await ask('the boiler?');
+  const steps = [{ kind: 'chat_search', query: '<i>boiler', chats: ['<b>heating', 'house'] },
+    { kind: 'chat_search', query: 'x', chats: [] }, { kind: 'chat', name: '<b>heating', pages: [1, 3] }];
+  streams[0].say({ type: 'done', text: 'Here', stopped: false, steps });
+  const fold = bubbles()[1].children.find(c => c.className === 'llm-steps');
+  expect(fold.children[0].textContent).toBe('💬 2 searches in earlier chats, 1 earlier chat read');
+  expect(fold.children[1].children.map(row => row.children[0].textContent)).toEqual(
+    ['“<i>boiler”: <b>heating, house', '“x”: nothing found', '<b>heating, pages 1–3']);
+});
+
 describe('a tool that needs permission', () => {
   const asked = { type: 'permission', id: 'p1', ability: 'web', title: 'Search?', detail: '<b>cats</b>', note: 'N' };
   const card = () => bubbles()[1].children.find(c => c.className === 'llm-permission');

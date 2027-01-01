@@ -37,4 +37,4 @@ to guess it.
 ## Not covered
 
 - A set that needs no permission. `calculate` (#33) may want one.
-- Keeping private tools apart from web access (#34).
+- Keeping private tools apart from web access: see `ADR/llm-search-chats.md`.

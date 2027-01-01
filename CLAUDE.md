@@ -779,6 +779,8 @@ See `ADR/llm-tool-sets.md`.
 - Record what was done in `self.steps`, with a `kind`, and give that kind an entry in `STEP_KINDS`
   (`llm_chat.js`). They are saved as the answer's `steps`, and not sent back to the model.
 - Answers from before this have `web` instead of `steps`. Readers must accept both.
+- A set that shows the model private things from outside the chat must add its `ability` to `PRIVATE`
+  (`tool_permissions.py`), which keeps it out of chats with web access.
 - A limit on calls belongs to the set; `MAX_TOOL_ROUNDS` is for the whole answer.
 - `basalt_messages` tells every chat today's date, in the time zone `TZ`.
 
@@ -841,6 +843,17 @@ Gives the model `web_search` (SearXNG, `SEARXNG_URL`) and `read_page`, once the 
   With it set, never look a site's name up locally: `_lookup_by_proxy` asks 1.1.1.1 through the proxy.
 - Never log queries, addresses or page text. Search with POST.
 - Only `search` and `page` steps may add to `_known`, never another tool's.
+
+### Searching earlier chats in LLM chats (`chat_tools.py`)
+
+`search_chats` and `read_chat` look in the other LLM chats, once the user allows it. See
+`ADR/llm-search-chats.md`.
+
+- **A chat never has both these and the web**, or a hostile page could leak old chats through a search.
+  The first one allowed closes the other for the life of the chat. `GatedTools` must check `shut_out`
+  on every call, and the gates of an answer must share one `allowed` set.
+- Open a chat only by a name from the list, never one the model gives.
+- Never log queries, chat names or extracts.
 
 ### Memory in LLM chats (🧠, `memory_store.py`, `memory.js`)
 

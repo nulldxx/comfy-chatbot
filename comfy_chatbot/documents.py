@@ -72,6 +72,11 @@ def pages(path):
     text = read_text(text_path(path))
     if path.suffix.lower() == ".pdf":
         return text.split("\f")
+    return split_pages(text)
+
+
+def split_pages(text):
+    """``text`` in pieces of at most PAGE_CHARS. There is always one."""
     out, start = [], 0
     while start < len(text) or not out:
         end = start + PAGE_CHARS

@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, config, document_tools, gpu_engine, grok, image_tools, llm_chats, llm_tools, memory_store, python_tools, tool_permissions, web_tools
+from comfy_chatbot import basalt, chat_tools, config, document_tools, gpu_engine, grok, image_tools, llm_chats, llm_tools, memory_store, python_tools, tool_permissions, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -635,20 +635,36 @@ def _update_memories(job_id, host, model, messages, memories, emit):
 def _llm_tools(job_id, messages, allowed, cancel_event, emit):
     """The tools for a chat's next answer, or None if none are set up. Each set that
     needs permission asks for itself before its first use."""
-    sets = []
+    def current():
+        with jobs_lock:
+            return jobs[job_id]["recording_name"]
+
+    allowed, sets, notes = set(allowed), [], []
     images = image_tools.ImageTools(messages, cancel_event, emit)
     if images:
         sets.append(images)
     reader = document_tools.DocumentTools(messages, cancel_event, emit)
     if reader:
         sets.append(reader)
-    if web_tools.available():
-        sets.append(web_tools.WebTools(messages, cancel_event, emit))
+    web = [web_tools.WebTools(messages, cancel_event, emit)] if web_tools.available() else []
+    chats = chat_tools.ChatTools(current, cancel_event, emit)
+    private = [chats] if chats else []
+    offered = [s for s in [*web, *private] if not tool_permissions.shut_out(s.ability, allowed)]
+    sets += offered
+    if web and private:
+        notes.append(
+            "To keep the user's earlier chats private, a chat can use either the web or earlier chats, "
+            "never both. " + (
+                "The first one you use here closes the other for good, so choose the one the question "
+                "needs." if len(offered) == 2 else
+                f"This chat can't {'search earlier chats' if offered == web else 'use the web'}. If the "
+                "user needs that, tell them to start a new chat."
+                if offered else "This chat can use neither."))
     if python_tools.available():
         sets.append(python_tools.PythonTools(messages, cancel_event, emit))
     return llm_tools.ToolSets([
         tool_permissions.GatedTools(s, allowed, partial(_ask_permission, job_id, emit))
-        for s in sets]) if sets else None
+        for s in sets], notes) if sets else None
 
 
 def _wait_for_images(job_id, emit):

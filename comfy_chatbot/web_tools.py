@@ -454,7 +454,8 @@ class WebTools(ToolSet):
         return {"title": "🌐 Search the web?" if name == "web_search" else "🌐 Read a web page?",
                 "detail": value,
                 "note": "This allows searching and reading pages. Searches go to public search "
-                        "engines, and sites that are read see where the request comes from." + files}
+                        "engines, and sites that are read see where the request comes from. This "
+                        "chat then can't search your earlier chats." + files}
 
     def call(self, name, arguments):
         value = self._value(name, arguments)

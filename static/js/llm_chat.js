@@ -338,6 +338,12 @@ function findRow({ name, text, matches }) {
   return row;
 }
 
+function chatSearchRow({ query, chats }) {
+  const row = document.createElement('span');
+  row.textContent = `“${query}”: ${chats.join(', ') || 'nothing found'}`;
+  return row;
+}
+
 // What a model can do with its tools, by the `kind` of the server's ToolSet.steps. `row` draws
 // one. Its text comes from the model or a web page, so never as HTML. A step of kind "image" is
 // not among them: it has a card of its own (llm_images.js).
@@ -346,6 +352,8 @@ const STEP_KINDS = {
   page: { icon: '🌐', one: 'page', many: 'pages', row: pageRow },
   document: { icon: '📄', one: 'reading', many: 'readings', row: documentRow },
   find: { icon: '📄', one: 'search in a file', many: 'searches in files', row: findRow },
+  chat_search: { icon: '💬', one: 'search in earlier chats', many: 'searches in earlier chats', row: chatSearchRow },
+  chat: { icon: '💬', one: 'earlier chat read', many: 'readings of earlier chats', row: documentRow },
   python: { icon: '🐍', one: 'Python run', many: 'Python runs', row: pythonRow },
 };
 
