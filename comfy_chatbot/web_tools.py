@@ -493,7 +493,7 @@ class WebTools(ToolSet):
         "them, then call show_pictures with only those that really show what was asked for: one "
         "to three, unless the user wants more. If none do, search again or say so. The pictures you "
         "show appear under your answer with links to their sources, so mention them, but don't write "
-        "links or Markdown for them, and never say you have shown one without calling show_pictures. "
+        "links, Markdown or placeholders for them, and never say you have shown one without calling show_pictures. "
         "Don't add pictures that the user has no use for.")
 
     def __init__(self, messages, cancel_event, on_progress):
@@ -644,7 +644,8 @@ class WebTools(ToolSet):
                 "title": candidate["title"], "source": candidate["source"]})
             self._shown.add(number)
         left_out = [number for number in numbers if number not in self._shown]
-        return ("They will be shown under your answer."
+        return ("They will be shown under your answer by themselves. Now answer in ordinary sentences, without "
+                "the numbers, such as [p1], which mean nothing to the user."
                 + (f" But not {', '.join(left_out)}: {MAX_SHOWN} is the most for one answer."
                    if left_out else ""))
 

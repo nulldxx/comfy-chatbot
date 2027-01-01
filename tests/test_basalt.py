@@ -300,13 +300,32 @@ class ToolTests(_Fixture):
         self.assertEqual(results, [self.LOOKED] * (rounds - 1) + [
             [*self.LOOKED, basalt.text_part(basalt.LAST_ROUND_NOTE)]])
 
-    def test_a_model_that_cannot_see_gets_the_text(self):
+    def results(self, n=-1):
+        return [(m["role"], m["content"]) for m in self.asked[n]["messages"] if m["role"] in ("tool", "user")][1:]
+
+    def test_a_model_that_takes_no_pictures_in_a_result_gets_them_after_it(self):
         tools = _Tools(lambda: list(self.LOOKED))
-        self.assertEqual(self._chat(self.CALL, error(400, "no vision"), self.CALL, reply("ok"), tools=tools), "ok")
-        results = [m["content"] for m in self.asked[-1]["messages"] if m["role"] == "tool"]
-        self.assertEqual(results, [basalt.NO_PICTURES_NOTE + "\np1"] * 2)
+        two = stream(*call(0, "look", "{}"), *call(1, "look", "{}"), delta("tool_calls", 9))
+        self.assertEqual(self._chat(two, error(400, "no match"), self.CALL, reply("ok"), tools=tools), "ok")
+        follow = basalt.text_part(basalt.PICTURES_FOLLOW)
+        self.assertEqual(self.results(), [
+            ("tool", "p1"), ("tool", "p1"), ("user", [follow, *self.LOOKED * 2]),
+            ("tool", "p1"), ("user", [follow, *self.LOOKED])])
+
+    def test_a_full_context_still_keeps_the_question(self):
+        full = error(400, "over the context")
+        self._chat(self.CALL, error(400, "no match"), self.CALL, full, reply("ok"),
+                   tools=_Tools(lambda: list(self.LOOKED)))
+        self.assertEqual(self.asked[-1]["messages"][0], self.ASK[0])
+        self.assertEqual([content for role, content in self.results() if role == "tool"],
+                         [basalt.DROPPED_RESULT, "p1"])
+
+    def test_a_model_that_cannot_see_gets_the_text(self):
+        tools, no = _Tools(lambda: list(self.LOOKED)), error(400, "no vision")
+        self.assertEqual(self._chat(self.CALL, no, no, self.CALL, reply("ok"), tools=tools), "ok")
+        self.assertEqual(self.results(), [("tool", basalt.NO_PICTURES_NOTE + "\np1")] * 2)
         with self.assertRaises(basalt.RefusedError):
-            self._chat(self.CALL, error(400, "no vision"), error(400, "no"), tools=tools)
+            self._chat(self.CALL, no, no, no, tools=tools)
 
     def test_cancel_while_a_tool_runs(self):
         def run():

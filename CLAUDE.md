@@ -852,8 +852,8 @@ chosen ones under the answer. They are in `WebTools`. See `ADR/llm-web-pictures.
 - Only `picture_decode.py` may open a downloaded picture: a separate, limited process that imports
   nothing from the app. Keep what it makes, never the original bytes. `test-docker/check_pictures.py`
   checks the image.
-- A tool's result may be a list of `basalt.text_part` and `media_part`. `basalt.chat` leaves the
-  pictures out for a model that can't see.
+- A tool's result may be a list of `basalt.text_part` and `media_part`. `basalt.chat` moves
+  the pictures, or leaves them out, for a model that refuses them there (`PICTURE_PLACES`).
 
 ### Memory in LLM chats (🧠, `memory_store.py`, `memory.js`)
 

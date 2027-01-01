@@ -12,8 +12,9 @@ would tell its server about the chat.
   search), `page_pictures` (those on a page the chat already holds) and `show_pictures`.
 - **The model looks before it shows.** The first two fetch up to 6 candidates and put 512 px previews in
   the tool's result, which Basalt takes as content parts. Search titles alone are often wrong.
-- **A model that can't see chooses by title.** If Basalt refuses the request, `basalt.chat` takes the
-  pictures out of the results and asks once more.
+- **Not every model takes pictures in a tool's result.** Qwen4 does. Gemma 4 refuses them ("the prompt and
+  its images do not match") but reads them in a user message after the results. So `basalt.chat` tries
+  that next, and then only the titles, for a model that can't see (`PICTURE_PLACES`).
 - **The app fetches, never the browser**, with the same `_get` as pages: public addresses only, and
   through `WEB_PROXY` if it is set.
 - **The model never gives a picture's address**, only a candidate's number. The app fetches the first
@@ -37,7 +38,10 @@ most 2048 px is kept. Under 150 px is taken for an icon.
 - Chats that had already allowed the web can fetch pictures without asking again.
 - Each candidate the model looks at, and each shown picture on later messages, takes some context.
 - Many sites refuse to send a picture on its own, which is why more are tried than are needed.
+- Gemma 4 sometimes writes a stray line such as "[show_pictures]" where it thinks the pictures go.
 - SearXNG's own safe-search setting decides what may be found.
+
+- Measured with the models loading first: 27 s with Qwen4 and 29 s with Gemma 4 from question to pictures.
 
 ## Not covered
 
