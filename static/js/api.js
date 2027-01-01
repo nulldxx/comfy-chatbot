@@ -18,9 +18,10 @@ export function isStorageLocked(err) {
   return err instanceof ApiError && err.status === 503;
 }
 
-// The login page, which returns to the phone app (/chat) if that is what is open.
+// Where to sign in again. The phone app reloads itself: /chat signs in with the login it
+// remembers, or goes to the login page if there is none.
 export function loginUrl() {
-  return window.location.pathname === '/chat' ? '/login?next=/chat' : '/login';
+  return window.location.pathname === '/chat' ? '/chat' : '/login';
 }
 
 // login_required answers with a 302 to /login (for /api/* too), and fetch follows

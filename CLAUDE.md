@@ -234,7 +234,8 @@ The in-memory password and the mounted output volume used to persist for the who
 life of the process, so a box left alone overnight sat decrypted. After
 `IDLE_TIMEOUT_SECONDS` (default `7200`; `0` disables) with no activity, the app logs
 everyone off, forgets the password and closes both volumes. **A restart, an idle
-lockdown or a `/logoff` means the next request lands on `/login`.**
+lockdown or a `/logoff` means the next request lands on `/login`**, except that after an idle
+lockdown `/chat` signs in again by itself for 24 hours (`ADR/chat-remembered-login.md`).
 
 - **`/logoff` (and the header *Sign out* link) do the same thing on demand** — see the
   "On-demand lockdown" section below. The lockdown body lives in `services.lockdown.lock_down()`;
@@ -796,6 +797,9 @@ A second page with only the LLM chats, to add to an iPhone's home screen. See
 - **An element id that `dom.js`, `llm_chat.js`, `sidebar.js` or `lightbox.js` looks up must be in
   both `index.html` and `chat.html`.**
 - It is served over plain HTTP, so nothing that needs a secure context works there.
+- **A login made here is remembered for 24 hours and opens only this page**
+  (`remembered_logins.py`, `ADR/chat-remembered-login.md`). A route the page starts to call needs an
+  entry in `CHAT_ENDPOINTS` (`routes/decorators.py`), or it answers 403.
 - `?next=` on `/login` follows only `LOGIN_TARGETS` (`routes/auth.py`).
 - `watch()` clears the answer's text, because the server replays a job from its start.
 - Inputs need `font-size: 16px` or more, or iOS zooms in on them.

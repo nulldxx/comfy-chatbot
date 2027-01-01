@@ -138,6 +138,8 @@
     transition: background 0.15s, color 0.15s;
   }
 
+  .note { color: var(--g-400); font-size: 0.85rem; text-align: center; margin-top: 1rem; }
+
   button:hover { background: var(--neon-2); color: #fff; }
 </style>
 </head>
@@ -166,6 +168,7 @@
              autocomplete="current-password" placeholder="Enter password">
     </div>
     <button type="submit">Sign In</button>
+    {% if chat_app %}<p class="note">Stays signed in for 24 hours</p>{% endif %}
   </form>
 </div></div></div>
 </body>

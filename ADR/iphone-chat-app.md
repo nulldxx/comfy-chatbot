@@ -37,7 +37,8 @@ should be usable from an iPhone, at home and away, without the image features.
 
 ## Consequences
 
-- The idle lock applies as usual, and signing out on the phone locks the whole appliance.
+- The idle lock applies as usual, but the phone can unlock the server again for 24 hours
+  (`ADR/chat-remembered-login.md`). Signing out on the phone locks the whole appliance.
 - Traffic on the home network is unencrypted; WireGuard covers it outside.
 - An element id that `dom.js`, `llm_chat.js`, `sidebar.js` or `lightbox.js` looks up must exist in
   both templates.

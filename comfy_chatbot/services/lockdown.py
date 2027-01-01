@@ -7,6 +7,7 @@ from comfy_chatbot import auth_store
 from comfy_chatbot import config
 from comfy_chatbot import generation_service
 from comfy_chatbot import idle_lock
+from comfy_chatbot import remembered_logins
 from comfy_chatbot.generation_service import TERMINAL_STATUSES
 from comfy_chatbot.services import auth_state, volumes
 
@@ -33,13 +34,16 @@ def idle_busy() -> bool:
     return running_job_count() > 0
 
 
-def lock_down() -> bool:
+def lock_down(keep_remembered: bool = False) -> bool:
     """Re-lock the appliance: close the encrypted volumes, forget the in-memory login
     password and invalidate every session cookie.
 
     Two callers: the idle timeout (idle_lock_down) and an explicit user request
     (/logoff, /logout). Deliberately reason-agnostic — each caller logs its own why —
     so that "the box is locked" means exactly one thing however it was reached.
+
+    It also forgets the logins that phones remember, unless keep_remembered: the idle
+    timeout keeps them, as unlocking again after it is what they are for.
 
     Returns True when the lockdown completed, False when it could not run right now
     (a lock was held by an in-flight archive/fsck/mount). The idle path retries on the
@@ -95,6 +99,8 @@ def lock_down() -> bool:
 
     auth_store.clear_session_password()
     auth_state.bump_auth_epoch()
+    if not keep_remembered:
+        remembered_logins.forget_all()
     # Tell the watchdog the work is already done, so a manual lockdown isn't repeated
     # (and misreported as an idle one) when the clock later runs out.
     idle_lock.note_locked_down()
@@ -104,7 +110,7 @@ def lock_down() -> bool:
 def idle_lock_down() -> bool:
     """The idle timeout's lockdown callback — lock_down plus the idle-specific log.
     app.py wires it into idle_lock.configure()."""
-    if not lock_down():
+    if not lock_down(keep_remembered=True):
         return False
     log.info("idle for %ss — logged off and closed the encrypted volumes",
                     config.IDLE_TIMEOUT_SECONDS)

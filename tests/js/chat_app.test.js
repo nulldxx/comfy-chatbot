@@ -32,7 +32,7 @@ test('the chat to reopen: one being answered, else the newest if recent', () => 
 test('an expired session comes back to the app', async () => {
   globalThis.fetch = async () => ({ redirected: true, url: 'http://h/login' });
   await expect(api('/x')).rejects.toThrow('Session expired');
-  expect(globalThis.window.location.href).toBe('/login?next=/chat');
+  expect(globalThis.window.location.href).toBe('/chat');
 });
 
 test('photos are scaled down, never up', () => {

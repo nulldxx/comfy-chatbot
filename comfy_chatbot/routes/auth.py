@@ -13,10 +13,11 @@ from flask import (
 
 from comfy_chatbot import auth_store
 from comfy_chatbot import config
-from comfy_chatbot import idle_lock
 from comfy_chatbot import image_store
-from comfy_chatbot.routes.decorators import login_required
-from comfy_chatbot.services import auth_state, lockdown, rekey, volumes
+from comfy_chatbot import remembered_logins
+from comfy_chatbot.routes.decorators import CHAT_LOGIN_COOKIE, login_required
+from comfy_chatbot.routes.sign_in import sign_in
+from comfy_chatbot.services import lockdown, rekey, volumes
 
 bp = Blueprint("auth", __name__)
 
@@ -29,17 +30,16 @@ def login():
     if request.method == "POST":
         password = request.form.get("password")
         if request.form.get("username") == config.USERNAME and auth_store.verify_password(password):
-            session["authenticated"] = True
-            session["auth_epoch"] = auth_state.current_auth_epoch()
-            # Hold the plaintext in memory (never persisted) so the encrypted volumes
-            # can be unlocked with the password-derived passphrase, and unlock the
-            # output volume now if it was deferred at startup (see lazy_output_check_and_mount).
-            auth_store.set_session_password(password)
-            # Restart the idle clock (and start the watchdog, which must be created
-            # post-fork — gunicorn preloads the app).
-            idle_lock.mark_activity()
-            volumes.start_lazy_output_mount()
             target = request.args.get("next")
+            if target == "/chat":
+                token, expires = remembered_logins.remember(password)
+                sign_in(password, chat_until=expires)
+                response = redirect(target)
+                # The path keeps it from the main page and the API: only opening /chat uses it.
+                response.set_cookie(CHAT_LOGIN_COOKIE, token, path="/chat", httponly=True,
+                                    samesite="Lax", max_age=config.CHAT_LOGIN_SECONDS)
+                return response
+            sign_in(password)
             return redirect(target if target in LOGIN_TARGETS else url_for("pages.index"))
         return render_template("login.html", error="Invalid username or password")
     return render_template("login.html")
@@ -110,6 +110,7 @@ def change_password():
     if not ok:
         status = 409 if err == volumes.HOST_MOUNT_BUSY else 500
         return jsonify({"ok": False, "error": err}), status
+    remembered_logins.forget_all()
 
     # Session stays authenticated; the in-memory password is updated so the volumes
     # stay unlocked. `recovery` (first migration only) is returned once — the UI shows

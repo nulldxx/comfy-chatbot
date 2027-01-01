@@ -269,6 +269,10 @@ AUTO_PURGE_SECONDS = int(os.environ.get('AUTO_PURGE_SECONDS', '300'))
 # re-opens the output volume via the existing lazy-mount path. 0 disables.
 IDLE_TIMEOUT_SECONDS = int(os.environ.get('IDLE_TIMEOUT_SECONDS', '7200'))
 
+# How long the phone chat (/chat) remembers a login, from when the password was typed.
+# See remembered_logins.py.
+CHAT_LOGIN_SECONDS = 24 * 60 * 60
+
 # ComfyTray REST API (github.com/nulldxx/comfy-tray). A tray app that runs ComfyUI
 # headless and exposes /api/status, /api/start and /api/stop so it can be driven
 # without reaching the tray menu. It listens on the *same host* as ComfyUI but a
