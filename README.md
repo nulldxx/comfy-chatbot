@@ -11,7 +11,7 @@ A self-hosted web chat interface for generating images with [ComfyUI](https://gi
 - **Chat UI** — prompt history (↑/↓), LoRA chip shortcuts, lightbox image viewer
 - **LoRA tags** — include `<lora:name:strength>` anywhere in a prompt
 - **Live progress** — Server-Sent Events stream status updates while ComfyUI runs
-- **LLM chats** — talk to a local model (Basalt) about text, pictures, videos and documents such as PDFs, in their own sidebar section with search across all chats, optional web search through your own SearXNG, optional Python for sums, data files and charts in a sealed-off container, and an editable memory of what you tell them
+- **LLM chats** — talk to a local model (Basalt) about text, pictures, videos and documents such as PDFs, in their own sidebar section with search across all chats, optional web search through your own SearXNG, optional Python for sums, data files and charts in a sealed-off container, pictures it writes the prompts for and you make with a click, and an editable memory of what you tell them
 - **Slash commands** — `/help`, `/server`, `/server-add`, `/t2i-workflow`
 - **Multi-server** — switch between ComfyUI instances at runtime; supports both Unix and Windows path conventions
 - **Persistent output** — generated images saved to a configurable host directory
@@ -57,6 +57,9 @@ All settings are environment variables in `docker-compose.yml`:
 | `OUTPUT_PASSWORD` | *(empty)* | Passphrase for the output volume (falls back to `SECRET_KEY`, so you can declare one secret) |
 | `OUTPUT_SIZE` | `20G` | Size of the output volume created on first deploy (zuluCrypt-cli units) |
 | `TZ` | `UTC` | Time zone, such as `Europe/London`. LLM chats are told today's date |
+| `LLM_IMAGE_WORKFLOW` | *(empty)* | Workflow for new pictures proposed in LLM chats, perhaps with an `@model` (blank = `COMFY_WORKFLOW`) |
+| `LLM_IMAGE_LORAS` | *(empty)* | LoRA tags added to the prompt of each of those, such as `<lora:name:0.8>` |
+| `LLM_EDIT_WORKFLOW` | *(empty)* | Workflow for edits proposed in LLM chats (blank = `COMFY_IMAGE2IMAGE_WORKFLOW`) |
 | `IDLE_TIMEOUT_SECONDS` | `7200` | Log everyone off and close the volumes after this long with no activity and no running job. `0` disables |
 
 ### loras.json

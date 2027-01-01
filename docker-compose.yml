@@ -72,6 +72,13 @@ services:
       # below. Leave blank to do without.
       - PYTHON_SANDBOX_SOCKET=/run/sandbox/python.sock
 
+      # Pictures that LLM chats propose. The workflow for new ones, from generation/, perhaps with
+      # an @model; the one that edits a picture, from image2image/; and LoRA tags to add to the
+      # prompt of every new one, such as <lora:name:0.8>. Blank workflows use the defaults above.
+      - LLM_IMAGE_WORKFLOW=
+      - LLM_EDIT_WORKFLOW=
+      - LLM_IMAGE_LORAS=
+
       # Path inside the container where workflow templates live
       - COMFY_WORKFLOW_DIR=/app/workflows
       # Path inside the container to loras.json

@@ -57,6 +57,22 @@ def api_llm_chat_settings(name):
     return jsonify({"ok": True})
 
 
+@bp.route("/api/llm-chats/<name>/images", methods=["POST"])
+@login_required
+@requires_output_storage
+def api_llm_chat_image(name):
+    """Make a picture that the model proposed: the ``id`` of its step, and the ``prompt``, which
+    the user may have changed. This is the only thing that starts one. Returns an ordinary image
+    job, whose "done" has the ``files`` added to the step."""
+    name = parsers.parse_chat_name(name)
+    data = parsers.json_object(request)
+    proposal, prompt = data.get("id"), data.get("prompt")
+    if not isinstance(proposal, str) or not isinstance(prompt, str) or not prompt.strip():
+        raise ApiError("An id and a prompt are required")
+    return jsonify({"job_id": generation_service.start_llm_image(
+        name, proposal, prompt.strip())})
+
+
 @bp.route("/api/tool-permission/<job_id>", methods=["POST"])
 @login_required
 def api_tool_permission(job_id):

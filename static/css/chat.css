@@ -2100,16 +2100,25 @@ body.llm-chat .image-only { display: none; }
 .llm-file { color: var(--neon); overflow-wrap: anywhere; }
 .bubble > .llm-media { margin-top: 8px; }
 
-.llm-permission {
+.llm-permission, .llm-picture {
   margin-top: 8px; padding: 12px; overflow-wrap: anywhere;
   background: var(--g-950); border: 1px solid var(--neon); border-radius: 8px;
 }
-.llm-permission-title { font-family: var(--font-display); font-weight: 600; color: var(--g-100); }
+.llm-permission-title, .llm-picture-title { font-family: var(--font-display); font-weight: 600; color: var(--g-100); }
 .llm-permission-detail { margin: 6px 0; color: var(--neon); max-height: 14em; overflow-y: auto; white-space: pre-wrap; }
 .llm-permission-note { font-size: 0.85rem; color: var(--g-400); }
 .llm-permission-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.llm-permission .sel-btn { flex: none; width: auto; }
+:is(.llm-permission, .llm-picture) .sel-btn { flex: none; width: auto; }
 .llm-permission-error:not(:empty) { margin-top: 8px; color: var(--danger); }
+.llm-picture-source { margin-top: 8px; }
+.llm-picture-source img { max-width: 120px; max-height: 120px; }
+.llm-picture-prompt {
+  display: block; width: 100%; margin-top: 8px; padding: 8px; resize: vertical;
+  background: var(--g-900); color: var(--g-200); border: 1px solid var(--g-800); border-radius: 6px;
+  font: inherit; font-size: 0.9rem;
+}
+.llm-picture-made > * { margin-top: 8px; }
+.llm-picture [hidden] { display: none; }
 
 .llm-md { overflow-wrap: anywhere; }
 .llm-md > :first-child { margin-top: 0; }

@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, config, document_tools, gpu_engine, grok, llm_chats, llm_tools, memory_store, python_tools, tool_permissions, web_tools
+from comfy_chatbot import basalt, config, document_tools, gpu_engine, grok, image_tools, llm_chats, llm_tools, memory_store, python_tools, tool_permissions, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -35,7 +35,8 @@ log = logging.getLogger("comfy_chatbot.app")
 #   kind:            "image" | "video" | "text" | "sequence" | "sequence-run" | "batch-run" | "task"
 #   workflow_name:   filename of the workflow template (None for sequence jobs)
 #   recording_name:  chat file a sequence-run/batch-run appends images to, or an LLM chat's
-#                    turn its question and answer
+#                    turn its question and answer, and a proposed picture its files
+#   proposal:        the id of the proposal a picture is made from, in an LLM chat
 #   question:        the question of an LLM chat's turn
 #   permission:      the open question to the user about a tool, in an LLM chat's turn
 #   prompt:          user prompt (empty string for upscale/sequence)
@@ -500,13 +501,33 @@ def active_llm_turn(name):
         return {"job_id": job_id, "question": job["question"]} if job else None
 
 
-def drop_llm_turn(name):
-    """Stop the chat's turn, if any, without saving it: the chat is being deleted."""
+def _image_jobs_locked(name):
+    """[(job_id, job)] of the pictures being made for an LLM chat. Caller holds jobs_lock."""
+    return [(job_id, job) for job_id, job in jobs.items()
+            if job.get("proposal") and job["recording_name"] == name
+            and job["status"] not in TERMINAL_STATUSES]
+
+
+def active_llm_images(name):
+    """[{job_id, id}] of the pictures being made for an LLM chat, by their proposal's id."""
     with jobs_lock:
-        _, job = _active_turn_locked(name)
-        if job:
+        return [{"job_id": job_id, "id": job["proposal"]} for job_id, job in _image_jobs_locked(name)]
+
+
+def drop_llm_jobs(name):
+    """Stop the chat's turn and pictures, if any, without saving them: it is being deleted."""
+    with jobs_lock:
+        _, turn = _active_turn_locked(name)
+        pictures = [job for _, job in _image_jobs_locked(name)]
+        for job in [*([turn] if turn else []), *pictures]:
             job["recording_name"] = None
             job["cancel"].set()
+    for job in pictures:
+        if job["prompt_id"]:
+            try:
+                ComfyServer(job["server"]).interrupt(job["prompt_id"])
+            except (requests.exceptions.RequestException, RuntimeError) as e:
+                log.info("Could not interrupt a picture: %s", type(e).__name__)
 
 
 def _save_llm_turn(job_id, messages, system, settings, allowed):
@@ -613,6 +634,9 @@ def _llm_tools(job_id, messages, allowed, cancel_event, emit):
     """The tools for a chat's next answer, or None if none are set up. Each set that
     needs permission asks for itself before its first use."""
     sets = []
+    images = image_tools.ImageTools(messages, cancel_event, emit)
+    if images:
+        sets.append(images)
     reader = document_tools.DocumentTools(messages, cancel_event, emit)
     if reader:
         sets.append(reader)
@@ -625,17 +649,44 @@ def _llm_tools(job_id, messages, allowed, cancel_event, emit):
         for s in sets]) if sets else None
 
 
+def _wait_for_images(job_id, emit):
+    """Let the pictures being made for a turn's chat finish: until then ComfyUI has the GPU and
+    llm_session would refuse. Call it before llm_session, which a picture waits for in turn."""
+    told = False
+    while True:
+        with jobs_lock:
+            job = jobs[job_id]
+            name = job["recording_name"]
+            if not (name and _image_jobs_locked(name)):
+                return
+        if not told:
+            emit("Waiting for the picture to finish…")
+            told = True
+        if job["cancel"].wait(0.2):
+            raise JobCancelled()
+
+
 def start_llm_chat_turn(name, question, system, settings, server_address):
     """Answer ``question``, a message as llm_chats stores them, in the chat ``name``.
 
     A failed turn saves nothing. A stopped one saves what was written, if anything.
     """
+    def history(job):
+        """(messages, allowed), read as late as possible so that a picture is among them."""
+        with jobs_lock:
+            current = job["recording_name"]
+        saved = current and llm_chats.load(current)
+        return ([*(saved["messages"] if saved else []), question],
+                saved.get("allowed", []) if saved else [])
+
     def turn(emit, job_id):
         with jobs_lock:
             job = jobs[job_id]
         cancel_event, reply = job["cancel"], _ReplyStream(job["channel"])
         host = gpu_engine.host_of(server_address)
         title = llm_chats.fallback_title(question["content"])
+        _wait_for_images(job_id, emit)
+        messages, allowed = history(job)
         with gpu_engine.llm_session(host, lambda h: busy_job_on(h, exclude=job_id),
                                     cancel_event, emit):
             model = settings["model"] or basalt.list_models(host)["chat_default"]
@@ -707,12 +758,42 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
         saved = llm_chats.load(name)
         if saved:
             llm_chats.update_settings(name, system=system, settings=settings)
-        messages = [*(saved["messages"] if saved else []), question]
-        allowed = saved.get("allowed", []) if saved else []
         return start_background_job(
             turn, kind="text", summary=_build_summary(None, question["content"], "text"),
             recording_name=name, question=question,
             new_chat=None if saved else {"system": system, "settings": settings})
+
+
+def _save_llm_images(prompt, job_id, urls):
+    """Save a proposal's finished pictures to whatever the chat is called by now, under jobs_lock
+    like _save_llm_turn. They are deleted if the chat was."""
+    with jobs_lock:
+        job = jobs[job_id]
+        name = job["recording_name"]
+        files = llm_chats.add_images(name, job["proposal"], prompt, urls) if name else None
+    if files is None:
+        for url in urls:
+            _discard_gallery_file(url)
+        raise JobCancelled()
+    return {"files": files}
+
+
+def start_llm_image(name, proposal_id, prompt):
+    """Make the picture that the model proposed in the chat ``name``, with ``prompt``. Returns
+    the job's id. Its "done" event has ``files``, which are saved with the chat by then."""
+    with _llm_turn_lock:
+        doc = llm_chats.load(name)
+        step = doc and llm_chats.find_proposal(doc, proposal_id)
+        if not step:
+            raise ApiError("This picture is no longer in the chat", 404)
+        if any(image["id"] == proposal_id for image in active_llm_images(name)):
+            raise ApiError("This picture is already being made", 409)
+        server = (doc.get("settings") or {}).get("server") or {}
+        request = image_tools.request_for(
+            step, prompt, server.get("address") or config.COMFY_SERVER,
+            server.get("os") or config.COMFY_SERVER_OS)
+        return start_generation_job(request, save=partial(_save_llm_images, prompt),
+                                    recording_name=name, proposal=proposal_id)
 
 
 def _upscale_request(auto, url, server_address, server_os):
@@ -753,8 +834,9 @@ def _auto_upscale(urls, request, core, send):
     return out, extra
 
 
-def run_generation(job_id, request):
+def run_generation(job_id, request, save=None):
     """Run one generation as its own tracked job, then its automatic upscale if it has one.
+    ``save(job_id, urls)`` is called with the results, and returns more fields for "done".
 
     Thin wrapper over _run_generation_core: reads the job's channel/cancel from the
     record, runs the core pipeline, and owns the terminal lifecycle (mark
@@ -775,6 +857,8 @@ def run_generation(job_id, request):
             image_urls, extra = _auto_upscale(
                 image_urls, request,
                 partial(_run_generation_core, job_id, channel, cancel_event), send)
+        if save is not None:
+            extra = {**extra, **save(job_id, image_urls)}
         with jobs_lock:
             _mark_terminal_locked(job_id, "done", images=image_urls, assets=image_urls)
         send("done", images=image_urls, **extra)
@@ -790,8 +874,9 @@ def run_generation(job_id, request):
         channel.close()
 
 
-def start_generation_job(request):
-    """Create a tracked job and spawn its generation thread; return the job_id.
+def start_generation_job(request, save=None, **fields):
+    """Create a tracked job and spawn its generation thread; return the job_id. ``save`` is
+    run_generation's, and ``fields`` are added to the job's record.
 
     The /jobs view classifies the job as a video when any video setting is present, or
     its source is one.
@@ -815,10 +900,11 @@ def start_generation_job(request):
             "started_at": time.time(),
             "finished_at": None,
             "error": None,
+            **fields,
         }
         _evict_old_jobs_locked()
 
-    t = threading.Thread(target=run_generation, args=(job_id, request), daemon=True)
+    t = threading.Thread(target=run_generation, args=(job_id, request, save), daemon=True)
     t.start()
     return job_id
 

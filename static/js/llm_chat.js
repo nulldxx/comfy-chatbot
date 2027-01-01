@@ -9,6 +9,8 @@ import { addMessage, inputEl, messagesEl, scrollBottom, sendBtn } from './dom.js
 import { escapeHtml, isVideoUrl } from './utils.js';
 import { api, cancelJob, streamJob } from './api.js';
 import { addCodeCopyButtons, copyButton, renderMarkdown } from './markdown.js';
+import { leavePictures, proposalCard, rejoinPictures, resumePictures } from './llm_images.js';
+import { following, mediaBox, mediaElement } from './llm_media.js';
 import { memoryNote, refreshMemoryPanel, showMemoryPanel } from './memory.js';
 
 const REJOIN_MS = 2000;
@@ -54,6 +56,7 @@ const error = message => addMessage('bot', `<span style="color:var(--danger)">�
 export function leaveLlmChat() {
   if (turn && turn.stream) turn.stream.close();
   turn = null;
+  leavePictures();
   clearTray();
   modelsFrom = null;
   instructionsPanel.hidden = true;
@@ -79,6 +82,7 @@ export function showSavedLlmChat(data) {
       finishReply(showReply(), message.content, message);
     }
   }
+  rejoinPictures(data.active_images);
   if (data.active_turn) {
     const { question, job_id: jobId } = data.active_turn;
     turn = startTurn(question);
@@ -181,30 +185,6 @@ document.getElementById('llm-instructions-save').addEventListener('click', () =>
 // ---------------------------------------------------------------------------
 // Attachments
 // ---------------------------------------------------------------------------
-
-function mediaElement({ kind, url, name }) {
-  if (kind === 'data') {
-    const link = document.createElement('a');
-    link.className = 'llm-file';
-    link.href = url;
-    link.download = name;
-    link.textContent = `📄 ${name}`;
-    return link;
-  }
-  const el = document.createElement(kind === 'video' ? 'video' : 'img');
-  el.src = url;
-  el.title = name;
-  el.draggable = false;                 // or dropping it here would attach it again
-  if (kind === 'video') { el.controls = true; el.playsInline = true; el.preload = 'metadata'; }
-  return el;
-}
-
-function mediaBox(item) {
-  const wrap = document.createElement('div');
-  wrap.className = 'llm-media';
-  wrap.appendChild(mediaElement(item));
-  return wrap;
-}
 
 function syncTray() {
   trayEl.hidden = !tray.length;
@@ -359,7 +339,8 @@ function findRow({ name, text, matches }) {
 }
 
 // What a model can do with its tools, by the `kind` of the server's ToolSet.steps. `row` draws
-// one. Its text comes from the model or a web page, so never as HTML.
+// one. Its text comes from the model or a web page, so never as HTML. A step of kind "image" is
+// not among them: it has a card of its own (llm_images.js).
 const STEP_KINDS = {
   search: { icon: '🌐', one: 'search', many: 'searches', row: searchRow },
   page: { icon: '🌐', one: 'page', many: 'pages', row: pageRow },
@@ -451,7 +432,10 @@ function finishReply(reply, text, { stopped, web, steps = web, memory }) {
     note.textContent = 'Stopped';
     bubble.appendChild(note);
   }
-  (steps || []).flatMap(step => step.files || []).forEach(file => bubble.appendChild(mediaBox(file)));
+  for (const step of steps || []) {
+    if (step.kind === 'image') bubble.appendChild(proposalCard(step));
+    else (step.files || []).forEach(file => bubble.appendChild(mediaBox(file)));
+  }
   const done = toolSteps(steps);
   if (done) bubble.appendChild(done);
   if (memory && memory.length) {
@@ -459,13 +443,6 @@ function finishReply(reply, text, { stopped, web, steps = web, memory }) {
     refreshMemoryPanel();
   }
   bubble.appendChild(copyButton(text, 'Copy this reply'));
-}
-
-// Follow the end of the chat, unless the user has scrolled up to read.
-function following(draw) {
-  const atEnd = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
-  draw();
-  if (atEnd) messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: 'instant' });
 }
 
 // ---------------------------------------------------------------------------
@@ -567,6 +544,7 @@ function watch(t, jobId) {
 // The page is on screen again. A phone may have cut the connection without saying so.
 export function resumeLlmTurn() {
   if (turn && turn.jobId) watch(turn, turn.jobId);
+  resumePictures();
 }
 
 // The connection dropped, but the answer goes on being written. Load the chat again: it

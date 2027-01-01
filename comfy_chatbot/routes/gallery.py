@@ -9,9 +9,10 @@ from comfy_chatbot import config
 from comfy_chatbot import media_metadata
 from comfy_chatbot import seed_store
 from comfy_chatbot.generation_service import (
+    active_llm_images,
     active_llm_turn,
     answering_llm_chats,
-    drop_llm_turn,
+    drop_llm_jobs,
     new_llm_chats,
     rename_and_retarget_session,
 )
@@ -224,6 +225,7 @@ def api_chat_load(name):
     if data.get("kind") == "llm":
         # An answer still being written: the client shows its question and rejoins it.
         data["active_turn"] = active_llm_turn(safe)
+        data["active_images"] = active_llm_images(safe)
     return jsonify(data)
 
 
@@ -261,7 +263,7 @@ def api_chat_delete(name):
     if not safe or safe != name:
         return jsonify({"error": "Invalid chat name"}), 400
     delete_media = request.args.get("media") == "1"
-    drop_llm_turn(safe)
+    drop_llm_jobs(safe)
     try:
         result = delete_session(safe, delete_media=delete_media)
     except FileNotFoundError:

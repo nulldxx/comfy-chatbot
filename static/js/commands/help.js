@@ -13,6 +13,8 @@ const LLM_CHAT_GUIDE = `
       part of the chat. Not every model reads video, and none hears sound.</li>
     <li>The model sees a short document whole. In a long one it turns to the pages it needs, which are
       listed under the answer. A scanned PDF has no text: attach pictures of its pages.</li>
+    <li>Ask for a picture, or for a change to one in the chat. The model writes the prompt, which you can
+      change, and <em>Make picture</em> makes it. The model sees it with your next message.</li>
     <li>Pick the model at the top. <em>Instructions</em> tell it how to behave throughout.</li>
     <li><em>Stop</em> ends an answer early and keeps what was written. You can also leave: the
       answer is finished and saved without you.</li>

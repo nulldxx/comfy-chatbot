@@ -311,6 +311,12 @@ WEB_PROXY = os.environ.get('WEB_PROXY', '').strip()
 # The socket of the sandbox that runs Python for LLM chats, once the user allows it in a chat.
 # Empty means the models aren't offered Python. See python_tools.py.
 PYTHON_SANDBOX_SOCKET = os.environ.get('PYTHON_SANDBOX_SOCKET', '').strip()
+# The pictures an LLM chat proposes (image_tools.py). The workflows are names as in
+# WORKFLOW_KINDS, perhaps with an "@model", and blank uses the default of their kind. The LoRA
+# tags, such as "<lora:name:1>", are added to the prompt of every new picture, but not to edits.
+LLM_IMAGE_WORKFLOW = os.environ.get('LLM_IMAGE_WORKFLOW', '').strip()
+LLM_IMAGE_LORAS = os.environ.get('LLM_IMAGE_LORAS', '').strip()
+LLM_EDIT_WORKFLOW = os.environ.get('LLM_EDIT_WORKFLOW', '').strip()
 # How long a question to the user about a tool stays open before it counts as a no. The wait
 # keeps ComfyUI off the GPU and the idle lock from running.
 TOOL_PERMISSION_TIMEOUT = 300
