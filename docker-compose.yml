@@ -68,6 +68,9 @@ services:
       # An HTTP proxy, such as a VPN's, to read web pages through: http://host:port. Searches
       # need outgoing.proxies in SearXNG's settings.yml instead.
       - WEB_PROXY=
+      # Python in LLM chats, which a chat asks you to allow: the python-sandbox service
+      # below. Leave blank to do without.
+      - PYTHON_SANDBOX_SOCKET=/run/sandbox/python.sock
 
       # Path inside the container where workflow templates live
       - COMFY_WORKFLOW_DIR=/app/workflows
@@ -150,6 +153,8 @@ services:
         target: /app/archive
         bind:
           propagation: rshared
+      # The socket of the python-sandbox service, and nothing else.
+      - python-sandbox:/run/sandbox
 
     healthcheck:
       test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5000/health', timeout=5)"]
@@ -175,3 +180,40 @@ services:
       - /tmp
     logging:
       driver: none
+
+  # Runs Python for LLM chats (PYTHON_SANDBOX_SOCKET above). The code is the model's, so
+  # every line here matters. The container exits after each run and is started again, which
+  # is what clears it, so "Restarting" is normal. See ADR/llm-run-python.md.
+  python-sandbox:
+    image: nerwander/comfy-chatbot-python:latest
+    build: packaging/sandbox
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    # To run the code as nobody. The code itself has no capabilities.
+    cap_add: [SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    # The same, so no swap: files from the encrypted volume must not reach the disk.
+    memswap_limit: 768m
+    pids_limit: 64
+    cpus: 2
+    tmpfs:
+      - /work:size=128m,mode=0777
+      - /tmp:size=32m,mode=1777
+    volumes:
+      - python-sandbox:/run/sandbox
+    logging:
+      driver: none
+
+volumes:
+  # Holds only a socket, in memory. Group 1000 is the app's user. The code isn't in it, so it
+  # can't replace the socket and be sent another chat's files.
+  python-sandbox:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,uid=0,gid=1000,mode=0750
