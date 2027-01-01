@@ -121,8 +121,13 @@ def _stored_file(item):
         return None
 
 
+def _date():
+    """Only the day: with the time, every turn would have a new prompt for the model to read."""
+    return f"Today is {datetime.now():%A %d %B %Y}."
+
+
 def _web_instructions():
-    return (f"Today is {datetime.now():%A %d %B %Y}. You can search the web with web_search and open "
+    return ("You can search the web with web_search and open "
             "a page with read_page. Use them for anything recent, or that you are unsure of, and "
             "not for what you already know. Search extracts are short, so read the most useful "
             "pages before relying on them. Just call a tool when you need it: the user is asked for "
@@ -143,7 +148,8 @@ def basalt_messages(system, messages, earlier_media=True, web=False, memories=()
 
     Attachments travel inline. The newest are kept while they fit MAX_MEDIA_BYTES; the
     rest, and those of earlier turns if ``earlier_media`` is false, become a short note.
-    ``web`` adds how to use the web tools, and ``memories`` what is known about the user.
+    The system prompt is ``system``, the chat's own, then today's date. ``web`` adds how to
+    use the web tools, and ``memories`` what is known about the user.
     """
     out, room = [], MAX_MEDIA_BYTES
     for i, message in reversed(list(enumerate(messages))):
@@ -158,10 +164,8 @@ def basalt_messages(system, messages, earlier_media=True, web=False, memories=()
         text = "\n".join([*notes, *([message["content"]] if message["content"] else [])])
         out.append({"role": message["role"],
                     "content": basalt.media_content(text, media) if media else text})
-    system = "\n\n".join(filter(None, [
-        system, memories and _memory_instructions(memories), web and _web_instructions()]))
-    if system:
-        out.append({"role": "system", "content": system})
+    out.append({"role": "system", "content": "\n\n".join(filter(None, [
+        system, _date(), memories and _memory_instructions(memories), web and _web_instructions()]))})
     return out[::-1]
 
 

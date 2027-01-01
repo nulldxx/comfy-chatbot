@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from contextlib import nullcontext
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from comfy_chatbot import generation_service as gs
 from comfy_chatbot.app import app
 
 NAME = "temp-20261231-101010"
+TODAY = "Today is Friday 01 January 2027."
 PIC = {"kind": "image", "url": "/references-file/a.png", "name": "cat.png"}
 CLIP = {"kind": "video", "url": "/references-file/b.mp4", "name": "b.mp4"}
 
@@ -31,6 +33,7 @@ class _Fixture(unittest.TestCase):
         for p in (patch.object(persistence, "IMAGES_DIR", self.dir),
                   patch.object(config, "MEMORIES_FILE", self.dir / ".memories.json"),
                   patch.object(image_store, "REFERENCES_DIR", self.refs),
+                  patch.object(llm_chats, "_date", return_value=TODAY),
                   patch.object(gpu_engine, "llm_session", return_value=nullcontext()),
                   patch.object(basalt, "list_models", return_value={"chat_default": "qwen4-unbound"}),
                   patch.object(basalt, "chat", side_effect=self._basalt)):
@@ -96,6 +99,13 @@ class _Fixture(unittest.TestCase):
         return started, release
 
 
+class DateTests(unittest.TestCase):
+    def test_the_date_is_the_day_it_is_asked(self):
+        with patch.object(llm_chats, "datetime") as clock:
+            clock.now.return_value = datetime(2027, 1, 1, 23, 59)
+            self.assertEqual(llm_chats._date(), TODAY)
+
+
 class TurnTests(_Fixture):
     def test_a_turn_is_saved_and_the_chat_named(self):
         job = self.ask(text=" hi, I'm Ann ", system=" Be a pirate ", server_name="Box")
@@ -117,7 +127,7 @@ class TurnTests(_Fixture):
         self.ask(text="one", system="S")
         self.ask("greeting-ann", text="two", system="S", model="gemma4")
         self.assertEqual(self.asked[1], ("gemma4", [
-            {"role": "system", "content": "S"}, {"role": "user", "content": "one"},
+            {"role": "system", "content": f"S\n\n{TODAY}"}, {"role": "user", "content": "one"},
             {"role": "assistant", "content": "Hello Ann"}, {"role": "user", "content": "two"}]))
         self.assertEqual(self.doc("greeting-ann")["settings"]["model"], "gemma4")
 
@@ -225,7 +235,7 @@ class AttachmentTests(_Fixture):
         self.ask(attachments=[PIC, CLIP])
         self.ask("greeting-ann", text="and now?")
         for _, messages in self.asked:
-            self.assertEqual(messages[0]["content"], [
+            self.assertEqual(messages[1]["content"], [
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,cGlj"}},
                 {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,Y2xpcCE="}}])
 
@@ -235,8 +245,8 @@ class AttachmentTests(_Fixture):
                  {"role": "user", "content": "2", "attachments": [CLIP]}]
         with patch.object(llm_chats, "MAX_MEDIA_BYTES", 6):
             out = llm_chats.basalt_messages("", turns)
-        self.assertEqual(out[0]["content"], "[image no longer available: cat.png]\n1")
-        self.assertEqual(out[2]["content"][0]["type"], "video_url")
+        self.assertEqual(out[1]["content"], "[image no longer available: cat.png]\n1")
+        self.assertEqual(out[3]["content"][0]["type"], "video_url")
 
     def test_too_much_media_is_refused(self):
         with patch.object(llm_chats, "MAX_MEDIA_BYTES", 6):
@@ -309,7 +319,7 @@ class WebTests(_Fixture):
         with patch.object(config, "SEARXNG_URL", ""):
             self.ask(text="two")
         self.assertIsNone(self.tools)
-        self.assertEqual(self.asked[0][1][0]["role"], "user")
+        self.assertEqual(self.asked[0][1][0], {"role": "system", "content": TODAY})
 
     def test_a_yes_is_saved_with_a_new_chat_and_not_asked_again(self):
         self.answer = self.looks_up
@@ -323,7 +333,7 @@ class WebTests(_Fixture):
         doc = self.doc("greeting-ann")
         self.assertEqual(doc["allowed"], ["web"])
         self.assertEqual(doc["messages"][1], {"role": "assistant", "content": "Found", "web": [self.STEP]})
-        self.assertTrue(self.asked[0][1][0]["content"].startswith("S\n\nToday is "))
+        self.assertTrue(self.asked[0][1][0]["content"].startswith(f"S\n\n{TODAY}\n\nYou can search"))
 
         again = self.ask("greeting-ann", text="more")
         self.assertNotIn("permission", [e["type"] for e in self.events(again)])
@@ -396,7 +406,8 @@ class WebTests(_Fixture):
             return "Plain"
         self.answer = answer
         self.assertEqual(self.finish(self.ask(text="hi"))["text"], "Plain")
-        self.assertEqual([m[0]["role"] for _, m in self.asked], ["system", "user"])
+        with_web, without = [m[0]["content"] for _, m in self.asked]
+        self.assertEqual((with_web.count(TODAY), without), (1, TODAY))
 
         def after_a_call(messages, cancel, on_delta):
             self.looks_up(messages, cancel, on_delta)
@@ -415,7 +426,7 @@ class MemoryTests(_Fixture):
         memory_store.add("Has a dog")
         self.ask(text="I have a cat")
         self.assertEqual(self.checks, [])
-        self.assertEqual(self.asked[0][1][0]["role"], "user")
+        self.assertEqual(self.asked[0][1][0]["content"], TODAY)
         resp = self.client.post(f"/api/llm-chats/{NAME}/turn", json={"text": "x", "memory": "yes"})
         self.assertEqual(resp.status_code, 400)
 

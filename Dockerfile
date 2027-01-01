@@ -4,7 +4,8 @@
 FROM python:3.11-alpine3.23
 
 # ffmpeg extracts last frames (the ✂ overlay) and splices videos; ffprobe reads metadata
-RUN apk add --no-cache ffmpeg
+# tzdata makes TZ work, which sets the date LLM chats are told
+RUN apk add --no-cache ffmpeg tzdata
 
 # Non-root user. The UID is fixed because it owns files on the host's mounted volumes.
 RUN adduser -D -u 1000 appuser
