@@ -44,7 +44,7 @@ def execute(code):
 def save_figures():
     pyplot = sys.modules.get("matplotlib.pyplot")
     for number in pyplot.get_fignums() if pyplot else []:
-        pyplot.figure(number).savefig(f"figure-{number}.png", dpi=150, bbox_inches="tight")
+        pyplot.figure(number).savefig(f"figure-{number}.png", dpi=150)
 
 
 def main():

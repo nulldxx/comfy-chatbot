@@ -126,6 +126,23 @@ def resolve_reference(url, allowed_exts):
     return path
 
 
+def save_reference(data, ext):
+    """Keep ``data`` in the reference store under a made-up name. Returns its URL."""
+    name = f"{datetime.now():%Y%m%d_%H%M%S}_ref_{uuid.uuid4().hex[:8]}{ext}"
+    REFERENCES_DIR.mkdir(parents=True, exist_ok=True)
+    (REFERENCES_DIR / name).write_bytes(data)
+    return f"/references-file/{name}"
+
+
+def delete_references(urls):
+    """Delete files that save_reference stored."""
+    for url in urls:
+        try:
+            (REFERENCES_DIR / url.rsplit("/", 1)[-1]).unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
 def select_images(scope, filenames=None):
     """Resolve an archive/listing scope to a list of media Paths in IMAGES_DIR.
 

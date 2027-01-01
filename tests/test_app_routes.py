@@ -771,6 +771,19 @@ class TestUploadReference(_AppFixture):
         self.assertEqual(resp.status_code, 200)
         self.assertIn("/references-file/", resp.get_json()["url"])
 
+    def upload_data(self, name, sandbox="/x.sock"):
+        with patch("comfy_chatbot.config.PYTHON_SANDBOX_SOCKET", sandbox):
+            return self.client.post(
+                "/api/upload-reference", content_type="multipart/form-data",
+                data={"file": (io.BytesIO(b"n\n1\n"), name), "kind": "data"})
+
+    def test_data_files_need_the_sandbox_and_are_downloaded(self):
+        self.assertEqual(self.upload_data("a.html").status_code, 400)
+        self.assertEqual(self.upload_data("a.csv", sandbox="").status_code, 400)
+        with self.client.get(self.upload_data("a.csv").get_json()["url"]) as resp:
+            self.assertEqual(resp.headers["Content-Disposition"], "attachment")
+            self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
+
     def test_wrong_kind_extension_returns_400(self):
         resp = self.client.post(
             "/api/upload-reference",

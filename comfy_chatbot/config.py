@@ -238,6 +238,9 @@ MEDIA_EXTS = IMAGE_EXTS | VIDEO_EXTS
 # Reference audio clips accepted by the /references table (MiniMax H3 R2V). Not
 # gallery media — only ever uploaded to REFERENCES_DIR and fed into a workflow.
 AUDIO_EXTS = {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac"}
+# Files for code to read, attached to an LLM chat. Mirrored as DATA_EXTS in
+# static/js/llm_chat.js.
+DATA_EXTS = {".csv", ".tsv", ".json", ".txt", ".md", ".xlsx"}
 # MiniMax H3's total reference-file budget. A reference video charges once per track
 # fed to the workflow, so a clip contributing both its video and its audio costs 2.
 # Mirrored client-side as REFERENCE_MAX_FILES in static/js/state.js.
@@ -301,6 +304,9 @@ SEARXNG_URL = os.environ.get('SEARXNG_URL', '').rstrip('/')
 # An HTTP proxy, such as a VPN's, that the pages LLM chats read are fetched through:
 # http://host:port. Empty fetches them directly. SearXNG has its own setting for searches.
 WEB_PROXY = os.environ.get('WEB_PROXY', '').strip()
+# The socket of the sandbox that runs Python for LLM chats, once the user allows it in a chat.
+# Empty means the models aren't offered Python. See python_tools.py.
+PYTHON_SANDBOX_SOCKET = os.environ.get('PYTHON_SANDBOX_SOCKET', '').strip()
 # How long a question to the user about a tool stays open before it counts as a no. The wait
 # keeps ComfyUI off the GPU and the idle lock from running.
 TOOL_PERMISSION_TIMEOUT = 300

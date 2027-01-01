@@ -56,6 +56,9 @@ class ToolSet:
             return f"Error: there is no tool called {name}"
         return self.call(name, self._parse(arguments))
 
+    def discard(self):
+        """The answer wasn't saved: delete whatever the calls stored."""
+
     def card(self, name, arguments):
         raise NotImplementedError
 
@@ -86,6 +89,10 @@ class ToolSets:
         except Exception as e:
             log.warning("The tool %s failed: %s", name, type(e).__name__)
             return f"Error: {name} failed"
+
+    def discard(self):
+        for gate in self.gates:
+            gate.tools.discard()
 
     @property
     def called(self):

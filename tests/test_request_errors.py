@@ -145,7 +145,7 @@ CASES = [
     ("/api/llm-chats/temp-1/turn", {"text": 1}, 400, "text must be text"),
     ("/api/llm-chats/temp-1/turn", {"text": "x", "attachments": [1]}, 400, "Each attachment needs a kind, a url and a name"),
     ("/api/llm-chats/temp-1/turn", {"text": "x", "attachments": [1] * 11}, 400, "attachments must be a list of at most 10 files"),
-    ("/api/llm-chats/temp-1/turn", {"attachments": [{"kind": "audio", "url": "/references-file/a.mp3", "name": "a"}]}, 400, "Only pictures and videos can be attached to an LLM chat"),
+    ("/api/llm-chats/temp-1/turn", {"attachments": [{"kind": "audio", "url": "/references-file/a.mp3", "name": "a"}]}, 400, "Only pictures, videos and data files can be attached to an LLM chat"),
     ("/api/llm-chats/temp-1/turn", {"attachments": [{"kind": "image", "url": "/etc/passwd", "name": "a"}]}, 400, "Unrecognised reference URL: /etc/passwd"),
     ("/api/llm-chats/temp-1/turn", {"text": "x", "system": 1}, 400, "system must be text"),
     ("/api/llm-chats/temp-1/turn", {"text": "x", "model": 3}, 400, "Invalid LLM model name"),

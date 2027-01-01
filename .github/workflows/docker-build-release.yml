@@ -139,6 +139,50 @@ jobs:
           echo "Please check the test results above and fix any issues before releasing."
         fi
 
+  # The container that runs Python for LLM chats. See ADR/llm-run-python.md.
+  python-sandbox:
+    needs: lint
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Check that the sandbox holds
+      run: ./test-docker/test-sandbox.sh
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Extract metadata
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ secrets.DOCKER_USERNAME }}/comfy-chatbot-python
+        tags: |
+          type=ref,event=tag
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+          type=semver,pattern={{major}}
+
+    - name: Login to Docker Hub
+      uses: docker/login-action@v3
+      with:
+        username: ${{ secrets.DOCKER_USERNAME }}
+        password: ${{ secrets.DOCKER_PASSWORD }}
+
+    - name: Build and push
+      uses: docker/build-push-action@v6
+      with:
+        context: packaging/sandbox
+        push: true
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        platforms: linux/amd64,linux/arm64
+        cache-from: type=gha,scope=python-sandbox
+        cache-to: type=gha,mode=max,scope=python-sandbox
+        ignore-build-cache-export-failure: true
+
   build-deb:
     name: Build archive-agent .deb
     needs: lint

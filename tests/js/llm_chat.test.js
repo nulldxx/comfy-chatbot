@@ -118,9 +118,9 @@ test('attachments: uploaded, sent with the question, returned if it fails', asyn
 });
 
 test('sound and other files are refused', () => {
-  const kinds = [['a.mp3', 'audio/mpeg'], ['a.webm', ''], ['a.pdf', 'application/pdf'], ['a.png', 'image/png']]
+  const kinds = [['Sales.CSV', 'text/csv'], ['a.json', 'application/json'], ['a.html', 'text/html'], ['a.mp3', 'audio/mpeg'], ['a.webm', ''], ['a.pdf', 'application/pdf'], ['a.png', 'image/png']]
     .map(([name, type]) => chat.attachmentKind({ name, type }));
-  expect(kinds).toEqual(['audio', 'video', null, 'image']);
+  expect(kinds).toEqual(['data', 'data', null, 'audio', 'video', null, 'image']);
   chat.attachFiles([{ name: 'a.mp3', type: 'audio/mpeg' }]);
   expect(bubbles()[0].innerHTML).toContain('sound isn\'t supported yet');
   expect(globalThis.fetch).not.toHaveBeenCalled();
@@ -195,6 +195,24 @@ test('a file can be changed before it is uploaded', async () => {
   chat.attachFiles([{ name: 'a.heic', type: 'image/heic' }], { prepare });
   await settle();
   expect(append).toHaveBeenCalledWith('file', { name: 'a.jpg' });
+});
+
+test('a Python run: code and output as text, and its files under the answer', async () => {
+  await ask('plot it');
+  const steps = [{ kind: 'python', code: 'print("<b>")', output: '<b>\n', files: [
+    { kind: 'image', url: '/references-file/c.png', name: 'chart.png' },
+    { kind: 'data', url: '/references-file/d.csv', name: 'out.csv' }] },
+  { kind: 'python', code: '1/0', output: '', files: [], error: 'ended with an error' }];
+  streams[0].say({ type: 'done', text: 'Here', stopped: false, steps });
+  const { children } = bubbles()[1];
+  const made = children.filter(c => c.className === 'llm-media').map(c => c.children[0]);
+  expect(made[0].src).toBe('/references-file/c.png');
+  expect([made[1].href, made[1].download]).toEqual(['/references-file/d.csv', 'out.csv']);
+  const fold = children.find(c => c.className === 'llm-steps');
+  expect(fold.children[0].textContent).toBe('🐍 2 Python runs');
+  const rows = fold.children[1].children;
+  expect(rows[0].children[0].children.map(pre => pre.textContent)).toEqual(['print("<b>")', '<b>\n']);
+  expect(rows[1].children[1].textContent).toContain('ended with an error');
 });
 
 describe('a tool that needs permission', () => {

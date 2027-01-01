@@ -1,5 +1,5 @@
-// An LLM chat: plain messages go to a Basalt model, with the pictures and videos attached to
-// them. See ADR/llm-chats.md.
+// An LLM chat: plain messages go to a Basalt model, with the pictures, videos and data files
+// attached to them. See ADR/llm-chats.md.
 //
 // The server holds the conversation and saves it; this draws it. Leaving the chat stops
 // watching an answer but not the writing of it, and opening the chat again rejoins it.
@@ -13,6 +13,10 @@ import { memoryNote, refreshMemoryPanel, showMemoryPanel } from './memory.js';
 
 const REJOIN_MS = 2000;
 const REJOIN_TRIES = 30;
+
+// Files that code run for the chat can read. Mirrors DATA_EXTS in config.py.
+const DATA_EXTS = ['.csv', '.tsv', '.json', '.txt', '.md', '.xlsx'];
+export const ATTACHMENT_ACCEPT = ['image/*', 'video/*', ...DATA_EXTS].join(',');
 
 const trayEl = document.getElementById('attach-tray');
 const modelEl = document.getElementById('llm-model');
@@ -175,12 +179,27 @@ document.getElementById('llm-instructions-save').addEventListener('click', () =>
 // ---------------------------------------------------------------------------
 
 function mediaElement({ kind, url, name }) {
+  if (kind === 'data') {
+    const link = document.createElement('a');
+    link.className = 'llm-file';
+    link.href = url;
+    link.download = name;
+    link.textContent = `📄 ${name}`;
+    return link;
+  }
   const el = document.createElement(kind === 'video' ? 'video' : 'img');
   el.src = url;
   el.title = name;
   el.draggable = false;                 // or dropping it here would attach it again
   if (kind === 'video') { el.controls = true; el.playsInline = true; el.preload = 'metadata'; }
   return el;
+}
+
+function mediaBox(item) {
+  const wrap = document.createElement('div');
+  wrap.className = 'llm-media';
+  wrap.appendChild(mediaElement(item));
+  return wrap;
 }
 
 function syncTray() {
@@ -214,6 +233,7 @@ function addToTray(item) {
 function showInChip(item) {
   const media = mediaElement(item);
   media.controls = false;
+  if (item.kind === 'data') media.textContent = '📄';       // its name is beside it
   item.chip.insertBefore(media, item.chip.children[0]);
 }
 
@@ -227,7 +247,9 @@ function dropFromTray(item) {
 export function attachmentKind(file) {
   const kind = (file.type || '').split('/')[0];
   if (['image', 'video', 'audio'].includes(kind)) return kind;
-  if (isVideoUrl(file.name || '')) return 'video';
+  const name = (file.name || '').toLowerCase();
+  if (isVideoUrl(name)) return 'video';
+  if (DATA_EXTS.some(ext => name.endsWith(ext))) return 'data';
   return null;
 }
 
@@ -240,7 +262,7 @@ export function attachFiles(files, { prepare = async file => file } = {}) {
       continue;
     }
     if (!kind) {
-      error(`${file.name}: only pictures and videos can be attached.`);
+      error(`${file.name}: only pictures, videos and data files (${DATA_EXTS.join(' ')}) can be attached.`);
       continue;
     }
     const item = { kind, name: file.name, url: null };
@@ -273,12 +295,7 @@ export function attachFiles(files, { prepare = async file => file } = {}) {
 function showQuestion({ content, attachments = [] }) {
   const bubble = addMessage('user', `<div class="llm-question">${escapeHtml(content)}</div>`, content);
   bubble.parentElement.classList.add('llm-turn');
-  attachments.forEach(item => {
-    const wrap = document.createElement('div');
-    wrap.className = 'llm-media';
-    wrap.appendChild(mediaElement(item));
-    bubble.appendChild(wrap);
-  });
+  attachments.forEach(item => bubble.appendChild(mediaBox(item)));
   return bubble;
 }
 
@@ -314,11 +331,24 @@ function pageRow(step) {
   return link;
 }
 
+function pythonRow(step) {
+  const row = document.createElement('div');
+  for (const [className, text] of [['llm-code', step.code], ['llm-output', step.output]]) {
+    if (!text) continue;
+    const pre = document.createElement('pre');
+    pre.className = className;
+    pre.textContent = text;
+    row.appendChild(pre);
+  }
+  return row;
+}
+
 // What a model can do with its tools, by the `kind` of the server's ToolSet.steps. `row` draws
 // one. Its text comes from the model or a web page, so never as HTML.
 const STEP_KINDS = {
   search: { icon: '🌐', one: 'search', many: 'searches', row: searchRow },
   page: { icon: '🌐', one: 'page', many: 'pages', row: pageRow },
+  python: { icon: '🐍', one: 'Python run', many: 'Python runs', row: pythonRow },
 };
 
 // The steps of an answer, folded, or null if there are none this page knows.
@@ -404,6 +434,7 @@ function finishReply(reply, text, { stopped, web, steps = web, memory }) {
     note.textContent = 'Stopped';
     bubble.appendChild(note);
   }
+  (steps || []).flatMap(step => step.files || []).forEach(file => bubble.appendChild(mediaBox(file)));
   const done = toolSteps(steps);
   if (done) bubble.appendChild(done);
   if (memory && memory.length) {

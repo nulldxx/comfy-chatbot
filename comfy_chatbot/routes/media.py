@@ -11,9 +11,10 @@ from flask import Blueprint, jsonify, request, send_from_directory, session
 from werkzeug.utils import secure_filename
 
 from comfy_chatbot import config
-from comfy_chatbot import image_store
+from comfy_chatbot import image_store, python_tools
 from comfy_chatbot.image_store import MAX_MASK_BYTES, register_draw_token, register_mask_token
 from comfy_chatbot.routes.decorators import login_required, requires_output_storage
+from comfy_chatbot.services.errors import ApiError
 
 bp = Blueprint("media", __name__)
 
@@ -146,7 +147,9 @@ _REFERENCE_KIND_EXTS = {
     "image": config.IMAGE_EXTS,
     "video": config.VIDEO_EXTS,
     "audio": config.AUDIO_EXTS,
+    "data": config.DATA_EXTS,           # for the code an LLM chat runs
 }
+_MAX_DATA_BYTES = 20 * 1024 * 1024
 
 
 @bp.route("/api/upload-reference", methods=["POST"])
@@ -168,10 +171,12 @@ def api_upload_reference():
     kind = (request.form.get("kind") or "").strip().lower()
     allowed = _REFERENCE_KIND_EXTS.get(kind)
     if allowed is None:
-        return jsonify({"error": "kind must be one of image, video, audio"}), 400
+        return jsonify({"error": "kind must be one of image, video, audio, data"}), 400
     ext = Path(f.filename).suffix.lower()
     if ext not in allowed:
         return jsonify({"error": f"Unsupported {kind} type '{ext}'"}), 400
+    if kind == "data" and not python_tools.available():
+        raise ApiError("Files like this need the Python sandbox, which is not set up")
 
     _MAX_REFERENCE_BYTES = 100 * 1024 * 1024  # 100 MB (reference clips can be large)
     raw = f.read()
@@ -179,6 +184,8 @@ def api_upload_reference():
         return jsonify({"error": "Empty file"}), 400
     if len(raw) > _MAX_REFERENCE_BYTES:
         return jsonify({"error": "Reference too large (100 MB limit)"}), 413
+    if kind == "data" and len(raw) > _MAX_DATA_BYTES:
+        raise ApiError("Data files are limited to 20 MB", 413)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{timestamp}_ref_{uuid.uuid4().hex[:8]}{ext}"
@@ -200,9 +207,17 @@ def api_upload_reference():
 @login_required
 @requires_output_storage
 def serve_reference(filename):
-    """Serve a reference asset from REFERENCES_DIR (see /api/upload-reference)."""
+    """Serve a reference asset from REFERENCES_DIR (see /api/upload-reference).
+
+    Only media is ever shown. The rest is downloaded, as an SVG, say, that a model's code made
+    could otherwise run script as this app.
+    """
     response = send_from_directory(str(config.REFERENCES_DIR), filename)
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if Path(filename).suffix.lower() not in config.MEDIA_EXTS | config.AUDIO_EXTS:
+        # Without a name, so that the page's link can give it its own.
+        response.headers["Content-Disposition"] = "attachment"
     return response
 
 

@@ -10,6 +10,13 @@ jobs:
   lint:
     uses: ./.github/workflows/lint.yml
 
+  python-sandbox:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Check that the Python sandbox holds
+      run: ./test-docker/test-sandbox.sh
+
   build-check:
     runs-on: ubuntu-latest
     

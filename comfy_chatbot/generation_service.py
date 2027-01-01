@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, config, gpu_engine, grok, llm_chats, llm_tools, memory_store, tool_permissions, web_tools
+from comfy_chatbot import basalt, config, gpu_engine, grok, llm_chats, llm_tools, memory_store, python_tools, tool_permissions, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -511,12 +511,14 @@ def drop_llm_turn(name):
 
 def _save_llm_turn(job_id, messages, system, settings, allowed):
     """Save to whatever the chat is called by now. Under jobs_lock, like
-    append_image_to_recording, so that a rename or a deletion can't come in between."""
+    append_image_to_recording, so that a rename or a deletion can't come in between. Returns
+    whether it was saved: a deleted chat isn't."""
     with jobs_lock:
         name = jobs[job_id]["recording_name"]
         if name:
             llm_chats.append_turn(name, messages, system=system, settings=settings,
                                   allowed=allowed)
+        return bool(name)
 
 
 def _name_llm_chat(job_id, title):
@@ -613,6 +615,8 @@ def _llm_tools(job_id, messages, allowed, cancel_event, emit):
     sets = []
     if web_tools.available():
         sets.append(web_tools.WebTools(messages, cancel_event, emit))
+    if python_tools.available():
+        sets.append(python_tools.PythonTools(messages, cancel_event, emit))
     return llm_tools.ToolSets([
         tool_permissions.GatedTools(s, allowed, partial(_ask_permission, job_id, emit))
         for s in sets]) if sets else None
@@ -645,33 +649,37 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
                                               tools.instructions if tools else ()),
                     cancel_event, emit, reply.add, reply.reset, tools=tools)
 
-            stopped = False
+            stopped = kept = False
             try:
-                # Basalt may refuse because the model was changed for one that can't read older
-                # media, or because it can't use tools. Without those it can still answer.
-                tries = [(True, tools)]
-                if llm_chats.has_earlier_media(messages):
-                    tries.append((False, tools))
-                if tools:
-                    tries.append((tries[-1][0], None))
-                for n, attempt in enumerate(tries, 1):
-                    try:
-                        text = ask(*attempt)
-                        break
-                    except basalt.RefusedError:
-                        if n == len(tries) or (tries[n][1] is None and tools and tools.called):
-                            raise
-            except JobCancelled:
-                text, stopped = reply.text.strip(), True
-                if not text:
-                    raise
-            reply.flush()
+                try:
+                    # Basalt may refuse because the model was changed for one that can't read older
+                    # media, or because it can't use tools. Without those it can still answer.
+                    tries = [(True, tools)]
+                    if llm_chats.has_earlier_media(messages):
+                        tries.append((False, tools))
+                    if tools:
+                        tries.append((tries[-1][0], None))
+                    for n, attempt in enumerate(tries, 1):
+                        try:
+                            text = ask(*attempt)
+                            break
+                        except basalt.RefusedError:
+                            if n == len(tries) or (tries[n][1] is None and tools and tools.called):
+                                raise
+                except JobCancelled:
+                    text, stopped = reply.text.strip(), True
+                    if not text:
+                        raise
+                reply.flush()
 
-            steps = {"steps": tools.steps} if tools and tools.steps else {}
-            answer = {"role": "assistant", "content": text, **steps,
-                      **({"stopped": True} if stopped else {})}
-            _save_llm_turn(job_id, [question, answer], system, settings,
-                           tools.allowed if tools else ())
+                steps = {"steps": tools.steps} if tools and tools.steps else {}
+                answer = {"role": "assistant", "content": text, **steps,
+                          **({"stopped": True} if stopped else {})}
+                kept = _save_llm_turn(job_id, [question, answer], system, settings,
+                                      tools.allowed if tools else ())
+            finally:
+                if tools and not kept:
+                    tools.discard()
 
             changes = []
             if memories is not None and question["content"] and not stopped:

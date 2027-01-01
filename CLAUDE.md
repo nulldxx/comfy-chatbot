@@ -782,6 +782,24 @@ See `ADR/llm-tool-sets.md`.
 - A limit on calls belongs to the set; `MAX_TOOL_ROUNDS` is for the whole answer.
 - `basalt_messages` tells every chat today's date, in the time zone `TZ`.
 
+### Python in LLM chats (`python_tools.py`, `packaging/sandbox/`)
+
+`run_python` runs the model's code in the `python-sandbox` container, once the user allows it. Off
+unless `PYTHON_SANDBOX_SOCKET` is set. See `ADR/llm-run-python.md`.
+
+- **The isolation is the service's settings in `docker-compose.yml`**: no network, read-only, no
+  capabilities for the code. Don't loosen them, give it a mount, or give the app the Docker socket.
+- The container **exits after every run** and Docker restarts it; that is the clean-up. Restarts in
+  `docker ps` are normal.
+- After changing anything there run `./test-docker/test-sandbox.sh` (about a minute). Here the
+  kernel has no memory cgroup, so one check runs only in CI.
+- The live compose file and the Portainer stack carry their own copy of the service.
+- What comes back is untrusted: `serve_reference` shows only media and makes the rest a download.
+- `named_files` (`llm_chats.py`) gives attachments the names that the code sees. Names must not
+  change as a chat grows.
+- Attached data files (`DATA_EXTS`, in `config.py` and `llm_chat.js`) reach the model as text.
+- Never log code, output or file names.
+
 ### Web search in LLM chats (`web_tools.py`)
 
 Gives the model `web_search` (SearXNG, `SEARXNG_URL`) and `read_page`, once the user allows it. See

@@ -341,10 +341,13 @@ def _reference_filename(url):
 
 
 def _attachment_filenames(doc):
-    """The files in the reference store that belong to an LLM chat."""
+    """The files in the reference store that belong to an LLM chat: those attached to it, and
+    those its Python runs made."""
+    messages = [m for m in (doc.get("messages") or []) if isinstance(m, dict)]
+    steps = [s for m in messages for s in (m.get("steps") or []) if isinstance(s, dict)]
     names = {_reference_filename(item.get("url"))
-             for msg in (doc.get("messages") or []) if isinstance(msg, dict)
-             for item in (msg.get("attachments") or []) if isinstance(item, dict)}
+             for items in [*(m.get("attachments") for m in messages), *(s.get("files") for s in steps)]
+             for item in (items or []) if isinstance(item, dict)}
     return names - {None}
 
 

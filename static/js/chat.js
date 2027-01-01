@@ -30,7 +30,7 @@ import { makeCommandHandler } from './commands.js';
 import { registry } from './commands/index.js';
 import { renderLlmReply } from './commands/llm.js';
 import {
-  attachFiles, isAnswering, isLlmChat, leaveLlmChat, sendLlmMessage, showSavedLlmChat, stopLlmTurn, syncLlmHeader,
+  ATTACHMENT_ACCEPT, attachFiles, isAnswering, isLlmChat, leaveLlmChat, sendLlmMessage, showSavedLlmChat, stopLlmTurn, syncLlmHeader,
 } from './llm_chat.js';
 import { initSidebar } from './sidebar.js';
 import { newTempSessionName, pollStorageReady } from './startup.js';
@@ -124,9 +124,9 @@ function updateHeaderStatus() {
   document.body.classList.toggle('llm-chat', llm);
   document.getElementById('header-status').textContent = llm ? `${srv}  ·  💬 LLM chat${privacy}`
     : `${srv}  ·  ${wf}${mode}${privacy}`;
-  document.getElementById('file-input').accept = llm ? 'image/*,video/*' : 'image/*,.json,.zip';
+  document.getElementById('file-input').accept = llm ? ATTACHMENT_ACCEPT : 'image/*,.json,.zip';
   document.getElementById('drop-overlay-msg').textContent = llm
-    ? 'Drop pictures or videos to show them to the LLM' : 'Drop image to add to session';
+    ? 'Drop pictures, videos or data files to show them to the LLM' : 'Drop image to add to session';
   inputEl.placeholder = llm ? 'Message the LLM…' : 'Describe the image you want to generate…';
   if (llm) syncLlmHeader();
   else sendBtn.textContent = 'Generate';

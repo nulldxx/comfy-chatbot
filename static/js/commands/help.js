@@ -9,7 +9,7 @@ const LLM_CHAT_GUIDE = `
   <strong>LLM chats</strong>
   <ul class="help-guide">
     <li>Everything you type goes to the model, which remembers the whole chat.</li>
-    <li>Drop, paste or 📎 pictures and videos to send them with your next message. They stay
+    <li>Drop, paste or 📎 pictures, videos and data files (such as CSV) to send them with your next message. They stay
       part of the chat. Not every model reads video, and none hears sound.</li>
     <li>Pick the model at the top. <em>Instructions</em> tell it how to behave throughout.</li>
     <li><em>Stop</em> ends an answer early and keeps what was written. You can also leave: the

@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir --only-binary=:all: -r /app/requirements.txt
 
 # Every run starts clean, and matplotlib takes seconds to list the fonts. runner.py copies this.
 RUN MPLCONFIGDIR=/opt/matplotlib python -c "import matplotlib.font_manager" \
+    && echo "savefig.bbox: tight" > /opt/matplotlib/matplotlibrc \
     && chmod -R a+rX /opt/matplotlib
 
 COPY supervisor.py runner.py /app/
