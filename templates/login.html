@@ -28,26 +28,31 @@
     padding: 1rem;
   }
 
-  /* Chamfered card: the outer element is the neon border, the inner the fill. */
+  /* The card's look is drawn by .card-bg, a sibling behind the form. Keep filter,
+     clip-path and backdrop-filter off the form's ancestors: iOS Safari can fail to
+     redraw text typed into inputs inside them. */
   .card {
     position: relative; z-index: 2;
     width: 100%;
     max-width: 380px;
-    padding: 1px;
-    background: var(--neon-rule);
-    clip-path: var(--chamfer);
   }
-  /* clip-path runs after filter, so the glow lives on a wrapper. */
-  .card-glow {
-    position: relative; z-index: 2;
-    width: 100%; max-width: 380px;
+  /* clip-path runs after filter, so the glow lives on the parent of the clipped layers. */
+  .card-bg {
+    position: absolute; inset: 0;
+    pointer-events: none;
     filter: drop-shadow(0 0 18px rgba(0,240,255,0.25)) drop-shadow(0 0 32px rgba(255,43,214,0.15));
   }
-  .card-inner {
-    background: rgba(26,28,33,0.92);
-    backdrop-filter: blur(8px);
+  /* Chamfered: ::before is the neon border, ::after the fill. */
+  .card-bg::before, .card-bg::after {
+    content: "";
+    position: absolute;
     clip-path: var(--chamfer);
-    padding: 2.5rem 2rem;
+  }
+  .card-bg::before { inset: 0; background: var(--neon-rule); }
+  .card-bg::after { inset: 1px; background: rgba(26,28,33,0.92); }
+  .card-inner {
+    position: relative;
+    padding: calc(2.5rem + 1px) calc(2rem + 1px);
   }
 
   .brand {
@@ -144,7 +149,7 @@
 </style>
 </head>
 <body>
-<div class="card-glow"><div class="card"><div class="card-inner">
+<div class="card"><div class="card-bg" aria-hidden="true"></div><div class="card-inner">
   <div class="brand">
     <img class="brand-icon" src="{{ url_for('static', filename='img/chat-app-180.png' if chat_app else 'img/apple-touch-icon.png') }}" alt="">
     <h1>{{ app_name }}</h1>
@@ -170,6 +175,6 @@
     <button type="submit">Sign In</button>
     {% if chat_app %}<p class="note">Stays signed in for 24 hours</p>{% endif %}
   </form>
-</div></div></div>
+</div></div>
 </body>
 </html>
