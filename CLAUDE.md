@@ -760,10 +760,22 @@ See `ADR/llm-chats.md`.
   libraries are in `static/js/vendor/`; don't edit them.
 - Sound isn't supported yet: `attachFiles` and `parse_attachments` refuse it.
 
-### Web search in LLM chats (🌐, `web_tools.py`)
+### Tool permissions in LLM chats (`tool_permissions.py`)
 
-A per-chat switch, off by default, that gives the model `web_search` (SearXNG, `SEARXNG_URL`) and
-`read_page`. See `ADR/llm-web-search.md`.
+Models are offered every tool, and the chat asks the user the first time one is used. See
+`ADR/llm-tool-permissions.md`.
+
+- A tool set has `definitions`, `run`, `ability` (what a yes is saved under) and
+  `permission(name, arguments)` (the card's text, or None if the call would fail anyway).
+  `GatedTools` wraps it. Never pass a set to `basalt.chat` without it.
+- A yes is saved in the chat document's `allowed`, a no lasts one answer. Only the server writes
+  `allowed`; never move it into `settings`, which pages send whole.
+- The card's text comes from the model: draw it with `textContent`.
+
+### Web search in LLM chats (`web_tools.py`)
+
+Gives the model `web_search` (SearXNG, `SEARXNG_URL`) and `read_page`, once the user allows it. See
+`ADR/llm-web-search.md`.
 
 - `basalt.chat(tools=…)` runs the calls and asks again. `tool_choice: "none"` isn't enough to end
   the rounds: the last result must also carry `LAST_ROUND_NOTE`, or qwen4 writes its call as text.

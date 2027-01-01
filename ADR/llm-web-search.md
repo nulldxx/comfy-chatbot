@@ -8,8 +8,9 @@ Qwen4 and Gemma 4, so the model can decide when to look something up.
 
 ## Decision
 
-- **A 🌐 switch per chat, off by default** (`settings.web`), as searches send words chosen by the
-  model, perhaps from a private chat, off the appliance. It is hidden without `SEARXNG_URL`.
+- **The chat asks before the web is first used**, as searches send words chosen by the model,
+  perhaps from a private chat, off the appliance (`ADR/llm-tool-permissions.md`; at first this was a
+  🌐 switch per chat). Without `SEARXNG_URL` the web isn't offered.
 - **Two tools**, `web_search` and `read_page` (`web_tools.py`), run by the app inside the turn's job.
   `basalt.chat(tools=…)` runs the calls, adds the results and asks again. Text written beside a call
   is dropped.

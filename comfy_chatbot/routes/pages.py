@@ -2,7 +2,7 @@
 
 from flask import Blueprint, jsonify, render_template
 
-from comfy_chatbot import config, web_tools
+from comfy_chatbot import config
 from comfy_chatbot.generation_service import get_last_sent_workflow
 from comfy_chatbot.routes.decorators import login_required
 
@@ -18,7 +18,6 @@ def index():
         default_server_os=config.COMFY_SERVER_OS,
         default_workflows={kind.key: kind.default for kind in config.WORKFLOW_KINDS.values()},
         build_version=config.BUILD_VERSION,
-        web_search=web_tools.available(),
     )
 
 
@@ -26,8 +25,7 @@ def index():
 @login_required
 def chat_app():
     """The LLM chats on their own, to install on a phone. See ADR/iphone-chat-app.md."""
-    return render_template("chat.html", default_server=config.COMFY_SERVER,
-                           web_search=web_tools.available())
+    return render_template("chat.html", default_server=config.COMFY_SERVER)
 
 
 @bp.route("/api/last-sent-workflow")

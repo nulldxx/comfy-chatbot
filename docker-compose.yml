@@ -60,8 +60,8 @@ services:
       - BASALT_DEFAULT_MODEL=qwen4-unbound
       # The same for LLM chats (the 💬 section of the sidebar).
       - BASALT_CHAT_MODEL=qwen4-unbound
-      # Web search in LLM chats (the 🌐 switch): the searxng service below. Leave blank to
-      # hide the switch.
+      # Web search in LLM chats , which a chat asks you to allow: the searxng service
+      # below. Leave blank to do without.
       - SEARXNG_URL=http://searxng:8080
       # An HTTP proxy, such as a VPN's, to read web pages through: http://host:port. Searches
       # need outgoing.proxies in SearXNG's settings.yml instead.

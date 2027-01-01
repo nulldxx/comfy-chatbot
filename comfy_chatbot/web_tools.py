@@ -49,6 +49,8 @@ DEFINITIONS = [
         "parameters": {"type": "object", "required": ["url"], "properties": {
             "url": {"type": "string", "description": "The page's full address"}}}}},
 ]
+# The argument each tool takes.
+_FIELDS = {"web_search": "query", "read_page": "url"}
 
 
 class WebError(Exception):
@@ -354,6 +356,7 @@ class WebTools:
     if it failed. ``messages`` are the chat's, as llm_chats stores them."""
 
     definitions = DEFINITIONS
+    ability = "web"
 
     def __init__(self, messages, cancel_event, on_progress):
         self.cancel_event, self.on_progress = cancel_event, on_progress
@@ -373,23 +376,40 @@ class WebTools:
         full = url if re.match(r"https?://", url, re.I) else f"https://{url}"
         self._known.setdefault(_key(url), full)
 
+    @staticmethod
+    def _value(name, arguments):
+        """The one argument of a call, or None if there is no such tool or it isn't usable."""
+        try:
+            value = json.loads(arguments)[_FIELDS[name]]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return value.strip() or None if isinstance(value, str) else None
+
+    def permission(self, name, arguments):
+        """What to show the user before the first call in a chat (tool_permissions.GatedTools),
+        or None if run() would refuse the call anyway."""
+        value = self._value(name, arguments)
+        if name == "read_page" and value is not None:
+            value = self._known.get(_key(value))
+        if value is None:
+            return None
+        return {"title": "🌐 Search the web?" if name == "web_search" else "🌐 Read a web page?",
+                "detail": value,
+                "note": "This allows searching and reading pages. Searches go to public search "
+                        "engines, and sites that are read see where the request comes from."}
+
     def run(self, name, arguments):
         """The result of a call, as text for the model. ``arguments`` is JSON from the model."""
         if self.cancel_event.is_set():
             raise JobCancelled()
-        tool, field = {"web_search": (self._search, "query"),
-                       "read_page": (self._read, "url")}.get(name, (None, None))
-        if tool is None:
+        if name not in _FIELDS:
             return f"Error: there is no tool called {name}"
-        try:
-            value = json.loads(arguments)[field]
-        except (ValueError, KeyError, TypeError):
-            value = None
-        if not isinstance(value, str) or not value.strip():
-            return f"Error: {name} needs a {field}"
+        value = self._value(name, arguments)
+        if value is None:
+            return f"Error: {name} needs a {_FIELDS[name]}"
         if len(self.steps) >= MAX_CALLS:
             return "Error: no more searches or pages are allowed for this question"
-        return tool(value.strip())
+        return self._search(value) if name == "web_search" else self._read(value)
 
     def _search(self, query):
         self.on_progress(f"Searching for “{query}”…")

@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, gpu_engine, grok, llm_chats, memory_store, web_tools
+from comfy_chatbot import basalt, config, gpu_engine, grok, llm_chats, memory_store, tool_permissions, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -37,6 +37,7 @@ log = logging.getLogger("comfy_chatbot.app")
 #   recording_name:  chat file a sequence-run/batch-run appends images to, or an LLM chat's
 #                    turn its question and answer
 #   question:        the question of an LLM chat's turn
+#   permission:      the open question to the user about a tool, in an LLM chat's turn
 #   prompt:          user prompt (empty string for upscale/sequence)
 #   summary:         short human label for /jobs cards
 #   server:          ComfyUI server address (None for sequence jobs)
@@ -508,13 +509,14 @@ def drop_llm_turn(name):
             job["cancel"].set()
 
 
-def _save_llm_turn(job_id, messages, system, settings):
+def _save_llm_turn(job_id, messages, system, settings, allowed):
     """Save to whatever the chat is called by now. Under jobs_lock, like
     append_image_to_recording, so that a rename or a deletion can't come in between."""
     with jobs_lock:
         name = jobs[job_id]["recording_name"]
         if name:
-            llm_chats.append_turn(name, messages, system=system, settings=settings)
+            llm_chats.append_turn(name, messages, system=system, settings=settings,
+                                  allowed=allowed)
 
 
 def _name_llm_chat(job_id, title):
@@ -534,6 +536,47 @@ def _name_llm_chat(job_id, title):
             break
     with jobs_lock:
         return jobs[job_id]["recording_name"]
+
+
+def _ask_permission(job_id, emit, ability, card):
+    """Have the user decide whether the model may use ``ability`` in the chat of this turn.
+    True is saved with the chat. None means nobody answered in time."""
+    asked = {"id": str(uuid.uuid4()), "answered": threading.Event(), "allow": None}
+    with jobs_lock:
+        job = jobs[job_id]
+        job["permission"] = asked
+    job["channel"].send(json.dumps({"type": "permission", "id": asked["id"],
+                                    "ability": ability, **card}))
+    emit("Waiting for your permission…")
+    deadline = time.monotonic() + config.TOOL_PERMISSION_TIMEOUT
+    try:
+        while not asked["answered"].wait(0.2) and time.monotonic() < deadline:
+            if job["cancel"].is_set():
+                raise JobCancelled()
+    finally:
+        with jobs_lock:
+            job["permission"] = None
+            if asked["allow"] and job["recording_name"]:
+                try:
+                    llm_chats.allow(job["recording_name"], ability)
+                except (ApiError, OSError) as e:    # it is saved with the answer as well
+                    log.warning("Could not save a tool permission yet: %s", type(e).__name__)
+        job["channel"].send(json.dumps({"type": "permission_closed", "id": asked["id"],
+                                        "allowed": bool(asked["allow"])}))
+    emit("Asking…")
+    return asked["allow"]
+
+
+def answer_permission(job_id, request_id, allow):
+    """The user's answer to _ask_permission. The first one counts."""
+    with jobs_lock:
+        if job_id not in jobs:
+            raise ApiError("Job not found", 404)
+        asked = jobs[job_id].get("permission")
+        if not asked or asked["id"] != request_id or asked["answered"].is_set():
+            raise ApiError("This is no longer waiting for an answer", 409)
+        asked["allow"] = allow
+        asked["answered"].set()
 
 
 def _known_memories(settings):
@@ -581,27 +624,35 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
             if not model:
                 raise basalt.BasaltError(f"Basalt on {host} has no usable models")
 
-            web = (web_tools.WebTools(messages, cancel_event, emit)
-                   if settings["web"] and web_tools.available() else None)
+            web = web_tools.WebTools(messages, cancel_event, emit) if web_tools.available() else None
+            tools = web and tool_permissions.GatedTools(
+                web, allowed, partial(_ask_permission, job_id, emit))
 
             memories = _known_memories(settings)
 
-            def ask(earlier_media):
+            def ask(earlier_media, tools):
                 return basalt.chat(
                     host, model,
-                    llm_chats.basalt_messages(system, messages, earlier_media, web=bool(web),
+                    llm_chats.basalt_messages(system, messages, earlier_media, web=bool(tools),
                                               memories=memories or ()),
-                    cancel_event, emit, reply.add, reply.reset, tools=web)
+                    cancel_event, emit, reply.add, reply.reset, tools=tools)
 
             stopped = False
             try:
-                try:
-                    text = ask(True)
-                except basalt.RefusedError:
-                    # Perhaps the model was changed for one that can't read older media.
-                    if not llm_chats.has_earlier_media(messages):
-                        raise
-                    text = ask(False)
+                # Basalt may refuse because the model was changed for one that can't read older
+                # media, or because it can't use tools. Without those it can still answer.
+                tries = [(True, tools)]
+                if llm_chats.has_earlier_media(messages):
+                    tries.append((False, tools))
+                if tools:
+                    tries.append((tries[-1][0], None))
+                for n, attempt in enumerate(tries, 1):
+                    try:
+                        text = ask(*attempt)
+                        break
+                    except basalt.RefusedError:
+                        if n == len(tries) or (tries[n][1] is None and tools and tools.called):
+                            raise
             except JobCancelled:
                 text, stopped = reply.text.strip(), True
                 if not text:
@@ -611,7 +662,8 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
             steps = {"web": web.steps} if web and web.steps else {}
             answer = {"role": "assistant", "content": text, **steps,
                       **({"stopped": True} if stopped else {})}
-            _save_llm_turn(job_id, [question, answer], system, settings)
+            _save_llm_turn(job_id, [question, answer], system, settings,
+                           tools.allowed if tools else ())
 
             changes = []
             if memories is not None and question["content"] and not stopped:
@@ -637,6 +689,7 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
         if saved:
             llm_chats.update_settings(name, system=system, settings=settings)
         messages = [*(saved["messages"] if saved else []), question]
+        allowed = saved.get("allowed", []) if saved else []
         return start_background_job(
             turn, kind="text", summary=_build_summary(None, question["content"], "text"),
             recording_name=name, question=question,

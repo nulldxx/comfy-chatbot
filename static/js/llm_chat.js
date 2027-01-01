@@ -16,7 +16,6 @@ const REJOIN_TRIES = 30;
 
 const trayEl = document.getElementById('attach-tray');
 const modelEl = document.getElementById('llm-model');
-const webBtn = document.getElementById('llm-web');
 const memoryBtn = document.getElementById('llm-memory');
 const memoryPanel = document.getElementById('llm-memory-panel');
 const memorySwitch = document.getElementById('llm-memory-on');
@@ -58,7 +57,7 @@ export function leaveLlmChat() {
 export function showSavedLlmChat(data) {
   const settings = data.settings || {};
   state.llmChat = {
-    system: data.system || '', model: settings.model || null, web: !!settings.web, memory: !!settings.memory,
+    system: data.system || '', model: settings.model || null, memory: !!settings.memory,
   };
   state.currentServer = settings.server || null;
   state.recordingName = data.recordingName;
@@ -89,7 +88,6 @@ function settingsPayload() {
   return {
     system: state.llmChat.system,
     model: state.llmChat.model,
-    web: !!state.llmChat.web,
     memory: !!state.llmChat.memory,
     ...(server ? { server: server.address, server_os: server.os, server_name: server.name } : {}),
   };
@@ -123,8 +121,6 @@ function drawModels(models) {
 // Called whenever the header is redrawn, which includes a change of server.
 export function syncLlmHeader() {
   instructionsBtn.classList.toggle('active', !!state.llmChat.system);
-  webBtn.classList.toggle('active', !!state.llmChat.web);
-  webBtn.setAttribute('aria-pressed', !!state.llmChat.web);
   memoryBtn.classList.toggle('active', !!state.llmChat.memory);
   memorySwitch.checked = !!state.llmChat.memory;
   sendBtn.textContent = turn ? 'Stop' : 'Send';
@@ -154,11 +150,6 @@ function toggleInstructions(open = instructionsPanel.hidden) {
 
 modelEl.addEventListener('change', () => {
   state.llmChat.model = modelEl.value || null;
-  saveLlmSettings();
-});
-webBtn.addEventListener('click', () => {
-  state.llmChat.web = !state.llmChat.web;
-  syncLlmHeader();
   saveLlmSettings();
 });
 memoryBtn.addEventListener('click', () => {
@@ -339,8 +330,52 @@ function webSteps(steps) {
   return details;
 }
 
+function closePermission(reply) {
+  if (reply.card) reply.card.remove();
+  reply.card = null;
+}
+
+// The model wants to use something this chat hasn't allowed yet: `asked` is the job's
+// "permission" event. The text is the model's, so it is never drawn as HTML.
+function askPermission(reply, jobId, asked) {
+  closePermission(reply);
+  const card = reply.card = document.createElement('div');
+  card.className = 'llm-permission';
+  const line = (className, text) => {
+    const el = document.createElement('div');
+    el.className = className;
+    el.textContent = text;
+    return el;
+  };
+  const failed = line('llm-permission-error', '');
+  const buttons = document.createElement('div');
+  buttons.className = 'llm-permission-buttons';
+  const all = [[true, 'Allow in this chat'], [false, 'Don\'t allow']].map(([allow, label]) => {
+    const button = document.createElement('button');
+    button.className = 'sel-btn';
+    button.textContent = label;
+    button.addEventListener('click', () => {
+      all.forEach(b => { b.disabled = true; });
+      failed.textContent = '';
+      api(`/api/tool-permission/${encodeURIComponent(jobId)}`, { json: { id: asked.id, allow } })
+        .then(() => card.remove(), err => {
+          if (err.status === 409 || err.status === 404) { card.remove(); return; }
+          all.forEach(b => { b.disabled = false; });
+          failed.textContent = `Could not answer: ${err.message}`;
+        });
+    });
+    return button;
+  });
+  buttons.append(...all);
+  card.append(line('llm-permission-title', asked.title), line('llm-permission-detail', asked.detail),
+    line('llm-permission-note', asked.note), buttons, failed);
+  reply.bubble.appendChild(card);
+}
+
 // `stopped` and `web` are the saved answer's, or the "done" event's. Only the event has `memory`.
-function finishReply({ bubble, status, body }, text, { stopped, web, memory }) {
+function finishReply(reply, text, { stopped, web, memory }) {
+  const { bubble, status, body } = reply;
+  closePermission(reply);
   status.remove();
   renderMarkdown(body, text);
   addCodeCopyButtons(body);
@@ -420,6 +455,7 @@ export function stopLlmTurn() {
   if (!turn || turn.stopped) return;
   turn.stopped = true;
   turn.reply.status.textContent = 'Stopping…';
+  closePermission(turn.reply);
   if (turn.jobId) cancelJob(turn.jobId);
 }
 
@@ -430,6 +466,7 @@ function watch(t, jobId) {
   t.jobId = jobId;
   t.text = '';
   const { status, body } = t.reply;
+  closePermission(t.reply);
   let drawing = false;
   const draw = () => {
     if (drawing) return;
@@ -442,6 +479,8 @@ function watch(t, jobId) {
   t.stream = streamJob(jobId, {
     progress: msg => { if (!t.stopped) status.textContent = msg.message; },
     delta: msg => { t.text += msg.text; draw(); },
+    permission: msg => { if (!t.stopped) following(() => askPermission(t.reply, jobId, msg)); },
+    permission_closed: () => closePermission(t.reply),
     reset: () => { t.text = ''; draw(); },
     done: msg => {
       if (t !== turn) return;

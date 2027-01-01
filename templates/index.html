@@ -44,7 +44,6 @@
   </div>
   <div id="llm-controls">
     <select id="llm-model" title="The model that answers in this chat" aria-label="Model"></select>
-    <button id="llm-web" class="sel-btn" title="Let the model search the web in this chat. Its searches go to public search engines, and pages it reads see your address." aria-label="Web search" aria-pressed="false"{% if not web_search %} hidden{% endif %}>🌐</button>
     <button id="llm-memory" class="sel-btn" title="Memory: what the model remembers about you, and whether this chat uses it" aria-label="Memory">🧠</button>
     <button id="llm-instructions" class="sel-btn" title="What the model should know or how it should behave throughout this chat">Instructions</button>
   </div>

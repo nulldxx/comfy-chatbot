@@ -303,7 +303,7 @@ export function applySnapshot(target, snapshot) {
 }
 
 // The settings of a new LLM chat. A saved one without `memory` is from before it existed: off.
-export const newLlmChat = () => ({ system: '', model: null, web: false, memory: true });
+export const newLlmChat = () => ({ system: '', model: null, memory: true });
 
 export const state = {
   // Every user setting; see SETTINGS above.

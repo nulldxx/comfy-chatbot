@@ -328,7 +328,7 @@ describe('in an LLM chat', () => {
   afterEach(() => { handler.newChat(); });
 
   test('newChat sets the kind, and forgets a question left open in an image chat', () => {
-    expect([state.chatKind, state.llmChat]).toEqual(['llm', { system: '', model: null, web: false, memory: true }]);
+    expect([state.chatKind, state.llmChat]).toEqual(['llm', { system: '', model: null, memory: true }]);
     state.pendingConfirm = () => {};
     handler.newChat();
     expect([state.chatKind, state.llmChat, state.pendingConfirm]).toEqual(['image', null, null]);

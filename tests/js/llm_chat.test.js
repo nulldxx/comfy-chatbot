@@ -49,7 +49,7 @@ async function ask(text) {
 
 test('a turn sends the question and settings, then takes the chat\'s new name', async () => {
   await ask('# hello');
-  expect(sent('/temp-1/turn')).toEqual([{ text: '# hello', attachments: [], system: 'S', model: 'g', web: false, memory: false }]);
+  expect(sent('/temp-1/turn')).toEqual([{ text: '# hello', attachments: [], system: 'S', model: 'g', memory: false }]);
   expect(sendBtn.textContent).toBe('Stop');
   streams[0].say({ type: 'delta', text: 'Hi' });
   streams[0].say({ type: 'done', text: 'Hi Ann', stopped: false, name: 'greeting' });
@@ -95,7 +95,7 @@ test('opening a chat shows its messages and rejoins an answer', () => {
     messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }],
     active_turn: { job_id: 'j9', question: { role: 'user', content: 'c' } },
   });
-  expect(state.llmChat).toEqual({ system: 'P', model: null, web: false, memory: false });
+  expect(state.llmChat).toEqual({ system: 'P', model: null, memory: false });
   expect(state.currentServer.address).toBe('b:1');
   expect(bubbles()).toHaveLength(4);
   expect(streams[0].url).toBe('/api/progress/j9');
@@ -134,7 +134,7 @@ test('the settings are saved when the server changes, but not when the picker is
   chat.syncLlmHeader();
   await settle();
   expect(sent('/api/llm-chats/temp-1')).toEqual([
-    { system: 'S', model: 'g', web: false, memory: false, server: 'b:1', server_os: 'unix', server_name: 'B' }]);
+    { system: 'S', model: 'g', memory: false, server: 'b:1', server_os: 'unix', server_name: 'B' }]);
 });
 
 test('coming back to the page watches the answer afresh, without doubling its text', async () => {
@@ -197,12 +197,54 @@ test('a file can be changed before it is uploaded', async () => {
   expect(append).toHaveBeenCalledWith('file', { name: 'a.jpg' });
 });
 
-test('the web switch is saved and sent, and what was looked up is shown', async () => {
-  chat.syncLlmHeader();
-  globalThis.document.getElementById('llm-web').listeners.click[0]();
-  expect(sent('/api/llm-chats/temp-1')).toEqual([{ system: 'S', model: 'g', web: true, memory: false }]);
+describe('a tool that needs permission', () => {
+  const asked = { type: 'permission', id: 'p1', ability: 'web', title: 'Search?', detail: '<b>cats</b>', note: 'N' };
+  const card = () => bubbles()[1].children.find(c => c.className === 'llm-permission');
+  const buttons = () => card().children.find(c => c.className === 'llm-permission-buttons').children;
+
+  test('is asked about, answered, and asked about again on a replay', async () => {
+    await ask('cats?');
+    streams[0].say(asked);
+    expect(card().children[1].textContent).toBe('<b>cats</b>');
+    buttons()[0].listeners.click[0]();
+    expect(buttons()[1].disabled).toBe(true);
+    await settle();
+    expect(sent('/api/tool-permission/j1')).toEqual([{ id: 'p1', allow: true }]);
+    expect(card()).toBeUndefined();
+
+    streams[0].say(asked);
+    chat.resumeLlmTurn();
+    expect(card()).toBeUndefined();
+    streams[1].say(asked);
+    expect(card()).toBeDefined();
+    streams[1].say({ type: 'permission_closed', id: 'p1', allowed: false });
+    expect(card()).toBeUndefined();
+  });
+
+  test('can be answered again if that failed, but not once it is closed', async () => {
+    await ask('cats?');
+    streams[0].say(asked);
+    const answers = [reply({ error: 'broke' }, 500), reply({ error: 'late' }, 409)];
+    globalThis.fetch = jest.fn(async () => answers.shift());
+    buttons()[1].listeners.click[0]();
+    await settle();
+    expect(buttons()[1].disabled).toBe(false);
+    expect(card().children.at(-1).textContent).toContain('broke');
+    buttons()[1].listeners.click[0]();
+    await settle();
+    expect(card()).toBeUndefined();
+  });
+
+  test('goes when the answer is stopped', async () => {
+    await ask('cats?');
+    streams[0].say(asked);
+    chat.stopLlmTurn();
+    expect(card()).toBeUndefined();
+  });
+});
+
+test('what was looked up is shown', async () => {
   await ask('news?');
-  expect(sent('/temp-1/turn')[0].web).toBe(true);
   const web = [
     { kind: 'search', query: 'news', results: ['https://a.com'] },
     { kind: 'page', url: 'https://a.com', title: '<b>A</b>' },
@@ -218,10 +260,9 @@ test('the web switch is saved and sent, and what was looked up is shown', async 
 
   chat.leaveLlmChat();
   chat.showSavedLlmChat({
-    recordingName: 'saved', settings: { web: true },
+    recordingName: 'saved', settings: {},
     messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b', web }],
   });
-  expect(state.llmChat.web).toBe(true);
   expect(steps()).toBeDefined();
 });
 
@@ -231,7 +272,7 @@ test('the memory switch is saved and sent, and what was remembered is shown', as
   expect(memorySwitch.checked).toBe(false);
   memorySwitch.checked = true;
   memorySwitch.listeners.change[0]();
-  expect(sent('/api/llm-chats/temp-1')).toEqual([{ system: 'S', model: 'g', web: false, memory: true }]);
+  expect(sent('/api/llm-chats/temp-1')).toEqual([{ system: 'S', model: 'g', memory: true }]);
   await ask('I have a dog');
   expect(sent('/temp-1/turn')[0].memory).toBe(true);
   streams[0].say({ type: 'done', text: 'Hi', stopped: false, memory: [{ op: 'add', id: 'm1', text: 'Has a dog' }] });

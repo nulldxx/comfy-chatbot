@@ -295,12 +295,15 @@ BASALT_PORT = int(os.environ.get('BASALT_PORT', '8080'))
 BASALT_DEFAULT_MODEL = os.environ.get('BASALT_DEFAULT_MODEL', 'gemma4')
 # The same, for LLM chats. If the server doesn't have it they use the one above.
 BASALT_CHAT_MODEL = os.environ.get('BASALT_CHAT_MODEL', 'qwen4-unbound')
-# SearXNG, which searches the web for LLM chats that have it switched on. Empty hides the
-# switch. See web_tools.py.
+# SearXNG, which searches the web for LLM chats, once the user allows it in a chat. Empty
+# means the models aren't offered the web. See web_tools.py.
 SEARXNG_URL = os.environ.get('SEARXNG_URL', '').rstrip('/')
 # An HTTP proxy, such as a VPN's, that the pages LLM chats read are fetched through:
 # http://host:port. Empty fetches them directly. SearXNG has its own setting for searches.
 WEB_PROXY = os.environ.get('WEB_PROXY', '').strip()
+# How long a question to the user about a tool stays open before it counts as a no. The wait
+# keeps ComfyUI off the GPU and the idle lock from running.
+TOOL_PERMISSION_TIMEOUT = 300
 # How long a job waits for an engine to answer after asking for it. Neither includes
 # loading a model.
 BASALT_START_TIMEOUT = float(os.environ.get('BASALT_START_TIMEOUT', '180'))

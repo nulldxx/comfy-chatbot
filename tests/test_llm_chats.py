@@ -109,7 +109,7 @@ class TurnTests(_Fixture):
                                            {"role": "assistant", "content": "Hello Ann"}])
         self.assertEqual((doc["kind"], doc["system"], doc["recordingName"]),
                          ("llm", "Be a pirate", "greeting-ann"))
-        self.assertEqual(doc["settings"], {"model": None, "web": False, "memory": False, "server": {
+        self.assertEqual(doc["settings"], {"model": None, "memory": False, "server": {
             "name": "Box", "address": "box:1", "os": None}})
         self.assertEqual(self.asked[0][0], "qwen4-unbound")
 
@@ -280,47 +280,131 @@ class WebTests(_Fixture):
         on_delta("Found")
         return "Found"
 
-    def test_off_unless_switched_on_and_set_up(self):
-        self.ask(text="one")
-        self.assertIsNone(self.tools)
+    def reply_to_card(self, job, allow):
+        """Wait for the turn to ask, and answer. Returns the event."""
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            card = next((e for e in self.events(job) if e["type"] == "permission"), None)
+            if card:
+                break
+            time.sleep(0.005)
+        if allow is not None:
+            self.assertEqual(self.answer_card(job, card["id"], allow).status_code, 200)
+        return card
+
+    def events(self, job):
+        return [json.loads(e) for e in job["channel"].snapshot()]
+
+    def answer_card(self, job, request_id, allow):
+        job_id = next(key for key, value in gs.jobs.items() if value is job)
+        return self.client.post(f"/api/tool-permission/{job_id}", json={"id": request_id, "allow": allow})
+
+    def chat_file(self, name="old", **fields):
+        folder = self.dir / "sessions"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{name}.json").write_text(json.dumps({
+            "kind": "llm", "recordingName": name, "system": "", "settings": {}, "messages": [], **fields}))
+
+    def test_not_offered_without_a_search_service(self):
         with patch.object(config, "SEARXNG_URL", ""):
-            self.ask(text="two", web=True)
+            self.ask(text="two")
         self.assertIsNone(self.tools)
-        self.assertEqual([m[0]["role"] for _, m in self.asked], ["user", "user"])
-        resp = self.client.post(f"/api/llm-chats/{NAME}/turn", json={"text": "x", "web": "yes"})
-        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(self.asked[0][1][0]["role"], "user")
 
-    def test_what_was_looked_up_is_saved_but_not_sent_again(self):
+    def test_a_yes_is_saved_with_a_new_chat_and_not_asked_again(self):
         self.answer = self.looks_up
-        job = self.ask(text="cats?", web=True, system="S")
-        done = self.finish(job)
-        self.assertEqual(done["web"], [self.STEP])
-        self.assertIn("Searching for “cats”…",
-                      [json.loads(e).get("message") for e in job["channel"].snapshot()])
+        job = self.ask(text="cats?", system="S", wait=False)
+        card = self.reply_to_card(job, True)
+        self.assertEqual((card["ability"], card["detail"]), ("web", "cats"))
+        self.assertEqual(self.finish(job)["web"], [self.STEP])
+        self.assertIn({"type": "permission_closed", "id": card["id"], "allowed": True}, self.events(job))
+        self.assertIn("Searching for “cats”…", [e.get("message") for e in self.events(job)])
+        self.assertEqual(self.answer_card(job, card["id"], True).status_code, 409)
         doc = self.doc("greeting-ann")
-        self.assertTrue(doc["settings"]["web"])
+        self.assertEqual(doc["allowed"], ["web"])
         self.assertEqual(doc["messages"][1], {"role": "assistant", "content": "Found", "web": [self.STEP]})
-        system = self.asked[0][1][0]["content"]
-        self.assertTrue(system.startswith("S\n\nToday is "))
+        self.assertTrue(self.asked[0][1][0]["content"].startswith("S\n\nToday is "))
 
-        self.ask("greeting-ann", text="more", web=True)
+        again = self.ask("greeting-ann", text="more")
+        self.assertNotIn("permission", [e["type"] for e in self.events(again)])
         self.assertEqual(self.asked[1][1][2], {"role": "assistant", "content": "Found"})
-        self.assertIn("a.com", self.tools._known)       # but its pages can be opened again
+        self.assertIn("a.com", self.tools.tools._known)     # its pages can be opened again
+
+    def test_a_yes_is_saved_at_once_in_an_existing_chat(self):
+        self.chat_file()
+        def answer(messages, cancel, on_delta):
+            self.looks_up(messages, cancel, on_delta)
+            raise basalt.BasaltError("broke")
+        self.answer = answer
+        job = self.ask("old", text="cats?", wait=False)
+        self.reply_to_card(job, True)
+        self.assertEqual(self.finish(job)["type"], "error")
+        self.assertEqual((self.doc("old")["allowed"], self.doc("old")["messages"]), (["web"], []))
+
+    def test_a_no_is_for_this_answer_only(self):
+        self.answer = self.looks_up
+        for name in (NAME, "greeting-ann"):
+            job = self.ask(name, text="cats?", wait=False)
+            self.reply_to_card(job, False)
+            done = self.finish(job)
+            self.assertEqual((done["text"], "web" in done), ("Found", False))
+            self.assertNotIn("allowed", self.doc("greeting-ann"))
+
+    def test_no_reply_counts_as_no(self):
+        self.answer = self.looks_up
+        with patch.object(config, "TOOL_PERMISSION_TIMEOUT", 0):
+            job = self.ask(text="cats?")
+        self.assertEqual(self.finish(job)["text"], "Found")
+        self.assertIn(False, [e.get("allowed") for e in self.events(job)])
+        self.assertNotIn("allowed", self.doc("greeting-ann"))
+
+    def test_stop_while_asking(self):
+        self.answer = self.looks_up
+        job = self.ask(text="cats?", wait=False)
+        card = self.reply_to_card(job, None)
+        job["cancel"].set()
+        self.assertEqual(self.finish(job)["type"], "cancelled")
+        self.assertEqual(self.answer_card(job, card["id"], True).status_code, 409)
+
+    def test_bad_answers(self):
+        self.assertEqual(self.client.post("/api/tool-permission/x", json={"id": "1", "allow": "yes"}).status_code, 400)
+        self.assertEqual(self.client.post("/api/tool-permission/x", json={"id": "1", "allow": True}).status_code, 404)
+
+    def test_a_chat_that_had_the_switch_on_stays_allowed(self):
+        self.chat_file(settings={"web": True})
+        self.chat_file("off", settings={"web": False})
+        for name in ("old", "off"):
+            self.assertEqual(self.client.patch(f"/api/llm-chats/{name}", json={"web": True}).status_code, 200)
+            self.assertNotIn("web", self.doc(name)["settings"])
+        self.assertEqual(self.doc("old")["allowed"], ["web"])
+        self.assertNotIn("allowed", self.doc("off"))    # a page can't allow it by itself
 
     def test_stopped_after_looking_something_up(self):
         def answer(messages, cancel, on_delta):
             self.looks_up(messages, cancel, on_delta)
             raise gs.JobCancelled()
         self.answer = answer
-        self.assertEqual(self.finish(self.ask(text="cats?", web=True))["web"], [self.STEP])
-        self.assertEqual(self.doc("cats")["messages"][1],
+        self.chat_file(allowed=["web"])
+        self.assertEqual(self.finish(self.ask("old", text="cats?"))["web"], [self.STEP])
+        self.assertEqual(self.doc("old")["messages"][1],
                          {"role": "assistant", "content": "Found", "web": [self.STEP], "stopped": True})
 
-    def test_the_switch_is_hidden_without_a_search_service(self):
-        for page in ("/", "/chat"):
-            self.assertNotIn(" hidden>🌐", self.client.get(page).get_data(as_text=True))
-            with patch.object(config, "SEARXNG_URL", ""):
-                self.assertIn(" hidden>🌐", self.client.get(page).get_data(as_text=True))
+    def test_a_model_that_refuses_tools_answers_without(self):
+        def answer(_messages, _cancel, _on_delta):
+            if self.tools:
+                raise basalt.RefusedError("no tools")
+            return "Plain"
+        self.answer = answer
+        self.assertEqual(self.finish(self.ask(text="hi"))["text"], "Plain")
+        self.assertEqual([m[0]["role"] for _, m in self.asked], ["system", "user"])
+
+        def after_a_call(messages, cancel, on_delta):
+            self.looks_up(messages, cancel, on_delta)
+            raise basalt.RefusedError("other")
+        self.answer, self.asked = after_a_call, []
+        self.chat_file(allowed=["web"])
+        self.assertEqual(self.finish(self.ask("old", text="hi"))["type"], "error")
+        self.assertEqual(len(self.asked), 1)
 
 
 class MemoryTests(_Fixture):

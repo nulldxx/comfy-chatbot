@@ -401,13 +401,10 @@ def parse_llm_chat_settings(data):
         ("name", "server_name"), ("address", "server"), ("os", "server_os"))}
     if any(value is not None and not isinstance(value, str) for value in server.values()):
         raise ApiError("server must be text")
-    web = data.get("web", False)
-    if not isinstance(web, bool):
-        raise ApiError("web must be true or false")
     memory = data.get("memory", False)
     if not isinstance(memory, bool):
         raise ApiError("memory must be true or false")
-    return system.strip(), {"web": web, "memory": memory, "model": parse_llm_model(data.get("model")),
+    return system.strip(), {"memory": memory, "model": parse_llm_model(data.get("model")),
                             "server": server if server["address"] else None}
 
 

@@ -22,6 +22,9 @@ def api_llm_chat_turn(name):
     ``stopped`` and, if the model used the web, ``web`` (WebTools.steps),
     and ``memory``, the changes made to what is remembered (memory_store.apply). The other
     fields are as for PATCH, and apply to a new chat.
+
+    A "permission" event ({id, ability, title, detail, note}) means the model waits for the
+    user to allow a tool; "permission_closed" ({id, allowed}) that it no longer does.
     """
     name = parsers.parse_chat_name(name)
     data = parsers.json_object(request)
@@ -45,10 +48,23 @@ def api_llm_chat_turn(name):
 @login_required
 @requires_output_storage
 def api_llm_chat_settings(name):
-    """Save a chat's ``system`` prompt, ``model`` (null = the default), server, ``web``
-    (whether the model may search the web) and ``memory`` (whether the chat uses and adds to
-    what is remembered about the user). Both are false if absent."""
+    """Save a chat's ``system`` prompt, ``model`` (null = the default), server and
+    ``memory`` (whether the chat uses and adds to what is remembered about the user; false if
+    absent)."""
     name = parsers.parse_chat_name(name)
     system, settings = parsers.parse_llm_chat_settings(parsers.json_object(request))
     llm_chats.update_settings(name, system=system, settings=settings)
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/tool-permission/<job_id>", methods=["POST"])
+@login_required
+def api_tool_permission(job_id):
+    """Answer a turn's "permission" event: its ``id``, and ``allow``. A yes lasts for the life
+    of the chat, a no for this answer. 409 if it is no longer waiting for one."""
+    data = parsers.json_object(request)
+    request_id, allow = data.get("id"), data.get("allow")
+    if not isinstance(request_id, str) or not isinstance(allow, bool):
+        raise ApiError("An id, and allow as true or false, are required")
+    generation_service.answer_permission(job_id, request_id, allow)
     return jsonify({"ok": True})

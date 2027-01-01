@@ -70,6 +70,7 @@ ROUTES = [
     ("/api/llm-chats/<name>", "PATCH"),
     ("/api/llm-chats/<name>/turn", "POST"),
     ("/api/llm-models", "GET"),
+    ("/api/tool-permission/<job_id>", "POST"),
     ("/api/logoff", "POST"),
     ("/api/loras", "GET"),
     ("/api/macros", "GET"),
