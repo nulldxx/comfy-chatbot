@@ -335,7 +335,7 @@ export function enumInfo(roots, node) {
 
 // The node as it reads once copied: disabled nodes dropped, each enum replaced by
 // its picked value, ids gone. Null if nothing is left (disabled, a broken link or
-// a loop).
+// a loop). prompt_store.readable is the same on the server: change them together.
 export function resolveNode(roots, node) {
   let budget = RESOLVE_BUDGET;
   const active = new Set();   // enums being expanded, to stop loops

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from comfy_chatbot import basalt, config, gpu_engine, image_store, llm_chats, llm_tools, memory_store, persistence, python_tools, web_tools
+from comfy_chatbot import basalt, config, gpu_engine, image_store, llm_chats, llm_tools, memory_store, persistence, prompt_store, python_tools, web_tools
 from comfy_chatbot import generation_service as gs
 from comfy_chatbot.app import app
 from comfy_chatbot.llm_tools import ToolSets
@@ -34,6 +34,7 @@ class _Fixture(unittest.TestCase):
         self.asked, self.checks = [], []
         for p in (patch.object(persistence, "IMAGES_DIR", self.dir),
                   patch.object(config, "MEMORIES_FILE", self.dir / ".memories.json"),
+                  patch.object(prompt_store, "PROMPTS_FILE", self.dir / ".prompts.xml"),
                   patch.object(image_store, "REFERENCES_DIR", self.refs),
                   patch.object(llm_chats, "_date", return_value=TODAY),
                   patch.object(gpu_engine, "llm_session", return_value=nullcontext()),
@@ -621,6 +622,34 @@ class WebTests(_Fixture):
                 self.assertEqual(self.offered(), {calls[first][0]})
                 self.assertIn("This chat can't", self.asked[1][1][0]["content"])
                 self.assertIn("new chat", self.tools.instructions[-1])
+
+    def test_the_prompt_library_shuts_out_the_web_but_not_earlier_chats(self):
+        self.chat_file("heating", messages=[{"role": "user", "content": "Which boiler?"},
+                                            {"role": "assistant", "content": "The Vaillant."}])
+        prompt_store.PROMPTS_FILE.write_text(
+            '<prompts><prompt name="Cottage"><place>A valley</place></prompt></prompts>')
+
+        def answer(*_):
+            self.results = [self.tools.run("read_prompt", '{"name": "cottage"}'),
+                            self.tools.run("web_search", '{"query": "valley"}')]
+            return "Read"
+        self.answer = answer
+        web_tools.search.reset_mock()
+        job = self.ask("new", text="my cottage prompt?", wait=False)
+        card = self.reply_to_card(job, True)
+        self.assertEqual((card["ability"], card["detail"]), ("prompts", "Cottage"))
+        done = self.finish(job)
+        self.assertIn("<place>A valley</place>", self.results[0])
+        self.assertIn("new chat", self.results[1])
+        web_tools.search.assert_not_called()
+        self.assertEqual(done["steps"], [{"kind": "prompt", "name": "Cottage", "pages": [1, 1]}])
+        self.assertEqual(self.doc("new")["allowed"], ["prompts"])
+        self.assertIn("either the web or earlier chats and the prompt library", self.asked[0][1][0]["content"])
+
+        self.answer = lambda *_: "Later"
+        self.ask("new", text="and now?")
+        self.assertEqual(self.offered(), {"search_chats"})
+        self.assertIn("This chat can't use the web.", self.tools.instructions[-1])
 
 
 class MemoryTests(_Fixture):

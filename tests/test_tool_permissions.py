@@ -76,7 +76,8 @@ class PrivateAndWebTests(unittest.TestCase):
         for ability, allowed, out in (
                 ("web", {"chats"}, True), ("chats", {"web"}, True), ("web", {"web"}, False),
                 ("chats", {"chats"}, False), ("web", set(), False), ("chats", set(), False),
-                ("web", {"python"}, False), ("python", {"web", "chats"}, False)):
+                ("web", {"python"}, False), ("python", {"web", "chats"}, False),
+                ("prompts", {"web"}, True), ("web", {"prompts"}, True), ("prompts", {"chats"}, False)):
             self.assertEqual(shut_out(ability, allowed), out, (ability, allowed))
 
     def test_a_yes_closes_the_other_at_once(self):

@@ -780,7 +780,7 @@ See `ADR/llm-tool-sets.md`.
   (`llm_chat.js`). They are saved as the answer's `steps`, and not sent back to the model.
 - Answers from before this have `web` instead of `steps`. Readers must accept both.
 - A set that shows the model private things from outside the chat must add its `ability` to `PRIVATE`
-  (`tool_permissions.py`), which keeps it out of chats with web access.
+  (`tool_permissions.py`), with words for it, which keeps it out of chats with web access.
 - A limit on calls belongs to the set; `MAX_TOOL_ROUNDS` is for the whole answer.
 - `basalt_messages` tells every chat today's date, in the time zone `TZ`.
 
@@ -867,6 +867,16 @@ chosen ones under the answer. They are in `WebTools`. See `ADR/llm-web-pictures.
   on every call, and the gates of an answer must share one `allowed` set.
 - Open a chat only by a name from the list, never one the model gives.
 - Never log queries, chat names or extracts.
+
+### The prompt library in LLM chats (`prompt_tools.py`)
+
+`find_prompts` and `read_prompt` read the `/prompts` database, once the user allows it. They can't change
+it. See `ADR/llm-prompt-library.md`.
+
+- The library is private, like earlier chats: never in a chat that has the web.
+- `prompt_store.readable` is the server's `resolveNode` (`prompt_tree.js`). Change them together, and add
+  cases to `tests/prompt_resolve_cases.json`, which both run.
+- Never log queries, prompt names or text.
 
 ### Memory in LLM chats (🧠, `memory_store.py`, `memory.js`)
 

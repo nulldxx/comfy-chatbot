@@ -11,7 +11,7 @@ A self-hosted web chat interface for generating images with [ComfyUI](https://gi
 - **Chat UI** — prompt history (↑/↓), LoRA chip shortcuts, lightbox image viewer
 - **LoRA tags** — include `<lora:name:strength>` anywhere in a prompt
 - **Live progress** — Server-Sent Events stream status updates while ComfyUI runs
-- **LLM chats** — talk to a local model (Basalt) about text, pictures, videos and documents such as PDFs, in their own sidebar section with search across all chats, optional web search through your own SearXNG, answers from your earlier chats (never in a chat that also has web access), optional Python for sums, data files and charts in a sealed-off container, pictures it writes the prompts for and you make with a click, and an editable memory of what you tell them
+- **LLM chats** — talk to a local model (Basalt) about text, pictures, videos and documents such as PDFs, in their own sidebar section with search across all chats, optional web search through your own SearXNG, answers from your earlier chats and your `/prompts` library (never in a chat that also has web access), optional Python for sums, data files and charts in a sealed-off container, pictures it writes the prompts for and you make with a click, and an editable memory of what you tell them
 - **Slash commands** — `/help`, `/server`, `/server-add`, `/t2i-workflow`
 - **Multi-server** — switch between ComfyUI instances at runtime; supports both Unix and Windows path conventions
 - **Persistent output** — generated images saved to a configurable host directory

@@ -34,6 +34,7 @@ import hashlib
 import re
 import threading
 import xml.etree.ElementTree as ET
+from html import escape
 
 from comfy_chatbot.config import PROMPTS_FILE, PROMPTS_MAX_BYTES
 from comfy_chatbot.persistence import atomic_write_text
@@ -42,6 +43,9 @@ EMPTY_XML = "<prompts />\n"
 TAG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _FORBIDDEN_RE = re.compile(r"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
+
+# Most nodes one prompt may expand to in ``readable``: nested enums can multiply.
+RESOLVE_BUDGET = 20000
 
 _lock = threading.Lock()
 
@@ -146,6 +150,56 @@ def validate(xml_text):
 def count_prompts(xml_text):
     """Number of top-level <prompt> nodes in an already-validated document."""
     return len(ET.fromstring(xml_text))
+
+
+def _readable(prompt, by_id):
+    """One <prompt> as text, as ``readable`` describes."""
+    budget, active = RESOLVE_BUDGET, set()      # active: enums being expanded, to stop loops
+
+    def walk(el, indent):
+        nonlocal budget
+        if el.get("disabled"):
+            return None
+        budget -= 1
+        if budget < 0:
+            raise ValueError("Enum references expand to too many nodes")
+        if "enum" in el.attrib:
+            source, pick = by_id.get(el.get("enum")), el.get("pick")
+            picked = next((c for c in source if pick and c.get("id") == pick), None) if source is not None else None
+            if picked is None or el in active:
+                return None
+            active.add(el)
+            out = walk(picked, indent)
+            active.discard(el)
+            return out
+        name = f' name="{escape(el.get("name").strip())}"' if el.tag == "prompt" else ""
+        children = [c for c in (walk(child, indent + "  ") for child in el) if c is not None]
+        text = (el.text or "").strip()
+        if children:
+            return f"{indent}<{el.tag}{name}>\n" + "\n".join(children) + f"\n{indent}</{el.tag}>"
+        return f"{indent}<{el.tag}{name}>{text}</{el.tag}>" if text else f"{indent}<{el.tag}{name} />"
+
+    return walk(prompt, "")
+
+
+def readable(xml_text):
+    """The prompts of an already-validated document as [(name, text)], for a model to read.
+
+    The text is XML as the editor's Copy gives it: disabled nodes left out, enum references replaced
+    by what they pick, no ids. Text is unescaped, so ``<lora:…>`` tags are as written. This is
+    ``resolveNode`` and ``serialiseNode`` of ``prompt_tree.js``: change them together. Both run
+    ``tests/prompt_resolve_cases.json``.
+    """
+    root = ET.fromstring(xml_text)
+    by_id = {el.get("id"): el for el in root.iter() if el.get("id")}
+    out = []
+    for prompt in root:
+        try:
+            text = _readable(prompt, by_id)
+        except ValueError:
+            text = "[This prompt's enum references expand to too much to show]"
+        out.append((prompt.get("name").strip(), text))
+    return out
 
 
 def save(xml_text, base_revision):

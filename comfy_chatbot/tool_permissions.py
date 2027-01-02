@@ -3,13 +3,14 @@ See ADR/llm-tool-permissions.md."""
 
 WEB = "web"
 # Abilities that show the model private things from outside the chat. Web pages are untrusted, and
-# could have the model put those in a search, so no chat ever has both.
-PRIVATE = {"chats"}
+# could have the model put those in a search, so no chat ever has both. Each has the words for it
+# in what the model is told about this.
+PRIVATE = {"chats": "earlier chats", "prompts": "the prompt library"}
 
 
 def shut_out(ability, allowed):
     """Whether ``ability`` is closed to a chat for good by what it already has (``allowed``)."""
-    return WEB in allowed if ability in PRIVATE else ability == WEB and not PRIVATE.isdisjoint(allowed)
+    return WEB in allowed if ability in PRIVATE else ability == WEB and not PRIVATE.keys().isdisjoint(allowed)
 
 
 class GatedTools:

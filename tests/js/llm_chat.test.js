@@ -256,6 +256,17 @@ test('which earlier chats were used', async () => {
     ['“<i>boiler”: <b>heating, house', '“x”: nothing found', '<b>heating, pages 1–3']);
 });
 
+test('which prompts were used', async () => {
+  await ask('my prompts?');
+  const steps = [{ kind: 'prompt_search', query: '', found: 7 }, { kind: 'prompt_search', query: '<i>x', found: 0 },
+    { kind: 'prompt', name: '<b>house', pages: [1, 1] }];
+  streams[0].say({ type: 'done', text: 'Here', stopped: false, steps });
+  const fold = bubbles()[1].children.find(c => c.className === 'llm-steps');
+  expect(fold.children[0].textContent).toBe('📝 2 searches in your prompts, 1 prompt read');
+  expect(fold.children[1].children.map(row => row.children[0].textContent)).toEqual(
+    ['all prompts: 7 found', '“<i>x”: nothing found', '<b>house, page 1']);
+});
+
 describe('a tool that needs permission', () => {
   const asked = { type: 'permission', id: 'p1', ability: 'web', title: 'Search?', detail: '<b>cats</b>', note: 'N' };
   const card = () => bubbles()[1].children.find(c => c.className === 'llm-permission');

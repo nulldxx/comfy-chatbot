@@ -360,6 +360,12 @@ function findRow({ name, text, matches }) {
   return row;
 }
 
+function promptSearchRow({ query, found }) {
+  const row = document.createElement('span');
+  row.textContent = `${query ? `“${query}”` : 'all prompts'}: ${found || 'nothing'} found`;
+  return row;
+}
+
 function chatSearchRow({ query, chats }) {
   const row = document.createElement('span');
   row.textContent = `“${query}”: ${chats.join(', ') || 'nothing found'}`;
@@ -378,6 +384,8 @@ const STEP_KINDS = {
   find: { icon: '📄', one: 'search in a file', many: 'searches in files', row: findRow },
   chat_search: { icon: '💬', one: 'search in earlier chats', many: 'searches in earlier chats', row: chatSearchRow },
   chat: { icon: '💬', one: 'earlier chat read', many: 'readings of earlier chats', row: documentRow },
+  prompt_search: { icon: '📝', one: 'search in your prompts', many: 'searches in your prompts', row: promptSearchRow },
+  prompt: { icon: '📝', one: 'prompt read', many: 'readings of prompts', row: documentRow },
   python: { icon: '🐍', one: 'Python run', many: 'Python runs', row: pythonRow },
 };
 

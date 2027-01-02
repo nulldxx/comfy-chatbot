@@ -1,0 +1,31 @@
+[
+  {
+    "case": "text is trimmed and unescaped, names are escaped",
+    "xml": "<prompts><prompt name=\" Tom &amp; &quot;J&quot; \" id=\"p1\"><style>\n  Cartoon &lt;lora:toon:0.8&gt; &amp; ink </style><empty/></prompt><prompt name=\"Bare\">Just text</prompt></prompts>",
+    "readable": [
+      "<prompt name=\"Tom &amp; &quot;J&quot;\">\n  <style>Cartoon <lora:toon:0.8> & ink</style>\n  <empty />\n</prompt>",
+      "<prompt name=\"Bare\">Just text</prompt>"
+    ]
+  },
+  {
+    "case": "disabled nodes are left out",
+    "xml": "<prompts><prompt name=\"A\"><x disabled=\"true\"><y>no</y></x><z><w disabled=\"true\">no</w></z></prompt></prompts>",
+    "readable": ["<prompt name=\"A\">\n  <z />\n</prompt>"]
+  },
+  {
+    "case": "enums give what they pick, also nested",
+    "xml": "<prompts><prompt name=\"Lib\"><shots id=\"s\"><shot id=\"a\">Near</shot><deep id=\"b\"><shot enum=\"s\" pick=\"a\"/></deep></shots></prompt><prompt name=\"B\"><shots enum=\"s\" pick=\"b\"/></prompt></prompts>",
+    "readable": [
+      "<prompt name=\"Lib\">\n  <shots>\n    <shot>Near</shot>\n    <deep>\n      <shot>Near</shot>\n    </deep>\n  </shots>\n</prompt>",
+      "<prompt name=\"B\">\n  <deep>\n    <shot>Near</shot>\n  </deep>\n</prompt>"
+    ]
+  },
+  {
+    "case": "broken, unpicked, disabled and looping enums give nothing",
+    "xml": "<prompts><prompt name=\"Lib\"><s id=\"s\"><a id=\"a\" disabled=\"true\">x</a><l id=\"l\"><e enum=\"s\" pick=\"l\"/></l></s></prompt><prompt name=\"B\"><e enum=\"gone\" pick=\"a\"/><e enum=\"s\" pick=\"gone\"/><e enum=\"s\"/><e enum=\"s\" pick=\"a\"/><keep>k</keep></prompt></prompts>",
+    "readable": [
+      "<prompt name=\"Lib\">\n  <s>\n    <l>\n      <l />\n    </l>\n  </s>\n</prompt>",
+      "<prompt name=\"B\">\n  <keep>k</keep>\n</prompt>"
+    ]
+  }
+]

@@ -6,6 +6,8 @@ import {
   referenceEnum, setEnumPick, resolveNode, countReferences, offersSequence, sequenceCommandLine,
 } from '../../static/js/prompt_tree.js';
 
+import { readFileSync } from 'node:fs';
+
 const EXAMPLE = `<?xml version="1.0"?>
 <prompts>
   <!-- a comment -->
@@ -534,5 +536,14 @@ describe('sequence actions', () => {
     const r = roots();
     expect(sequenceCommandLine(r, r[0], '/sequence')).toBe(
       '/sequence <prompt name="Beach Sequence">\n  <style>Film <lora:grain:0.5></style>\n</prompt>');
+  });
+});
+
+// The server's prompt_store.readable runs the same cases (tests/test_prompt_store.py).
+describe('a prompt as it reads', () => {
+  const cases = JSON.parse(readFileSync('tests/prompt_resolve_cases.json', 'utf8'));
+  test.each(cases)('$case', ({ xml, readable }) => {
+    const roots = parsePromptDocument(xml);
+    expect(roots.map(r => serialiseNode(resolveNode(roots, r), '', { rawText: true }))).toEqual(readable);
   });
 });

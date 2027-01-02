@@ -538,7 +538,7 @@ class WebTools(ToolSet):
         return {"title": _TITLES[name], "detail": value,
                 "note": "This allows searching, reading pages and fetching pictures. Searches go to "
                         "public search engines, and the sites used see where the request comes "
-                        "from. This chat then can't search your earlier chats." + files}
+                        "from. This chat then can't use your earlier chats or prompt library." + files}
 
     def call(self, name, arguments):
         if name == "show_pictures":

@@ -13,7 +13,7 @@ from dataclasses import replace
 import requests
 from werkzeug.utils import secure_filename
 
-from comfy_chatbot import basalt, chat_tools, config, document_tools, gpu_engine, grok, image_tools, llm_chats, llm_tools, memory_store, python_tools, tool_permissions, web_tools
+from comfy_chatbot import basalt, chat_tools, config, document_tools, gpu_engine, grok, image_tools, llm_chats, llm_tools, memory_store, prompt_tools, python_tools, tool_permissions, web_tools
 from comfy_chatbot.config import (WORKFLOW_KINDS, IMAGES_DIR, AUTO_PURGE_SECONDS,
                     COMFY_WS_PROGRESS, VIDEO_EXTS, FACE_MULTI_INPUTS_DIR)
 from comfy_chatbot.ComfyServer import ComfyServer, JobCancelled, JobRetry
@@ -648,18 +648,18 @@ def _llm_tools(job_id, messages, allowed, cancel_event, emit):
         sets.append(reader)
     web = [web_tools.WebTools(messages, cancel_event, emit)] if web_tools.available() else []
     chats = chat_tools.ChatTools(current, cancel_event, emit)
-    private = [chats] if chats else []
+    private = [s for s in (chats, prompt_tools.PromptTools(cancel_event, emit)) if s]
     offered = [s for s in [*web, *private] if not tool_permissions.shut_out(s.ability, allowed)]
     sets += offered
     if web and private:
+        what = " and ".join(tool_permissions.PRIVATE[s.ability] for s in private)
+        closed = [s for s in [*web, *private] if s not in offered]
+        lost = "the web" if closed == web else what if offered else "either"
         notes.append(
-            "To keep the user's earlier chats private, a chat can use either the web or earlier chats, "
-            "never both. " + (
-                "The first one you use here closes the other for good, so choose the one the question "
-                "needs." if len(offered) == 2 else
-                f"This chat can't {'search earlier chats' if offered == web else 'use the web'}. If the "
-                "user needs that, tell them to start a new chat."
-                if offered else "This chat can use neither."))
+            f"To keep the user's data private, a chat can use either the web or {what}, never both. " + (
+                f"This chat can't use {lost}. If the user needs that, tell them to start a new chat."
+                if closed else
+                "Using one here closes the other for good, so choose what the question needs."))
     if python_tools.available():
         sets.append(python_tools.PythonTools(messages, cancel_event, emit))
     return llm_tools.ToolSets([
