@@ -234,6 +234,24 @@ test('pictures from the web, each with a link to its source', async () => {
   expect(fold.children[1].children[0].children[0].textContent).toBe('“<b>”: looked at 5');
 });
 
+test('a failed picture call says why, open unless a picture was proposed after all', async () => {
+  const failed = { kind: 'failed', tool: 'edit_image', error: 'there is no such picture', sent: '{"image": "<b>"}' };
+  const shown = async steps => {
+    await ask('make it blue');
+    streams.at(-1).say({ type: 'done', text: 'Here', stopped: false, steps });
+    return bubbles().at(-1).children.find(c => c.className === 'llm-steps');
+  };
+  const fold = await shown([failed]);
+  expect(fold.open).toBe(true);
+  expect(fold.children[0].textContent).toBe('⚠️ 1 failed tool call');
+  const [row, error] = fold.children[1].children[0].children;
+  expect(row.children[0].textContent).toBe('{"image": "<b>"}');
+  expect(error.textContent).toBe(' — there is no such picture');
+  expect((await shown([{ kind: 'image', id: 'p', prompt: 'x', files: [] }, failed])).open).toBe(false);
+  const without = await shown([{ kind: 'no_tools', error: 'no' }]);
+  expect([without.open, without.children[0].textContent]).toEqual([false, '⚠️ 1 answer without tools']);
+});
+
 test('what was read in a document', async () => {
   await ask('the end?');
   const steps = [{ kind: 'find', name: '<b>.pdf', text: 'deposit', matches: 0 },

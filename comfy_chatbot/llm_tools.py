@@ -6,10 +6,19 @@ Never log a tool's arguments or results: the log is not encrypted.
 
 import json
 import logging
+import re
 
 from comfy_chatbot.ComfyServer import JobCancelled
 
 log = logging.getLogger("comfy_chatbot.app")
+
+# How much of what the model sent is kept with a failed call.
+MAX_SENT_CHARS = 1000
+
+
+def failed_step(tool, error, sent=""):
+    """A step for a call that came to nothing, so that the user can see why."""
+    return {"kind": "failed", "tool": str(tool)[:100], "error": error, "sent": str(sent or "")[:MAX_SENT_CHARS]}
 
 
 class ToolSet:
@@ -26,6 +35,8 @@ class ToolSet:
 
     Both get the model's arguments as a dict, unchecked. ``steps`` records what was done, to be
     saved with the answer: dicts with a ``kind``, which STEP_KINDS in llm_chat.js draws.
+    ``failures`` gets a failed_step for each call whose result starts with "Error" and that
+    added no step of its own.
     """
 
     definitions = []
@@ -33,7 +44,7 @@ class ToolSet:
 
     def __init__(self, cancel_event, on_progress):
         self.cancel_event, self.on_progress = cancel_event, on_progress
-        self.steps = []
+        self.steps, self.failures = [], []
 
     def names(self):
         return [d["function"]["name"] for d in self.definitions]
@@ -46,6 +57,13 @@ class ToolSet:
             return {}
         return parsed if isinstance(parsed, dict) else {}
 
+    @staticmethod
+    def _is_object(arguments):
+        try:
+            return isinstance(json.loads(arguments), dict)
+        except (ValueError, TypeError):
+            return False
+
     def permission(self, name, arguments):
         """The card for a call, or None. ``arguments`` is JSON from the model."""
         return self.card(name, self._parse(arguments)) if name in self.names() else None
@@ -56,7 +74,14 @@ class ToolSet:
             raise JobCancelled()
         if name not in self.names():
             return f"Error: there is no tool called {name}"
-        return self.call(name, self._parse(arguments))
+        before = len(self.steps)
+        result = self.call(name, self._parse(arguments))
+        if isinstance(result, str) and result.startswith("Error") and len(self.steps) == before:
+            if arguments and not self._is_object(arguments):
+                result += ". The arguments were not a valid JSON object"
+            log.warning("A model's call to %s was refused", name)
+            self.failures.append(failed_step(name, result.removeprefix("Error: "), arguments))
+        return result
 
     def discard(self):
         """The answer wasn't saved: delete whatever the calls stored."""
@@ -75,6 +100,7 @@ class ToolSets:
 
     def __init__(self, gates, notes=()):
         self.gates, self.notes = gates, notes
+        self._failures, self._tried = [], set()
         self.definitions = [d for gate in gates for d in gate.definitions]
         self._owners = {name: gate for gate in gates for name in gate.tools.names()}
         if len(self._owners) != len(self.definitions):
@@ -82,8 +108,10 @@ class ToolSets:
 
     def run(self, name, arguments):
         """A call's result. A tool that breaks tells the model so, and the answer goes on."""
+        self._tried.add(name)
         gate = self._owners.get(name)
         if gate is None:
+            self.failed(name, "there is no such tool in this answer", arguments)
             return f"Error: there is no tool called {name}"
         try:
             return gate.run(name, arguments)
@@ -91,7 +119,23 @@ class ToolSets:
             raise
         except Exception as e:
             log.warning("The tool %s failed: %s", name, type(e).__name__)
+            self.failed(name, f"the tool broke ({type(e).__name__})", arguments)
             return f"Error: {name} failed"
+
+    def failed(self, name, error, sent=""):
+        """Record for the user that a call came to nothing."""
+        self._failures.append(failed_step(name, error, sent))
+
+    def went_without(self, error):
+        """Record that the answer was written without any tools, as the model refused them."""
+        self._failures.append({"kind": "no_tools", "error": error})
+
+    def check_answer(self, text):
+        """Record the calls that the model wrote out in its answer instead of making them. Only
+        what looks like a call counts, as an answer may well mention a tool."""
+        for name in self._owners.keys() - self._tried:
+            if re.search(rf'"name"\s*:\s*"{name}"|<function={name}\b|\b{name}\s*[({{]', text):
+                self.failed(name, "the model wrote the call in its answer instead of making it")
 
     def discard(self):
         for gate in self.gates:
@@ -111,4 +155,5 @@ class ToolSets:
 
     @property
     def steps(self):
-        return [step for gate in self.gates for step in gate.tools.steps]
+        return [*(step for gate in self.gates for step in gate.tools.steps),
+                *(step for gate in self.gates for step in gate.tools.failures), *self._failures]

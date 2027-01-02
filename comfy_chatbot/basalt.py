@@ -233,7 +233,8 @@ def _events(response, cancel_event):
 
 def _ask(host, model, messages, cancel_event, on_progress, on_delta, options):
     """One request. Returns (message, ran_out): the assistant's message, whose tool_calls are
-    complete, and whether the context left it little room."""
+    complete, and whether the context left it little room. Calls that were cut off are its
+    lost_calls instead."""
     body = json.dumps({"model": model, "messages": messages, "stream": True,
                        "max_tokens": 0, **options})     # 0 = whatever the context leaves
     # http.client rather than requests, whose line iterator holds back short chunks.
@@ -280,9 +281,13 @@ def _ask(host, model, messages, cancel_event, on_progress, on_delta, options):
         connection.close()
     ran_out = finish == "length" and used is not None and used < MIN_REPLY_TOKENS
     message = {"role": "assistant", "content": "".join(parts).strip()}
-    if calls and finish != "length":            # a call that was cut off may still look whole
-        message["reasoning_content"] = "".join(thoughts)
-        message["tool_calls"] = [calls[index] for index in sorted(calls)]
+    if calls:
+        made = [calls[index] for index in sorted(calls)]
+        if finish == "length":                  # a call that was cut off may still look whole
+            message["lost_calls"] = made
+        else:
+            message["reasoning_content"] = "".join(thoughts)
+            message["tool_calls"] = made
     return message, ran_out
 
 
@@ -376,7 +381,8 @@ def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ign
     ``tools`` has ``definitions``, offered to the model, and ``run(name, arguments)``, which
     returns a call's result (llm_tools.ToolSets): text, or a list of text_part and media_part.
     If the model refuses pictures there, PICTURE_PLACES has what is tried next. What the model
-    writes beside a call is not part of the reply.
+    writes beside a call is not part of the reply. ``tools.failed(name, error, arguments)`` is told
+    of calls that were never run.
     """
     drop, rounds, places = 1, 0, list(PICTURE_PLACES)
     if tools:
@@ -408,6 +414,13 @@ def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ign
         on_progress("The conversation is too long for the model: forgetting the oldest parts…")
     if full is not None:
         raise full
+    unused = message.get("lost_calls") or message.get("tool_calls") or []
+    why = ("the model ran out of room while writing the call" if message.get("lost_calls")
+           else f"the limit of {MAX_TOOL_ROUNDS} rounds of tool calls was reached")
     if not text:
-        raise BasaltError(f"{model} returned no text")
+        names = ", ".join(call["function"]["name"] for call in unused)
+        raise BasaltError(f"{model} returned no text" + (
+            f", only a call to {names} that was not run: {why}" if unused and tools else ""))
+    for call in unused if tools else []:
+        tools.failed(call["function"]["name"], why, call["function"]["arguments"])
     return text

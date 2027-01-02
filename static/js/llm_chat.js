@@ -372,6 +372,27 @@ function chatSearchRow({ query, chats }) {
   return row;
 }
 
+// A call that came to nothing. Its error is added by toolSteps.
+function failedRow({ tool, sent }) {
+  const row = document.createElement('div');
+  row.textContent = tool;
+  if (sent) {
+    const pre = document.createElement('pre');
+    pre.className = 'llm-code';
+    pre.textContent = sent;
+    row.appendChild(pre);
+  }
+  return row;
+}
+
+function noToolsRow() {
+  const row = document.createElement('span');
+  row.textContent = 'The model was asked again without its tools, so it could not use any';
+  return row;
+}
+
+const PICTURE_TOOLS = ['generate_image', 'edit_image'];
+
 // What a model can do with its tools, by the `kind` of the server's ToolSet.steps. `row` draws
 // one. Its text comes from the model or a web page, so never as HTML. Steps of kind "image" and
 // "pictures" are not among them: finishReply draws those for themselves.
@@ -387,6 +408,8 @@ const STEP_KINDS = {
   prompt_search: { icon: '📝', one: 'search in your prompts', many: 'searches in your prompts', row: promptSearchRow },
   prompt: { icon: '📝', one: 'prompt read', many: 'readings of prompts', row: documentRow },
   python: { icon: '🐍', one: 'Python run', many: 'Python runs', row: pythonRow },
+  failed: { icon: '⚠️', one: 'failed tool call', many: 'failed tool calls', row: failedRow },
+  no_tools: { icon: '⚠️', one: 'answer without tools', many: 'answers without tools', row: noToolsRow },
 };
 
 // The steps of an answer, folded, or null if there are none this page knows.
@@ -395,6 +418,9 @@ function toolSteps(all) {
   if (!steps.length) return null;
   const details = document.createElement('details');
   details.className = 'llm-steps';
+  // No picture card came of it, so say why without being asked.
+  details.open = steps.some(({ kind, tool }) => kind === 'failed' && PICTURE_TOOLS.includes(tool))
+    && !all.some(step => step.kind === 'image');
   const summary = document.createElement('summary');
   const used = Object.entries(STEP_KINDS).filter(([kind]) => steps.some(step => step.kind === kind));
   const icons = [...new Set(used.map(([, { icon }]) => icon))].join('');

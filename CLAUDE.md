@@ -778,6 +778,8 @@ See `ADR/llm-tool-sets.md`.
   `_llm_tools` (`generation_service.py`). `ToolSets` joins the sets for `basalt.chat`.
 - Record what was done in `self.steps`, with a `kind`, and give that kind an entry in `STEP_KINDS`
   (`llm_chat.js`). They are saved as the answer's `steps`, and not sent back to the model.
+- A refused call must return text starting with `Error`: that is what shows it to the user, as a `failed`
+  step.
 - Answers from before this have `web` instead of `steps`. Readers must accept both.
 - A set that shows the model private things from outside the chat must add its `ability` to `PRIVATE`
   (`tool_permissions.py`), with words for it, which keeps it out of chats with web access.

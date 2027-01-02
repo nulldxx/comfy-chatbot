@@ -21,6 +21,13 @@ to guess it.
 - **Answers record what was done in `steps`**, one list for all sets, grouped by set. Each entry has a
   `kind`. Before, it was `web`; saved chats aren't rewritten, so readers accept both.
 - **The page draws steps from a table, `STEP_KINDS`**, and skips a kind it doesn't know.
+- **Calls that come to nothing are steps too**, of kind `failed` (`tool`, `error`, and the start of what
+  the model `sent`). Before, only the model was told, so a failed call looked like an answer that had
+  ignored the question. They cover calls a tool refused, tools that broke or don't exist, calls cut off
+  or past the round limit (`basalt.chat` tells `tools.failed`), and calls written out as text in the
+  answer (`check_answer`). A tool's result starting with "Error" is recorded unless the tool added a step
+  of its own. A no from the user isn't a failure. `no_tools` marks an answer that was asked for again
+  without tools because Basalt refused them. Only a tool's name is logged.
 - **`WebTools` takes readable addresses only from `search` and `page` steps.** Another tool's step
   must not make an address readable.
 - **Limits**: `MAX_TOOL_ROUNDS` is for the whole answer, as it bounds how long a turn keeps the GPU.

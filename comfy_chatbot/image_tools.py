@@ -109,8 +109,10 @@ class ImageTools(ToolSet):
 
     def __init__(self, messages, cancel_event, on_progress):
         super().__init__(cancel_event, on_progress)
-        self._pictures = {name.lower(): (name, item) for name, item in llm_chats.named_files(messages)
-                          if item["kind"] == "image" and llm_chats.stored_file(item)}
+        pictures = {name.lower(): (name, item) for name, item in llm_chats.named_files(messages)
+                    if item["kind"] == "image"}
+        self._pictures = {key: found for key, found in pictures.items() if llm_chats.stored_file(found[1])}
+        self._gone = pictures.keys() - self._pictures.keys()
         self._generates = generate_workflow() is not None
         self._edits = bool(self._pictures) and edit_workflow() is not None
         self.definitions = [*([GENERATE] if self._generates else []), *([EDIT] if self._edits else [])]
@@ -121,12 +123,21 @@ class ImageTools(ToolSet):
     def _names(self):
         return ", ".join(name for name, _ in self._pictures.values())
 
+    def _cannot_edit(self):
+        """For the model to pass on, when the chat has pictures but none can be edited."""
+        if self._edits or not (self._pictures or self._gone):
+            return []
+        why = ("the server has no workflow for it" if self._pictures
+               else "the files of this chat's pictures are no longer there")
+        return [f"You can't edit pictures in this chat, because {why}. If the user asks for that, tell them so."]
+
     @property
     def instructions(self):
         return "\n".join([
             ABOUT, *([GENERATE_GUIDE] if self._generates else []),
             *([f"{EDIT_GUIDE} The pictures in this chat, oldest first: {self._names()}. If the user "
-               "doesn't say which, they mean the newest."] if self._edits else [])])
+               "doesn't say which, they mean the newest."] if self._edits else []),
+            *self._cannot_edit()])
 
     def card(self, _name, _arguments):
         return None
@@ -145,6 +156,8 @@ class ImageTools(ToolSet):
         if name == "edit_image":
             wanted = arguments.get("image")
             found = self._pictures.get(wanted.strip().lower()) if isinstance(wanted, str) else None
+            if isinstance(wanted, str) and wanted.strip().lower() in self._gone:
+                return f"Error: the file of {wanted.strip()} is no longer there. These can be edited: {self._names()}"
             if found is None:
                 return f"Error: there is no such picture. These can be edited: {self._names()}"
             step["source"] = {"url": found[1]["url"], "name": found[0]}

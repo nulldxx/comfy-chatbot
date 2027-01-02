@@ -129,6 +129,26 @@ class ProposalTests(_Images):
         self.assertIn("no more", tools.run("generate_image", '{"prompt": "x"}'))
         self.assertEqual(len(tools.steps), image_tools.MAX_PROPOSALS)
 
+    def test_a_failed_edit_is_saved_with_the_answer(self):
+        self.proposes(("edit_image", {"image": "dog.png", "prompt": "Make it blue"}),
+                      ("edit_image", {"prompt": "Make it blue"}))
+        steps = self.finish(self.ask(text="make it blue", attachments=[PIC]))["steps"]
+        self.assertEqual([(s["kind"], s["tool"]) for s in steps], [("failed", "edit_image")] * 2)
+        self.assertIn("no such picture", steps[0]["error"])
+        self.assertIn("dog.png", steps[0]["sent"])
+        self.assertEqual(self.steps(), steps)
+        bad = self.tools_for(PIC)
+        self.assertIn("not a valid JSON", bad.run("edit_image", '{"prompt": "x'))
+
+    def test_why_editing_is_not_offered(self):
+        gone = {**PIC, "url": "/references-file/gone.png", "name": "old.png"}
+        self.assertIn("no longer there", self.tools_for(gone).instructions)
+        self.assertIn("old.png is no longer there",
+                      self.tools_for(PIC, gone).run("edit_image", '{"image": "old.png", "prompt": "x"}'))
+        with patch.object(config, "LLM_EDIT_WORKFLOW", "gone"), self.assertLogs("comfy_chatbot.app", "WARNING"):
+            self.assertIn("no workflow", self.tools_for(PIC).instructions)
+        self.assertNotIn("can't edit", self.tools_for().instructions)
+
     def test_not_offered_without_its_workflow(self):
         with patch.object(config, "LLM_IMAGE_WORKFLOW", "gone"), \
              self.assertLogs("comfy_chatbot.app", "WARNING"):

@@ -543,7 +543,8 @@ class WebTests(_Fixture):
                 raise basalt.RefusedError("no tools")
             return "Plain"
         self.answer = answer
-        self.assertEqual(self.finish(self.ask(text="hi"))["text"], "Plain")
+        done = self.finish(self.ask(text="hi"))
+        self.assertEqual((done["text"], done["steps"]), ("Plain", [{"kind": "no_tools", "error": "no tools"}]))
         with_web, without = [m[0]["content"] for _, m in self.asked]
         self.assertEqual((with_web.count(TODAY), without), (1, TODAY))
 

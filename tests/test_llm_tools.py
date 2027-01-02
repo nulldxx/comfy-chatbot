@@ -22,6 +22,8 @@ class _Echo(ToolSet):
     def call(self, name, arguments):
         if name.endswith("breaks"):
             raise KeyError("private")
+        if arguments.get("bad"):
+            return "Error: bad"
         self.steps.append({"kind": self.ability})
         return f"{name} {arguments}"
 
@@ -59,6 +61,34 @@ class ToolSetsTests(unittest.TestCase):
         with self.assertLogs("comfy_chatbot.app", "WARNING") as logs:
             self.assertEqual(self.sets().run("a_breaks", "{}"), "Error: a_breaks failed")
         self.assertNotIn("private", logs.output[0])
+
+    def test_failed_calls_are_recorded_for_the_user(self):
+        tools = self.sets()
+        for name, arguments in (("a_one", '{"bad": 1}'), ("a_breaks", "{}"), ("rm", "x" * 5000), ("b_one", "{}")):
+            tools.run(name, arguments)
+        done, *failed = tools.steps
+        self.assertEqual(done, {"kind": "b"})
+        self.assertEqual(failed[0], {"kind": "failed", "tool": "a_one", "error": "bad", "sent": '{"bad": 1}'})
+        self.assertEqual([step["tool"] for step in failed], ["a_one", "a_breaks", "rm"])
+        self.assertIn("KeyError", failed[1]["error"])
+        self.assertNotIn("private", failed[1]["error"])
+        self.assertEqual(len(failed[2]["sent"]), 1000)
+
+    def test_a_refusal_by_the_user_is_not_a_failure(self):
+        tools = self.sets(allowed=(), answers={"a": False})
+        tools.run("a_one", "{}")
+        self.assertEqual(tools.steps, [])
+
+    def test_calls_written_in_the_answer(self):
+        for text, found in (('edit: {"name": "a_one", "arguments": {}}', 1), ("<function=a_one>", 1),
+                            ("call:a_one{x:1}", 1), ("a_one(x=1)", 1), ("I can use a_one and b_one.", 0)):
+            tools = self.sets()
+            tools.check_answer(text)
+            self.assertEqual([step["tool"] for step in tools.steps], ["a_one"] * found, text)
+        tools = self.sets()
+        tools.run("a_one", "{}")
+        tools.check_answer("I ran a_one(x=1)")
+        self.assertEqual(tools.steps, [{"kind": "a"}])
 
     def test_cancelling_does(self):
         tools = self.sets()

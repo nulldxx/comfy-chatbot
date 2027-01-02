@@ -735,9 +735,14 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
                         try:
                             text = ask(*attempt)
                             break
-                        except basalt.RefusedError:
+                        except basalt.RefusedError as e:
                             if n == len(tries) or (tries[n][1] is None and tools and tools.called):
                                 raise
+                            if tools and tries[n][1] is None:
+                                log.warning("Basalt refused an LLM chat's tools; asking without them")
+                                tools.went_without(str(e))
+                    if attempt[1]:
+                        tools.check_answer(text)
                 except JobCancelled:
                     text, stopped = reply.text.strip(), True
                     if not text:

@@ -47,6 +47,13 @@ one model don't fit another.
 - `llm_images.js` draws the cards on both pages. `GET /api/chats/<name>` lists the pictures being made as
   `active_images`, with the prompt as the user left it, and an opened chat rejoins them.
 
+## When no card appears
+
+A failed `generate_image` or `edit_image` is listed under the answer as **⚠️ failed tool call**, with the
+reason and what the model sent (`ADR/llm-tool-sets.md`). The list is open unless the answer has a proposal
+anyway. If the chat's pictures can't be edited, because their files or the workflow are gone, the model is
+told why. With neither a card nor a ⚠️, the model made no call, even if it says it did.
+
 ## Limits
 
 - Models are swapped for each picture after an answer, and each answer after a picture.

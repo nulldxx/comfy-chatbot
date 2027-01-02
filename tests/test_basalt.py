@@ -230,12 +230,15 @@ class _Tools:
     definitions = [{"type": "function", "function": {"name": "look"}}]
 
     def __init__(self, run=None):
-        self.ran = []
+        self.ran, self.lost = [], []
         self._run = run or (lambda: f"result {len(self.ran)}")
 
     def run(self, name, arguments):
         self.ran.append((name, arguments))
         return self._run()
+
+    def failed(self, *call):
+        self.lost.append(call)
 
 
 class ToolTests(_Fixture):
@@ -279,6 +282,25 @@ class ToolTests(_Fixture):
         with self.assertRaisesRegex(basalt.BasaltError, "no text"):
             self._chat(stream(*call(0, "look", "{}"), delta("length", 9000)), tools=tools)
         self.assertEqual(tools.ran, [])
+
+    def test_calls_that_are_never_run_are_reported(self):
+        tools, cut = _Tools(), call(0, "look", '{"a"')
+        self.assertEqual(self._chat(stream(delta(content="Hm"), *cut, delta("length", 9000)), tools=tools), "Hm")
+        (name, error, sent), = tools.lost
+        self.assertEqual((name, sent), ("look", '{"a"'))
+        self.assertIn("ran out of room", error)
+        with self.assertRaisesRegex(basalt.BasaltError, "no text, only a call to look .*ran out of room"):
+            self._chat(stream(*cut, delta("length", 9000)))
+
+        tools = _Tools()
+        late = stream(delta(content="Hm"), *call(0, "look", "{}"), delta("tool_calls", 9))
+        self.assertEqual(self._chat(*[self.CALL] * basalt.MAX_TOOL_ROUNDS, late, tools=tools), "Hm")
+        self.assertIn("limit", tools.lost[0][1])
+
+        tools = _Tools()            # one that was asked for again isn't lost
+        turns = [{"role": "user", "content": "1"}, {"role": "assistant", "content": "a"}, *self.ASK]
+        self._chat(stream(*cut, delta("length", 3)), reply("ok"), tools=tools, messages=turns)
+        self.assertEqual(tools.lost, [])
 
     def test_a_full_context_loses_old_turns_then_old_results(self):
         full = error(400, "over the context")
