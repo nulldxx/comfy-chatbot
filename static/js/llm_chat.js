@@ -57,6 +57,7 @@ export function leaveLlmChat() {
   if (turn && turn.stream) turn.stream.close();
   turn = null;
   leavePictures();
+  tray.forEach(deleteUnsent);
   clearTray();
   modelsFrom = null;
   instructionsPanel.hidden = true;
@@ -197,6 +198,13 @@ function clearTray() {
   trayEl.hidden = true;
 }
 
+// It was uploaded when it was attached. The server keeps it if a chat has it after all, and clears
+// out what is missed here (attachments.py).
+function deleteUnsent({ url }) {
+  if (!url) return;
+  api('/api/attachments/' + encodeURIComponent(url.split('/').pop()), { method: 'DELETE' }).catch(() => {});
+}
+
 function addToTray(item) {
   item.chip = document.createElement('div');
   item.chip.className = 'attach-chip llm-media';
@@ -204,7 +212,10 @@ function addToTray(item) {
   remove.className = 'attach-remove';
   remove.title = `Remove ${item.name}`;
   remove.textContent = '✕';
-  remove.addEventListener('click', () => dropFromTray(item));
+  remove.addEventListener('click', () => {
+    dropFromTray(item);
+    deleteUnsent(item);
+  });
   const label = document.createElement('span');
   label.textContent = item.name;
   item.chip.append(label, remove);
@@ -255,10 +266,14 @@ export function attachFiles(files, { prepare = async file => file } = {}) {
         const body = new FormData();
         body.append('file', ready);
         body.append('kind', kind);
+        body.append('for', 'llm-chat');
         return api('/api/upload-reference', { method: 'POST', body });
       })
       .then(({ url }) => {
-        if (!tray.includes(item)) return;
+        if (!tray.includes(item)) {
+          deleteUnsent({ url });
+          return;
+        }
         item.url = url;
         showInChip(item);
         syncTray();

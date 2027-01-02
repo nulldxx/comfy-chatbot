@@ -24,7 +24,7 @@ CHAT_ENDPOINTS = frozenset({
     "jobs.api_cancel", "jobs.api_progress",
     "llm_chats.api_llm_chat_turn", "llm_chats.api_llm_chat_settings",
     "llm_chats.api_llm_chat_image", "llm_chats.api_tool_permission",
-    "media.api_upload_reference", "media.serve_reference",
+    "media.api_upload_reference", "media.api_attachment_delete", "media.serve_reference",
     "memories.api_memories", "memories.api_memory_add", "memories.api_memories_clear",
     "memories.api_memory_update", "memories.api_memory_delete",
     "servers.api_llm_models",

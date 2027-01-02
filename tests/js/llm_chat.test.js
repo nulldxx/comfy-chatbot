@@ -117,6 +117,30 @@ test('attachments: uploaded, sent with the question, returned if it fails', asyn
   expect(sent('/temp-1/turn')[1].attachments).toEqual([file]);
 });
 
+test('attachments that are not sent are deleted: removed, still uploading or left behind', async () => {
+  const deleted = () => globalThis.fetch.mock.calls.filter(([, init]) => init && init.method === 'DELETE').map(([url]) => url);
+  const attach = () => chat.attachFiles([{ name: 'a.png', type: 'image/png' }]);
+  const remove = () => trayEl.children.at(-1).children.find(c => c.className === 'attach-remove').click();
+  attach();
+  await settle();
+  remove();
+  expect(deleted()).toEqual(['/api/attachments/a.png']);
+  attach();
+  remove();
+  expect(deleted()).toHaveLength(1);
+  await settle();
+  expect(deleted()).toHaveLength(2);
+  attach();
+  await settle();
+  chat.leaveLlmChat();
+  expect(deleted()).toHaveLength(3);
+  attach();
+  await settle();
+  await ask('look');
+  chat.leaveLlmChat();
+  expect(deleted()).toHaveLength(3);
+});
+
 test('sound and other files are refused', () => {
   const kinds = [['Sales.CSV', 'text/csv'], ['a.json', 'application/json'], ['a.html', 'text/html'], ['a.mp3', 'audio/mpeg'], ['a.webm', ''], ['a.pdf', 'application/pdf'], ['a.ts', 'video/mp2t'], ['a.docx', ''], ['a.png', 'image/png']]
     .map(([name, type]) => chat.attachmentKind({ name, type }));

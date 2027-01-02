@@ -5,6 +5,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request, send_from_directory
 from werkzeug.utils import secure_filename
 
+from comfy_chatbot import attachments
 from comfy_chatbot import config
 from comfy_chatbot import media_metadata
 from comfy_chatbot import seed_store
@@ -148,6 +149,7 @@ def media_metadata_response(path, seed):
 @requires_output_storage
 def api_chats_list():
     """Every saved chat, newest first; with ``?q=``, those containing all its words."""
+    attachments.sweep_if_due()
     query = request.args.get("q", "")
     chats = list_sessions(query)
     if not query.strip():

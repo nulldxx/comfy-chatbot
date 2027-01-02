@@ -17,6 +17,7 @@ from comfy_chatbot import generation_service  # noqa: E402
 from comfy_chatbot.app import app  # noqa: E402
 
 ROUTES = [
+    ("/api/attachments/<filename>", "DELETE"),
     ("/", "GET"),
     ("/chat", "GET"),
     ("/api/add-server", "POST"),

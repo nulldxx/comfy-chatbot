@@ -494,6 +494,14 @@ def answering_llm_chats():
                 and job["status"] not in TERMINAL_STATUSES}
 
 
+def attachments_being_asked():
+    """Names of the files attached to the questions being answered, which no chat has yet."""
+    with jobs_lock:
+        return {item["url"].rsplit("/", 1)[-1] for job in jobs.values()
+                if job.get("question") and job["status"] not in TERMINAL_STATUSES
+                for item in job["question"].get("attachments") or []}
+
+
 def active_llm_turn(name):
     """{job_id, question} of the turn being answered in an LLM chat, or None."""
     with jobs_lock:

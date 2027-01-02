@@ -362,9 +362,11 @@ def _attachment_filenames(doc):
     return names - {None}
 
 
-def _attachments_in_use(exclude):
-    """Reference-store files that any *other* chat uses, as an attachment or in its
-    /references table. A chat restored from a backup under a new name shares them."""
+def attachments_in_use(exclude=None, strict=False):
+    """Reference-store files that any chat but ``exclude`` uses, as an attachment or in its
+    /references table. A chat restored from a backup under a new name shares them.
+
+    Chats that can't be read are skipped, or with ``strict`` raise OSError or ValueError."""
     in_use = set()
     for f in (IMAGES_DIR / "sessions").glob("*.json"):
         if f.stem == exclude:
@@ -372,8 +374,12 @@ def _attachments_in_use(exclude):
         try:
             doc = json.loads(f.read_text())
         except (OSError, ValueError):
+            if strict:
+                raise
             continue
         if not isinstance(doc, dict):
+            if strict:
+                raise ValueError("not a chat")
             continue
         in_use |= _attachment_filenames(doc)
         for urls in ((doc.get("settings") or {}).get("references") or {}).values():
@@ -386,7 +392,7 @@ def _own_attachments(doc, name):
     """Paths of the attachments that would go with the chat ``name``."""
     names = _attachment_filenames(doc)
     if names:
-        names -= _attachments_in_use(name)
+        names -= attachments_in_use(name)
     return [IMAGES_DIR / ".references" / n for n in sorted(names)]
 
 

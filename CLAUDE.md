@@ -759,6 +759,10 @@ See `ADR/llm-chats.md`.
 - Draw model text only through `renderMarkdown` (`markdown.js`), which sanitises it. The
   libraries are in `static/js/vendor/`; don't edit them.
 - Sound isn't supported yet: `attachFiles` and `parse_attachments` refuse it.
+- Attachments upload before they are sent. Unsent ones are deleted by the page and by a daily sweep
+  (`attachments.py`), which takes old files in `.references/` that no chat has. Anything new that keeps
+  a file there must be counted by `attachments_in_use` (`persistence.py`). See
+  `ADR/llm-unsent-attachments.md`.
 
 ### Tool permissions in LLM chats (`tool_permissions.py`)
 

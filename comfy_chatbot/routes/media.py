@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, request, send_from_directory, session
 from werkzeug.utils import secure_filename
 
 from comfy_chatbot import config
-from comfy_chatbot import documents, image_store, python_tools
+from comfy_chatbot import attachments, documents, image_store, python_tools
 from comfy_chatbot.image_store import MAX_MASK_BYTES, register_draw_token, register_mask_token
 from comfy_chatbot.routes.decorators import login_required, requires_output_storage
 from comfy_chatbot.services.errors import ApiError
@@ -189,7 +189,8 @@ def api_upload_reference():
     text = documents.extract_pdf(raw) if ext == ".pdf" else None
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{timestamp}_ref_{uuid.uuid4().hex[:8]}{ext}"
+    mark = attachments.MARK if request.form.get("for") == "llm-chat" else "_ref_"
+    filename = f"{timestamp}{mark}{uuid.uuid4().hex[:8]}{ext}"
     path = config.REFERENCES_DIR / filename
     try:
         # Created here, not at import: REFERENCES_DIR lives under IMAGES_DIR on the
@@ -205,6 +206,16 @@ def api_upload_reference():
         path.unlink(missing_ok=True)
         return jsonify({"error": f"Could not save file: {e}"}), 500
     return jsonify({"url": f"/references-file/{filename}"})
+
+
+@bp.route("/api/attachments/<filename>", methods=["DELETE"])
+@login_required
+@requires_output_storage
+def api_attachment_delete(filename):
+    """Delete a file that was attached to an LLM chat but not sent. One that a chat has is kept."""
+    if secure_filename(filename) != filename:
+        raise ApiError("Invalid filename")
+    return jsonify({"ok": True, "deleted": attachments.delete_unsent(filename)})
 
 
 @bp.route("/references-file/<filename>")
