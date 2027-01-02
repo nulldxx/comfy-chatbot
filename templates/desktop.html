@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Chat</title>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='img/chat-app-192.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/desktop_app.css') }}">
+</head>
+<body class="llm-chat desktop-app">
+
+{% include "_chat_page.html" %}
+
+<div id="drop-overlay"><div id="drop-overlay-msg">Drop files to attach them</div></div>
+
+<script nonce="{{ nonce }}">
+var DEFAULT_SERVER = {{ default_server | tojson }};
+</script>
+<script type="module" src="{{ url_for('static', filename='js/desktop_app.js') }}"></script>
+</body>
+</html>

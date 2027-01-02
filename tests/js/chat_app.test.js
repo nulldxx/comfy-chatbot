@@ -10,7 +10,8 @@ globalThis.fetch = jest.fn(async url => ({
   text: async () => JSON.stringify(url === '/api/storage-status' ? { ready: true } : []),
 }));
 const { state } = await import('../../static/js/state.js');
-const { chatToReopen } = await import('../../static/js/chat_app.js');
+await import('../../static/js/chat_app.js');
+const { chatToReopen } = await import('../../static/js/chat_page.js');
 const { api } = await import('../../static/js/api.js');
 const { fitWithin, preparePhoto } = await import('../../static/js/photo.js');
 

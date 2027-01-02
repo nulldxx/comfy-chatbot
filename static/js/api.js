@@ -18,10 +18,14 @@ export function isStorageLocked(err) {
   return err instanceof ApiError && err.status === 503;
 }
 
-// Where to sign in again. The phone app reloads itself: /chat signs in with the login it
+// The pages that remember a login (CHAT_PAGES in routes/decorators.py).
+const CHAT_PAGES = ['/chat', '/desktop'];
+
+// Where to sign in again. Those pages reload themselves: the server signs in with the login it
 // remembers, or goes to the login page if there is none.
 export function loginUrl() {
-  return window.location.pathname === '/chat' ? '/chat' : '/login';
+  const { pathname } = window.location;
+  return CHAT_PAGES.includes(pathname) ? pathname : '/login';
 }
 
 // login_required answers with a 302 to /login (for /api/* too), and fetch follows

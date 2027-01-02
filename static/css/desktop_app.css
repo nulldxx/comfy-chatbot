@@ -1,0 +1,57 @@
+/* /desktop, the LLM chats in the desktop client's small window. Loaded after chat.css, which it
+   adjusts. See ADR/desktop-chat-app.md. */
+
+/* Header */
+.desktop-app header { flex-wrap: nowrap; gap: 6px; padding: 6px 8px; }
+.desktop-app #llm-controls { flex: 1; justify-content: center; gap: 6px; margin: 0; }
+.desktop-app #llm-model { height: 30px; padding-top: 0; padding-bottom: 0; min-width: 0; font-size: 0.82rem; text-overflow: ellipsis; }
+.desktop-app :is(#llm-instructions, #llm-memory, #sidebar-toggle, #new-chat) {
+  width: 30px; height: 30px; padding: 0; flex: none;
+  font-size: 0.9rem; text-align: center;
+}
+.desktop-app #new-chat {
+  background: var(--g-950); border: 1px solid var(--g-800); border-radius: 8px;
+  color: var(--neon); cursor: pointer;
+}
+.desktop-app #new-chat:hover { border-color: var(--neon); box-shadow: var(--glow); }
+.desktop-app :is(#llm-instructions-panel, #llm-memory-panel) { padding: 10px; }
+
+/* The chat list: beside the chat in a wide window */
+.desktop-app #sidebar.collapsed { width: 0; border: none; visibility: hidden; }
+.desktop-app #sidebar-list .sel-btn { font-size: 0.82rem; }
+.desktop-app #sign-out {
+  padding: 10px 14px; border-top: 1px solid var(--g-800); font-size: 0.85rem;
+  color: var(--g-400); text-decoration: none; font-family: var(--font-display); font-weight: 600;
+}
+.desktop-app #sign-out:hover { color: var(--neon-2); }
+
+/* ...and over it in a narrow one. The width is COVER_WIDTH in desktop_app.js. */
+@media (max-width: 759px) {
+  .desktop-app #sidebar, .desktop-app #sidebar.collapsed {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 250;
+    width: min(290px, 85vw); height: auto;
+    background: var(--bg-elev); border-right: 1px solid var(--g-800);
+    transition: transform 0.15s ease;      /* visible at once, so that Ctrl+K can focus the search */
+  }
+  .desktop-app #sidebar.collapsed { transform: translateX(-100%); transition: transform 0.15s ease, visibility 0.15s; }
+  .desktop-app #sidebar.collapsed :is(#sidebar-search, #sidebar-list) { display: block; }
+  .desktop-app #sidebar:not(.collapsed) ~ #sidebar-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 249; background: rgba(0, 0, 0, 0.5);
+  }
+}
+
+/* Messages */
+.desktop-app #messages { padding: 12px; }
+.desktop-app :is(.avatar, .edit-icon) { display: none; }
+.desktop-app .message.user { max-width: 88%; }
+.desktop-app .message.user .bubble { cursor: auto; }
+.desktop-app .bubble { font-size: 0.9rem; }
+.desktop-app .llm-turn.bot { width: 100%; max-width: 760px; }
+.desktop-app .llm-turn.bot .bubble { width: 100%; }
+.desktop-app .chat-app-welcome { margin: auto; text-align: center; font-size: 0.9rem; color: var(--g-400); }
+.desktop-app .chat-app-welcome img { width: 100%; max-width: 220px; max-height: 36vh; object-fit: contain; }
+
+/* Input */
+.desktop-app #bottom { padding: 8px 10px 10px; }
+.desktop-app #input-row { gap: 6px; }
+.desktop-app #prompt-input { font-size: 0.9rem; }

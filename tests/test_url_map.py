@@ -20,6 +20,7 @@ ROUTES = [
     ("/api/attachments/<filename>", "DELETE"),
     ("/", "GET"),
     ("/chat", "GET"),
+    ("/desktop", "GET"),
     ("/api/add-server", "POST"),
     ("/api/aliases", "GET"),
     ("/api/aliases", "POST"),
@@ -151,7 +152,7 @@ class TestBrowsersKeepNothing(unittest.TestCase):
         client = app.test_client()
         with client.session_transaction() as session:
             session["authenticated"] = True
-        for url in ("/", "/chat", "/login", "/api/chats", "/api/chats?q=x", "/api/chats/none",
+        for url in ("/", "/chat", "/desktop", "/login", "/api/chats", "/api/chats?q=x", "/api/chats/none",
                     "/api/progress/none", "/references-file/none.png", "/nowhere"):
             with self.subTest(url=url):
                 self.assertEqual(client.get(url).headers["Cache-Control"], "no-store")

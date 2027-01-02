@@ -1,5 +1,6 @@
 {% set chat_app = request.args.get('next') == '/chat' %}
-{% set app_name = 'LLM Chat' if chat_app else 'ComfyUI Chat' %}
+{% set desktop_app = request.args.get('next') == '/desktop' %}
+{% set app_name = 'LLM Chat' if chat_app or desktop_app else 'ComfyUI Chat' %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -151,7 +152,7 @@
 <body>
 <div class="card"><div class="card-bg" aria-hidden="true"></div><div class="card-inner">
   <div class="brand">
-    <img class="brand-icon" src="{{ url_for('static', filename='img/chat-app-180.png' if chat_app else 'img/apple-touch-icon.png') }}" alt="">
+    <img class="brand-icon" src="{{ url_for('static', filename='img/chat-app-180.png' if chat_app or desktop_app else 'img/apple-touch-icon.png') }}" alt="">
     <h1>{{ app_name }}</h1>
     <p>Sign in to continue</p>
   </div>
@@ -174,6 +175,7 @@
     </div>
     <button type="submit">Sign In</button>
     {% if chat_app %}<p class="note">Stays signed in for 24 hours</p>{% endif %}
+    {% if desktop_app %}<p class="note">Until the app locks or quits, for 24 hours at most</p>{% endif %}
   </form>
 </div></div>
 </body>

@@ -53,6 +53,7 @@ class TestComfyChatbot(unittest.TestCase):
 
     def test_login_leads_only_to_our_own_pages(self):
         self.assertEqual(self._login('/chat'), '/chat')
+        self.assertEqual(self._login('/desktop'), '/desktop')
         for target in ('https://example.com', '//example.com', '/chat/../x', ''):
             self.assertEqual(self._login(target), '/')
 
@@ -72,6 +73,22 @@ class TestComfyChatbot(unittest.TestCase):
         self.assertEqual(manifest.get_json(force=True)['start_url'], '/chat')
         for icon in manifest.get_json(force=True)['icons']:
             self.assertEqual(self.client.get(icon['src']).status_code, 200)
+
+    def test_the_desktop_page(self):
+        self.assertEqual(self.client.get('/desktop').location, '/login?next=/desktop')
+        with self.client.session_transaction() as sess:
+            sess['authenticated'] = True
+        nonces = set()
+        for _ in range(2):
+            page = self.client.get('/desktop')
+            self.assertIn(b'js/desktop_app.js', page.data)
+            policy = page.headers['Content-Security-Policy']
+            self.assertIn("default-src 'self';", policy)
+            self.assertNotIn('http', policy)
+            nonce = policy.split("'nonce-")[1].split("'")[0]
+            self.assertIn(f'<script nonce="{nonce}">', page.get_data(as_text=True))
+            nonces.add(nonce)
+        self.assertEqual(len(nonces), 2)
 
     def test_login_with_invalid_credentials(self):
         response = self.client.post('/login', data={

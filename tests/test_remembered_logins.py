@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from comfy_chatbot import auth_store, config, idle_lock, remembered_logins
 from comfy_chatbot.app import app
-from comfy_chatbot.routes.decorators import CHAT_ENDPOINTS, CHAT_LOGIN_COOKIE
+from comfy_chatbot.routes.decorators import CHAT_ENDPOINTS, CHAT_LOGIN_COOKIE, CHAT_PAGES
 from comfy_chatbot.services import auth_state, lockdown, volumes
 
 PASSWORD = "pässword-1"
@@ -162,6 +162,18 @@ class TestChatLogin(unittest.TestCase):
         self.assertEqual(self.client.get("/chat").status_code, 200)   # still signed in
         self.login("/")
         self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_the_desktop_page_remembers_its_own_login(self):
+        self.assertIn("Path=/desktop", str(self.login("/desktop").headers))
+        lockdown.idle_lock_down()
+        self.assertSignedOut("/chat")              # its cookie is for /desktop alone
+        self.assertEqual(self.client.get("/desktop").status_code, 200)
+        self.assertEqual(auth_store.current_password(), PASSWORD)
+        self.assertSignedOut("/")
+
+    def test_the_pages_are_at_their_addresses(self):
+        for path, endpoint in CHAT_PAGES.items():
+            self.assertEqual([r.rule for r in app.url_map.iter_rules(endpoint)], [path])
 
     def test_the_allowed_endpoints_exist(self):
         self.assertLessEqual(CHAT_ENDPOINTS, set(app.view_functions))

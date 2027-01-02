@@ -906,12 +906,12 @@ A list of facts about the user, given to every LLM chat with `settings.memory` o
 ### LLM chats on a phone (`/chat`, `chat_app.js`)
 
 A second page with only the LLM chats, to add to an iPhone's home screen. See
-`ADR/iphone-chat-app.md`.
+`ADR/iphone-chat-app.md`. What it shares with `/desktop` is in `chat_page.js`.
 
 - It shares the API, chats and modules with the main page but must not import `chat.js` or
   `commands.js`. Code for both pages' start-up is in `startup.js`.
 - **An element id that `dom.js`, `llm_chat.js`, `sidebar.js` or `lightbox.js` looks up must be in
-  both `index.html` and `chat.html`.**
+  both `index.html` and `_chat_page.html`** (the body of `chat.html` and `desktop.html`).
 - It is served over plain HTTP, so nothing that needs a secure context works there.
 - **A login made here is remembered for 24 hours and opens only this page**
   (`remembered_logins.py`, `ADR/chat-remembered-login.md`). A route the page starts to call needs an
@@ -919,6 +919,18 @@ A second page with only the LLM chats, to add to an iPhone's home screen. See
 - `?next=` on `/login` follows only `LOGIN_TARGETS` (`routes/auth.py`).
 - `watch()` clears the answer's text, because the server replays a job from its start.
 - Inputs need `font-size: 16px` or more, or iOS zooms in on them.
+
+### LLM chats in the desktop client (`/desktop`, `desktop_app.js`)
+
+The page that the separate comfy-chatbot-client app shows in a small window. See
+`ADR/desktop-chat-app.md`.
+
+- It shares markup (`_chat_page.html`), code (`chat_page.js`) and the login rules (`CHAT_PAGES`) with
+  `/chat`. Only put in `desktop_app.js` what a phone doesn't need, and check both pages after a change.
+- Its Content-Security-Policy allows only this server. An inline script needs the nonce, and inline
+  handlers (`onclick=`) don't work.
+- 759px, where the chat list stops covering the chat, is in both `desktop_app.js` and `.css`.
+- The client checks `/health`, and that `/desktop` exists. Don't change either answer.
 
 ### Choosing the LLM (bare `/llm`)
 

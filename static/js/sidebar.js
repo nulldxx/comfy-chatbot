@@ -15,7 +15,7 @@ import { escapeHtml } from './utils.js';
 import { api } from './api.js';
 
 export function initSidebar(deps) {
-  const { newChat, restoreSession, getRecordingName, setRecordingName, drawer = false } = deps;
+  const { newChat, restoreSession, getRecordingName, setRecordingName, drawer = false, coverWidth = 600 } = deps;
 
   const sidebar    = document.getElementById('sidebar');
   const toggleBtn  = document.getElementById('sidebar-toggle');
@@ -26,7 +26,8 @@ export function initSidebar(deps) {
   if (!sidebar || !toggleBtn || !searchEl || !listEl) return null;
 
   // Whether it covers the chat, and so should close after a choice. `drawer`: at any width.
-  const coversChat = () => drawer || window.matchMedia('(max-width: 600px)').matches;
+  // Otherwise up to `coverWidth`, which the page's CSS must share.
+  const coversChat = () => drawer || window.matchMedia(`(max-width: ${coverWidth}px)`).matches;
 
   function isExpanded() { return !sidebar.classList.contains('collapsed'); }
 
@@ -295,5 +296,5 @@ export function initSidebar(deps) {
   // changes so the list stays fresh without polling.
   document.addEventListener('chats-changed', refreshChatList);
 
-  return { close: () => setCollapsed(true) };
+  return { open: () => setCollapsed(false), close: () => setCollapsed(true) };
 }

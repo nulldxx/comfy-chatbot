@@ -15,9 +15,13 @@ from comfy_chatbot.services.errors import ApiError
 
 CHAT_LOGIN_COOKIE = "chat_login"
 
-# All that a login made at /chat can use: what the phone page calls, and nothing else.
+# The pages with only the LLM chats, by address: /chat for a phone, /desktop for the desktop
+# client. Each remembers a login made there. See ADR/desktop-chat-app.md.
+CHAT_PAGES = {"/chat": "pages.chat_app", "/desktop": "pages.desktop_app"}
+
+# All that a login made at a chat page can use: what those pages call, and nothing else.
 CHAT_ENDPOINTS = frozenset({
-    "pages.chat_app",
+    *CHAT_PAGES.values(),
     "auth.api_logoff", "auth.api_storage_status",
     "gallery.api_chats_list", "gallery.api_chat_load", "gallery.api_chat_rename",
     "gallery.api_chat_delete", "gallery.api_chat_delete_preview", "gallery.serve_image",
@@ -32,8 +36,8 @@ CHAT_ENDPOINTS = frozenset({
 
 
 def _to_login():
-    """The login page, which returns to /chat if that is where the user was going."""
-    return redirect(url_for("auth.login", next="/chat" if request.path == "/chat" else None))
+    """The login page, which returns to a chat page if that is where the user was going."""
+    return redirect(url_for("auth.login", next=request.path if request.path in CHAT_PAGES else None))
 
 
 def _session_valid():
@@ -54,12 +58,12 @@ def _session_valid():
     # starting value) so they stay valid until the first lockdown.
     if session.get("auth_epoch", 0) != auth_state.current_auth_epoch():
         return False
-    # A login made at /chat ends at its limit even if the server never locked.
+    # A login made at a chat page ends at its limit even if the server never locked.
     return "chat_until" not in session or time.time() < session["chat_until"]
 
 
 def _sign_in_from_cookie():
-    """Open /chat with the login it remembered. The limit stays as it was."""
+    """Open a chat page with the login it remembered. The limit stays as it was."""
     remembered = remembered_logins.recall(request.cookies.get(CHAT_LOGIN_COOKIE))
     if not remembered or not auth_store.verify_password(remembered[0]):
         return False
@@ -72,11 +76,11 @@ def login_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
         if not _session_valid() and not (
-                request.endpoint == "pages.chat_app" and _sign_in_from_cookie()):
+                request.endpoint in CHAT_PAGES.values() and _sign_in_from_cookie()):
             session.pop("authenticated", None)
             return _to_login()
         if "chat_until" in session and request.endpoint not in CHAT_ENDPOINTS:
-            # Not a redirect for the API: the phone page answers that by reloading, which
+            # Not a redirect for the API: a chat page answers that by reloading, which
             # would never end if something it calls were missing from CHAT_ENDPOINTS.
             if request.path.startswith("/api/"):
                 raise ApiError("This sign-in only covers the LLM chats. "

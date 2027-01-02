@@ -1,6 +1,8 @@
 """The main page, the health check and the last-sent workflow."""
 
-from flask import Blueprint, jsonify, render_template
+import secrets
+
+from flask import Blueprint, jsonify, make_response, render_template
 
 from comfy_chatbot import config
 from comfy_chatbot.generation_service import get_last_sent_workflow
@@ -26,6 +28,28 @@ def index():
 def chat_app():
     """The LLM chats on their own, to install on a phone. See ADR/iphone-chat-app.md."""
     return render_template("chat.html", default_server=config.COMFY_SERVER)
+
+
+@bp.route("/desktop")
+@login_required
+def desktop_app():
+    """The LLM chats for the desktop client's small window. See ADR/desktop-chat-app.md."""
+    nonce = secrets.token_urlsafe(16)
+    response = make_response(render_template(
+        "desktop.html", default_server=config.COMFY_SERVER, nonce=nonce))
+    # Nothing on this page may reach past this server, whatever a model writes.
+    response.headers["Content-Security-Policy"] = "; ".join((
+        "default-src 'self'",
+        f"script-src 'self' 'nonce-{nonce}'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "media-src 'self' data: blob:",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ))
+    return response
 
 
 @bp.route("/api/last-sent-workflow")
