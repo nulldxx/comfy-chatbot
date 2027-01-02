@@ -29,6 +29,8 @@ function parts(card = cards()[0]) {
     pictures: find('llm-picture-made').children.map(box => box.children[0].src),
   };
 }
+const sources = () => cards()[0].children[1].children
+  .map(({ children: [box, tag] }) => [box.children[0].src, tag && tag.textContent]);
 const made = () => globalThis.fetch.mock.calls.filter(([url]) => url.endsWith('/images'))
   .map(([url, init]) => [url, JSON.parse(init.body)]);
 const cancelled = () => globalThis.fetch.mock.calls.map(([url]) => url).filter(url => url.startsWith('/api/cancel'));
@@ -73,7 +75,14 @@ test('a proposal is a card, and only a click makes the picture, with the prompt 
 test('an edit shows its source', () => {
   chat.showSavedLlmChat(saved([{ ...STEP, source: { url: '/references-file/x.png', name: 'x.png' } }]));
   expect(parts().title).toBe('🎨 Edit of x.png');
-  expect(cards()[0].children[1].children[0].src).toBe('/references-file/x.png');
+  expect(sources()).toEqual([['/references-file/x.png', undefined]]);
+});
+
+test('an edit of several pictures shows each with its tag', () => {
+  chat.showSavedLlmChat(saved([{ ...STEP, source: { url: '/references-file/man.png', name: 'man.png' },
+    others: [{ url: '/images/mug.png', name: 'mug.png' }] }]));
+  expect(parts().title).toBe('🎨 Edit of man.png with mug.png');
+  expect(sources()).toEqual([['/references-file/man.png', '<image1>'], ['/images/mug.png', '<image2>']]);
 });
 
 test('an empty prompt, a refusal and a failure leave the button', async () => {

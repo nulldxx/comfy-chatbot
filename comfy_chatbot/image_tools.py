@@ -7,13 +7,15 @@ Never log a prompt: the log is not encrypted.
 """
 
 import logging
+import re
 import uuid
 
 from comfy_chatbot import catalogue, config, llm_chats
-from comfy_chatbot.generation_pipeline import GenerationRequest
+from comfy_chatbot.generation_pipeline import REFERENCE_IMAGE_SLOTS, GenerationRequest, ReferenceSet
 from comfy_chatbot.image_store import resolve_reference
 from comfy_chatbot.llm_tools import ToolSet
 from comfy_chatbot.services.errors import ApiError
+from comfy_chatbot.workflow import find_placeholders
 
 log = logging.getLogger("comfy_chatbot.app")
 
@@ -25,6 +27,10 @@ SHAPES = {"square": (1024, 1024), "landscape": (1216, 912), "portrait": (912, 12
           "wide": (1344, 768), "tall": (768, 1344)}
 # An edit comes out at the size of its source, and Qwen-Image 2.1 is made for up to this.
 MAX_EDIT_SIDE = 2048
+# The other pictures of an edit don't set its size, but large ones make it slow.
+MAX_OTHER_SIDE = 1024
+# How a prompt names the pictures of an edit that has several.
+TAG_RE = re.compile(r"<image(\d+)>")
 # Only for an edit template that has <DENOISE>, as the chat's ✨ button has it. Qwen's hasn't.
 EDIT_DENOISE = 0.30
 
@@ -43,6 +49,22 @@ EDIT = {"type": "function", "function": {
     "parameters": {"type": "object", "required": ["image", "prompt"], "properties": {
         "image": {"type": "string", "description": "The picture's name"},
         "prompt": {"type": "string", "description": "The complete edit instruction for the image model"}}}}}
+
+
+def _edit_definition(slots):
+    """EDIT, with ``others`` if the template takes more than one picture."""
+    if slots < 2:
+        return EDIT
+    function = EDIT["function"]
+    parameters = function["parameters"]
+    others = {"type": "array", "items": {"type": "string"}, "maxItems": slots - 1, "description":
+              "The names of the other pictures that the edit takes something from. Needed whenever the "
+              "prompt mentions <image2>, <image3> and so on, which are these in this order. The "
+              "picture to change is <image1>"}
+    image = {"type": "string", "description": "The name of the picture to change"}
+    return {"type": "function", "function": {**function, "parameters": {
+        **parameters, "properties": {**parameters["properties"], "image": image, "others": others}}}}
+
 
 ABOUT = (
     "You can propose pictures, which an image model makes when the user presses a button. Do so when "
@@ -74,6 +96,16 @@ EDIT_GUIDE = (
     "For words in the picture, quote the old and the new ones exactly, in double quotes. If the user "
     "wants the subject in a whole new scene, describe the scene, its light and its composition in "
     "full, and keep the subject's identity. Leave out sizes and proportions.")
+# From the same guide, and docs.comfy.org/tutorials/image/qwen/qwen-image-2-1.
+SEVERAL_GUIDE = (
+    "An edit can use up to {slots} pictures, for example to put a thing or a person from one into "
+    "another. Then `image` is the picture whose scene and framing stay, whichever was sent first: to "
+    "put a mug in a man's hands, it is the picture of the man. The result has its shape. The rest go in "
+    "`others`. In the prompt, call `image` <image1> and the others <image2>, <image3> and so on, in the "
+    "order of `others`. Mention every one by its tag, never by its file name or as \"the first image\". "
+    "Say what is taken from each, and how it fits in: its place, size beside the things around it, how "
+    "it is held or worn, and light and shadow that match <image1>. For how a person or a product looks, "
+    "point to its picture (\"the mug from <image2>\") and don't describe it. With only one picture, use no tags.")
 
 
 def _workflow(kind, wanted):
@@ -99,9 +131,22 @@ def edit_workflow():
     return _workflow("image2image", config.LLM_EDIT_WORKFLOW)
 
 
+def edit_slots():
+    """How many pictures the edit template takes: <INPUT_IMAGE>, and <REFERENCE_IMAGE_2> and on."""
+    name = edit_workflow()
+    if name is None:
+        return 0
+    path, _ = catalogue.resolve_workflow_path(config.WORKFLOW_KINDS["image2image"].directory, name)
+    tokens, slots = find_placeholders(path.read_text()), 1
+    while slots < REFERENCE_IMAGE_SLOTS and f"<REFERENCE_IMAGE_{slots + 1}>" in tokens:
+        slots += 1
+    return slots
+
+
 class ImageTools(ToolSet):
     """Takes proposals for one answer. Its ``steps`` are {kind: "image", id, prompt, files: []}
-    with ``shape``, or for an edit ``source``, {url, name}. llm_chats.add_images fills ``files``.
+    with ``shape``, or for an edit ``source``, {url, name}, and perhaps ``others``, a list of the
+    same. llm_chats.add_images fills ``files``.
     It never asks for permission: a proposal uses nothing, and the user presses a button for more.
     """
 
@@ -114,8 +159,11 @@ class ImageTools(ToolSet):
         self._pictures = {key: found for key, found in pictures.items() if llm_chats.stored_file(found[1])}
         self._gone = pictures.keys() - self._pictures.keys()
         self._generates = generate_workflow() is not None
-        self._edits = bool(self._pictures) and edit_workflow() is not None
-        self.definitions = [*([GENERATE] if self._generates else []), *([EDIT] if self._edits else [])]
+        # No talk of several pictures while the chat has one.
+        self._slots = min(edit_slots(), len(self._pictures)) if self._pictures else 0
+        self._edits = self._slots > 0
+        self.definitions = [*([GENERATE] if self._generates else []),
+                            *([_edit_definition(self._slots)] if self._edits else [])]
 
     def __bool__(self):
         return bool(self.definitions)
@@ -137,10 +185,47 @@ class ImageTools(ToolSet):
             ABOUT, *([GENERATE_GUIDE] if self._generates else []),
             *([f"{EDIT_GUIDE} The pictures in this chat, oldest first: {self._names()}. If the user "
                "doesn't say which, they mean the newest."] if self._edits else []),
+            *([SEVERAL_GUIDE.format(slots=self._slots)] if self._slots > 1 else []),
             *self._cannot_edit()])
 
     def card(self, _name, _arguments):
         return None
+
+    def _find(self, wanted):
+        """({url, name} of the picture called ``wanted``, None), or (None, what is wrong)."""
+        key = wanted.strip().lower() if isinstance(wanted, str) else None
+        if key in self._pictures:
+            name, item = self._pictures[key]
+            return {"url": item["url"], "name": name}, None
+        what = (f"the file of {wanted.strip()} is no longer there" if key in self._gone
+                else "there is no such picture" + (f" as {wanted.strip()}" if key else ""))
+        return None, f"Error: {what}. These can be edited: {self._names()}"
+
+    def _sources(self, arguments, prompt):
+        """(the step's fields for the pictures of an edit, None), or (None, what is wrong)."""
+        others = arguments.get("others") or []
+        if not isinstance(others, list):
+            others = [others]
+        if len(others) >= self._slots and others:
+            return None, f"Error: an edit can use {self._slots} picture(s) at most, with the one to change"
+        found = []
+        for wanted in [arguments.get("image"), *others]:
+            picture, wrong = self._find(wanted)
+            if wrong:
+                return None, wrong
+            if picture in found:
+                return None, f"Error: {picture['name']} is given twice. Name each picture once"
+            found.append(picture)
+        tagged = {int(n) for n in TAG_RE.findall(prompt)}
+        if not others:
+            if tagged - {1}:
+                return None, "Error: the prompt mentions pictures that aren't in `others`. Name them there"
+            return {"source": found[0]}, None
+        # Without <image1> it is still clear which picture is changed.
+        if tagged | {1} != set(range(1, len(found) + 1)):
+            tags = ", ".join(f"<image{n}> for {p['name']}" for n, p in enumerate(found, 1))
+            return None, f"Error: the prompt must mention each picture by its tag, and no others: {tags}"
+        return {"source": found[0], "others": found[1:]}, None
 
     def call(self, name, arguments):
         prompt = arguments.get("prompt")
@@ -154,13 +239,10 @@ class ImageTools(ToolSet):
             return "Error: no more pictures can be proposed in this answer"
         step = {"kind": "image", "id": uuid.uuid4().hex, "prompt": prompt, "files": []}
         if name == "edit_image":
-            wanted = arguments.get("image")
-            found = self._pictures.get(wanted.strip().lower()) if isinstance(wanted, str) else None
-            if isinstance(wanted, str) and wanted.strip().lower() in self._gone:
-                return f"Error: the file of {wanted.strip()} is no longer there. These can be edited: {self._names()}"
-            if found is None:
-                return f"Error: there is no such picture. These can be edited: {self._names()}"
-            step["source"] = {"url": found[1]["url"], "name": found[0]}
+            sources, wrong = self._sources(arguments, prompt)
+            if wrong:
+                return wrong
+            step.update(sources)
         else:
             shape = arguments.get("shape")
             step["shape"] = shape if isinstance(shape, str) and shape in SHAPES else "square"
@@ -170,7 +252,7 @@ class ImageTools(ToolSet):
                 "what you propose. Don't repeat the prompt, and don't say that the picture is ready.")
 
 
-def _edit_source(url):
+def _edit_source(url, max_side=MAX_EDIT_SIDE):
     """(path, temporary) of the picture to edit: itself, or a smaller copy if it is too big."""
     from PIL import Image, ImageOps
     try:
@@ -179,10 +261,10 @@ def _edit_source(url):
         raise ApiError("The picture to edit is no longer there", 404) from e
     try:
         with Image.open(path) as image:
-            if max(image.size) <= MAX_EDIT_SIDE:
+            if max(image.size) <= max_side:
                 return path, False
             small = ImageOps.exif_transpose(image)
-            small.thumbnail((MAX_EDIT_SIDE, MAX_EDIT_SIDE))
+            small.thumbnail((max_side, max_side))
             if small.mode not in ("RGB", "RGBA"):
                 small = small.convert("RGBA" if "transparency" in image.info else "RGB")
             config.INPAINT_INPUTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -191,6 +273,30 @@ def _edit_source(url):
             return out, True
     except (OSError, ValueError, Image.DecompressionBombError) as e:
         raise ApiError("The picture to edit could not be read") from e
+
+
+def _edit_fields(step):
+    """The GenerationRequest fields for the pictures of an edit."""
+    others = step.get("others") or []
+    if len(others) >= edit_slots():
+        raise ApiError("The edit workflow can't take that many pictures any more")
+    paths, temporary = [], []
+    try:
+        for i, picture in enumerate([step["source"], *others]):
+            try:
+                path, made = _edit_source(picture["url"], MAX_OTHER_SIDE if i else MAX_EDIT_SIDE)
+            except ApiError as e:
+                raise ApiError(f"{e} ({picture['name']})", e.status) from e
+            paths.append(path)
+            if made:
+                temporary.append(path)
+    except ApiError:
+        for path in temporary:
+            path.unlink(missing_ok=True)
+        raise
+    return {"input_image": paths[0], "temporary_files": tuple(temporary), "denoise": EDIT_DENOISE,
+            # Slot 1 is the picture to change, which goes in as <INPUT_IMAGE>.
+            "references": ReferenceSet(images=(None, *paths[1:]))}
 
 
 def request_for(step, prompt, server_address, server_os):
@@ -209,8 +315,7 @@ def request_for(step, prompt, server_address, server_os):
     if workflow is None:
         raise ApiError(f"No {config.WORKFLOW_KINDS[kind].label} workflows available")
     if "source" in step:
-        path, temporary = _edit_source(step["source"]["url"])
-        fields = {"input_image": path, "cleanup_input_image": temporary, "denoise": EDIT_DENOISE}
+        fields = _edit_fields(step)
     else:
         fields = dict(zip(("width", "height"), SHAPES.get(step.get("shape"), SHAPES["square"]),
                           strict=True))

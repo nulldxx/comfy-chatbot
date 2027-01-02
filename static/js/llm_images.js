@@ -21,17 +21,27 @@ function element(tag, className, text = '') {
   return el;
 }
 
+// The pictures an edit is made from. Several have the tags that the prompt calls them by.
+function sourcesRow(sources) {
+  const row = element('div', 'llm-picture-sources');
+  sources.forEach((source, i) => {
+    const box = element('div', 'llm-picture-source');
+    box.appendChild(mediaBox({ kind: 'image', ...source }));
+    if (sources.length > 1) box.appendChild(element('div', 'llm-picture-tag', `<image${i + 1}>`));
+    row.appendChild(box);
+  });
+  return row;
+}
+
 // `step` is an answer's step of kind "image". Its text is the model's, so never HTML.
 export function proposalCard(step) {
+  const others = step.others || [];
   const card = { id: step.id, files: [], stream: null, jobId: null, watches: 0 };
   card.el = element('div', 'llm-picture');
   card.el.appendChild(element('div', 'llm-picture-title',
-    step.source ? `🎨 Edit of ${step.source.name}` : '🎨 New picture'));
-  if (step.source) {
-    const source = mediaBox({ kind: 'image', ...step.source });
-    source.className += ' llm-picture-source';
-    card.el.appendChild(source);
-  }
+    !step.source ? '🎨 New picture'
+      : `🎨 Edit of ${step.source.name}${others.length ? ` with ${others.map(o => o.name).join(', ')}` : ''}`));
+  if (step.source) card.el.appendChild(sourcesRow([step.source, ...others]));
   card.prompt = element('textarea', 'llm-picture-prompt');
   card.prompt.value = step.prompt;
   card.prompt.rows = 4;

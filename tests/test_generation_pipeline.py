@@ -91,6 +91,41 @@ class UploadInputsTests(unittest.TestCase):
                              self.server, _Sent())
         self.assertFalse(src.exists())
 
+    def test_temporary_files_are_deleted_after_all_uploads_and_on_failure(self):
+        src, ref = self._file("src.png"), self._file("ref.png")
+        request = _request(input_image=src, references=gp.ReferenceSet(images=(None, ref)),
+                           temporary_files=(src, ref))
+        mapping = {}
+        gp.upload_inputs(request, "<REFERENCE_IMAGE_2>", mapping, self.server, _Sent())
+        self.assertEqual(mapping["REFERENCE_IMAGE_2"], "up_ref.png")
+        self.assertFalse(src.exists() or ref.exists())
+        self._file("src.png"), self._file("ref.png")
+        self.server.upload_media.side_effect = OSError("down")
+        with self.assertRaises(OSError):
+            gp.upload_inputs(request, "<REFERENCE_IMAGE_2>", {}, self.server, _Sent())
+        self.assertFalse(src.exists() or ref.exists())
+
+    def test_an_edit_template_takes_one_or_several_pictures(self):
+        nodes = {"1": {"class_type": "LoadImage", "inputs": {"image": "<INPUT_IMAGE>"}},
+                 "9": {"class_type": "TextEncodeQwenImage21", "inputs": {
+                     "prompt": "<PROMPT>", **{f"images.image_{n}": [str(n), 0] for n in (1, 2, 3, 4)}}}}
+        for n in (2, 3, 4):
+            nodes[str(n)] = {"class_type": "LoadImage", "inputs": {"image": f"<REFERENCE_IMAGE_{n}>"}}
+        template = json.dumps(nodes)
+        for count in (1, 2, 4):
+            paths = [self._file(f"{n}.png") for n in range(1, count + 1)]
+            request = replace(_request(input_image=paths[0],
+                                       references=gp.ReferenceSet(images=(None, *paths[1:]))),
+                              prompt="Put <image2> in <image1>")
+            mapping = gp.build_mapping(request, template, _Sent())
+            plan = gp.upload_inputs(request, template, mapping, self.server, _Sent())
+            graph, _ = gp.edit_graph(template, mapping, plan, request, None, self.server, _Sent())
+            wanted = [str(n) for n in range(1, count + 1)]
+            self.assertEqual(sorted(graph), [*wanted, "9"])
+            self.assertEqual([graph[n]["inputs"]["image"] for n in wanted], [f"up_{n}.png" for n in wanted])
+            self.assertEqual(graph["9"]["inputs"], {"prompt": "Put <image2> in <image1>",
+                                                    **{f"images.image_{n}": [n, 0] for n in wanted}})
+
     def test_absent_last_frame_asks_for_the_guide_to_be_stripped(self):
         plan = gp.upload_inputs(_request(), "<INPUT_LAST_FRAME>", {}, self.server, _Sent())
         self.assertTrue(plan.strip_guide)

@@ -52,19 +52,26 @@ def main():
         mapping.update({"INPUT_VIDEO": "in.mp4", "UPSCALE_MODEL": "Rhea (detail, slow)",
                         "UPSCALE_SHORT_SIDE": 1080, "UPSCALE_QUALITY": 26, "UPSCALE_MIN_FPS": 24.0,
                         "UPSCALE_FORMAT": "WebM (AV1)", "UPSCALE_CONTAINER": "webm"})
-    filled = w.fill_lora_sentinels(w.apply_placeholders(text, mapping))
-    try:
-        wf = json.loads(filled)
-    except json.JSONDecodeError as e:
-        sys.exit(f"FAIL  does not parse after filling: {e}")
-    w.strip_lora_nodes(wf)
+    # The app strips the loaders of these when they are unused: check with and without them.
+    optional = [t[1:-1] for t in tokens if t.startswith("<REFERENCE_") and t != "<REFERENCE_IMAGE_1>"]
+    for used in ([True, False] if optional else [False]):
+        refs = {t: "ref.png" if used else w.reference_sentinel(t) for t in optional}
+        filled = w.fill_lora_sentinels(w.apply_placeholders(text, {**mapping, **refs}))
+        try:
+            wf = json.loads(filled)
+        except json.JSONDecodeError as e:
+            sys.exit(f"FAIL  does not parse after filling: {e}")
+        w.strip_lora_nodes(wf)
+        if optional:
+            wf, removed = w.strip_reference_nodes(wf, set() if used else set(refs.values()))
+            print(f"info  optional references {'filled' if used else 'unused'}: {len(removed)} node(s) stripped")
 
-    left = w.find_placeholders(json.dumps(wf))
-    if left:
-        problems.append(f"unfilled placeholders (needs a real value or stripping): {left}")
-    for nid, key, target in links(wf):
-        if target not in wf:
-            problems.append(f"dangling link {nid}.{key} -> {target}")
+        left = w.find_placeholders(json.dumps(wf))
+        if left:
+            problems.append(f"unfilled placeholders (needs a real value or stripping): {left}")
+        for nid, key, target in links(wf):
+            if target not in wf:
+                problems.append(f"dangling link {nid}.{key} -> {target}")
 
     loras = [k for k, v in wf.items() if "Lora" in v.get("class_type", "")]
     print(f"info  LoRA nodes after strip (1 slot filled): {loras}")

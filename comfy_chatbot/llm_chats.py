@@ -231,6 +231,8 @@ def _picture_notes(message):
     notes = []
     for step in _proposals(message):
         what = f"an edit of {step['source']['name']}" if "source" in step else "a picture"
+        if step.get("others"):
+            what += f" with {', '.join(item['name'] for item in step['others'])}"
         made = ", ".join(item["name"] for item in step["files"])
         fate = f"The user had it made: {made}." if made else "The user has not had it made."
         notes.append(f"[You proposed {what}. {fate} The prompt: {step['prompt']}]")

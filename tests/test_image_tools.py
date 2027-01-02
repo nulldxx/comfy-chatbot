@@ -90,6 +90,22 @@ class _Images(_Fixture):
         return self.doc(name)["messages"][1]["steps"]
 
 
+SLOTS = json.dumps([f"<REFERENCE_IMAGE_{n}>" for n in (2, 3, 4)])
+DOG, HAT = ({**PIC, "url": f"/references-file/{n}.png", "name": f"{n}.png"} for n in ("dog", "hat"))
+PAIR = {"source": {"url": PIC["url"], "name": "cat.png"}, "others": [{"url": DOG["url"], "name": "dog.png"}]}
+
+
+class _Several(_Images):
+    """The edit template takes 4 pictures."""
+
+    def setUp(self):
+        super().setUp()
+        self.template = self.dir / "workflows" / "image2image" / "qwen.json"
+        self.template.write_text(SLOTS)
+        for name in ("dog", "hat"):
+            Image.new("RGB", (8, 8)).save(self.refs / f"{name}.png")
+
+
 class ProposalTests(_Images):
     def tools_for(self, *attachments):
         return image_tools.ImageTools([{"role": "user", "content": "", "attachments": list(attachments)}],
@@ -162,6 +178,95 @@ class ProposalTests(_Images):
                              (config.WORKFLOW_KINDS["generation"].default, "qwen"))
 
 
+class SeveralPicturesTests(_Several):
+    def tools(self, *pictures):
+        return image_tools.ImageTools([{"role": "user", "content": "", "attachments": list(pictures)}],
+                                      threading.Event(), print)
+
+    def propose(self, tools, others, prompt="Put the dog from <image2> beside the cat in <image1>"):
+        return tools.run("edit_image", json.dumps({"image": "cat.png", "others": others, "prompt": prompt}))
+
+    def offered(self, tools):
+        return tools.definitions[-1]["function"]["parameters"]["properties"].get("others")
+
+    def test_offered_only_with_slots_and_pictures(self):
+        tools = self.tools(PIC, DOG, HAT)
+        self.assertEqual(self.offered(tools)["maxItems"], 2)
+        self.assertIn("up to 3 pictures", tools.instructions)
+        alone = self.tools(PIC)
+        self.template.write_text('"<REFERENCE_IMAGE_3>"')        # slot 2 is missing
+        for tools in (alone, self.tools(PIC, DOG)):
+            self.assertIsNone(self.offered(tools))
+            self.assertNotIn("<image1>", tools.instructions)
+            self.assertIn("Error: an edit can use 1", self.propose(tools, ["dog.png"]))
+
+    def test_the_step_keeps_their_order(self):
+        tools = self.tools(DOG, PIC)
+        self.assertIn("not made yet", self.propose(tools, [" DOG.png"]))
+        self.assertIn("not made yet", self.propose(tools, "dog.png", "Put the dog from <image2> beside the cat"))
+        for step in tools.steps:
+            self.assertEqual({k: step[k] for k in PAIR}, PAIR)
+        self.assertIn("not made yet", self.propose(tools, [], "Make it blue"))
+        self.assertNotIn("others", tools.steps[-1])
+
+    def test_refusals(self):
+        gone = {**PIC, "url": "/references-file/gone.png", "name": "old.png"}
+        tools = self.tools(PIC, DOG, gone)
+        for others, prompt, why in (
+                (["bird.png"], "<image1> <image2>", "no such picture as bird.png"),
+                ([3], "<image1> <image2>", "no such picture"),
+                (["old.png"], "<image1> <image2>", "old.png is no longer there"),
+                (["cat.png"], "<image1> <image2>", "given twice"),
+                (["dog.png"], "Add the dog to <image1>", "<image2> for dog.png"),
+                (["dog.png"], "<image1> <image2> <image3>", "no others"),
+                (["dog.png", "hat.png"], "<image1> <image2> <image3>", "2 picture(s) at most"),
+                ([], "Add the dog from <image2>", "aren't in `others`")):
+            result = self.propose(tools, others, prompt)
+            self.assertTrue(result.startswith("Error"), result)
+            self.assertIn(why, result)
+        self.assertFalse([s for s in tools.steps if s["kind"] == "image"])
+
+    def request(self):
+        return image_tools.request_for({**STEP, **PAIR}, "x", "box:1", "unix")
+
+    def copies(self):
+        return list((self.dir / ".inpaint-inputs").glob("*"))
+
+    def test_the_request(self):
+        request = self.request()
+        self.assertEqual(request.input_image, self.refs / "a.png")
+        self.assertEqual(request.references.images[:3], (None, self.refs / "dog.png", None))
+        self.assertEqual(request.temporary_files, ())
+
+    def test_large_ones_are_shrunk_and_the_copies_listed(self):
+        for name in ("a", "dog"):
+            Image.new("RGB", (4096, 2048)).save(self.refs / f"{name}.png")
+        request = self.request()
+        sizes = []
+        for path in (request.input_image, request.references.images[1]):
+            with Image.open(path) as image:
+                sizes.append(image.size)
+        self.assertEqual(sizes, [(2048, 1024), (1024, 512)])
+        self.assertEqual(set(request.temporary_files), set(self.copies()))
+
+    def test_one_that_is_gone_leaves_no_copies(self):
+        Image.new("RGB", (4096, 2048)).save(self.refs / "a.png")
+        (self.refs / "dog.png").unlink()
+        with self.assertRaisesRegex(image_tools.ApiError, "no longer there .dog.png") as caught:
+            self.request()
+        self.assertEqual((caught.exception.status, self.copies()), (404, []))
+
+    def test_a_template_that_lost_its_slots(self):
+        self.template.write_text("{}")
+        with self.assertRaisesRegex(image_tools.ApiError, "that many"):
+            self.request()
+
+    def test_the_model_is_told_of_them(self):
+        self.chat({**STEP, **PAIR}, attachments=[PIC, DOG])
+        self.ask(CHAT, text="bluer")
+        self.assertIn("[You proposed an edit of cat.png with dog.png. The user", str(self.asked[0][1][-1]["content"]))
+
+
 class RequestTests(_Images):
     def test_a_new_picture(self):
         request = image_tools.request_for(STEP, "a dog <lora:mine:0.5>", "box:1", "windows")
@@ -178,8 +283,8 @@ class RequestTests(_Images):
 
     def test_an_edit(self):
         request = self.edit()
-        self.assertEqual((request.input_image, request.cleanup_input_image, request.loras, request.width),
-                         (self.refs / "a.png", False, [], None))
+        self.assertEqual((request.input_image, request.temporary_files, request.loras, request.width),
+                         (self.refs / "a.png", (), [], None))
         self.assertEqual(request.workflow_dir, self.dir / "workflows" / "image2image")
 
     def test_a_large_photo_is_turned_and_shrunk_into_a_copy(self):
@@ -187,7 +292,7 @@ class RequestTests(_Images):
         exif[0x0112] = 6                            # the camera was held sideways
         Image.new("RGB", (4096, 2048)).save(self.refs / "big.jpg", exif=exif)
         request = self.edit("/references-file/big.jpg")
-        self.assertTrue(request.cleanup_input_image)
+        self.assertEqual(request.temporary_files, (request.input_image,))
         self.assertEqual(request.input_image.parent, self.dir / ".inpaint-inputs")
         with Image.open(request.input_image) as small:
             self.assertEqual(small.size, (1024, 2048))

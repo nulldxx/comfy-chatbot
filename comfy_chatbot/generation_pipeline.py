@@ -136,6 +136,7 @@ class GenerationRequest:
     # Input and output files
     input_image: Path | None = None
     cleanup_input_image: bool = False       # delete input_image once uploaded
+    temporary_files: tuple = ()             # inputs to delete once all are uploaded
     input_mask: Path | None = None          # always deleted once uploaded
     input_last_frame: Path | None = None
     preserve_mtime_from: str | None = None  # gallery file whose mtime the output takes
@@ -324,6 +325,17 @@ def _upload_reference_video(slot, vpath, apath, template, mapping, fill, plan):
 
 def upload_inputs(request, template, mapping, server, send):
     """Upload the run's files, add their names to ``mapping`` and return an UploadPlan."""
+    try:
+        return _upload_all(request, template, mapping, server, send)
+    finally:
+        for path in request.temporary_files:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _upload_all(request, template, mapping, server, send):
     plan = UploadPlan()
     if request.input_image is not None:
         # A drawn-hint composite is a single-use temp file; normal gallery source

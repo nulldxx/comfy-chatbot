@@ -28,6 +28,7 @@ one model don't fit another.
 
 - `image_tools.py` has the tools `generate_image` and `edit_image` (only if the chat has a picture).
   Each adds a step `{kind: "image", id, prompt, shape | source, files: []}` to the answer.
+  An edit can use several pictures: `ADR/llm-multi-image-edits.md`.
 - `POST /api/llm-chats/<name>/images` `{id, prompt}` looks the proposal up in the saved chat and starts
   an ordinary image job (`start_llm_image`). Progress, cancelling, `/jobs`, seeds and the GPU handover
   come with that. The handover waits for an answer that is being written.
@@ -59,7 +60,7 @@ told why. With neither a card nor a ⚠️, the model made no call, even if it s
 - Models are swapped for each picture after an answer, and each answer after a picture.
 - The model can't see a picture in the answer that proposes it, so it can't check its own work.
 - A second open page shows a new picture only after a reload.
-- One picture per edit, and no choice of workflow, size or LoRA in the chat.
+- No choice of workflow, size or LoRA in the chat.
 - Proposals older than the chat's context are forgotten, like its messages.
 
 ## Testing

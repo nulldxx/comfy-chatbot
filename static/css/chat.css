@@ -2115,7 +2115,8 @@ body.llm-chat .image-only { display: none; }
 .llm-permission-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 :is(.llm-permission, .llm-picture) .sel-btn { flex: none; width: auto; }
 .llm-permission-error:not(:empty) { margin-top: 8px; color: var(--danger); }
-.llm-picture-source { margin-top: 8px; }
+.llm-picture-sources { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.llm-picture-tag { font-size: 0.8rem; color: var(--g-400); }
 .llm-picture-source img { max-width: 120px; max-height: 120px; }
 .llm-picture-prompt {
   display: block; width: 100%; margin-top: 8px; padding: 8px; resize: vertical;

@@ -828,6 +828,9 @@ The model proposes a picture or an edit with a prompt it wrote, and the user's c
 - The workflows and LoRAs are `LLM_IMAGE_WORKFLOW`, `LLM_IMAGE_LORAS` and `LLM_EDIT_WORKFLOW`.
 - `GENERATE_GUIDE` and `EDIT_GUIDE` come from the image models' own prompt guides. After changing
   them, try them on the real models.
+- An edit can use several pictures, as many as its template has `<REFERENCE_IMAGE_2>` and on
+  (`edit_slots`). The step's `others` must keep their order, as the prompt calls them `<image2>` and on.
+  See `ADR/llm-multi-image-edits.md`.
 - A proposal is a step of kind `image` in the answer, and its `files` are gallery files that go with
   the chat. Only `add_images` writes them, and the names it gives never change.
 - `_wait_for_images` must come before `llm_session`, and the history be read after it.

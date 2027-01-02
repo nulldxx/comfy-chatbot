@@ -59,7 +59,7 @@ All settings are environment variables in `docker-compose.yml`:
 | `TZ` | `UTC` | Time zone, such as `Europe/London`. LLM chats are told today's date |
 | `LLM_IMAGE_WORKFLOW` | *(empty)* | Workflow for new pictures proposed in LLM chats, perhaps with an `@model` (blank = `COMFY_WORKFLOW`) |
 | `LLM_IMAGE_LORAS` | *(empty)* | LoRA tags added to the prompt of each of those, such as `<lora:name:0.8>` |
-| `LLM_EDIT_WORKFLOW` | *(empty)* | Workflow for edits proposed in LLM chats (blank = `COMFY_IMAGE2IMAGE_WORKFLOW`) |
+| `LLM_EDIT_WORKFLOW` | *(empty)* | Workflow for edits proposed in LLM chats (blank = `COMFY_IMAGE2IMAGE_WORKFLOW`). If it has `<REFERENCE_IMAGE_2>`, `<REFERENCE_IMAGE_3>`… beside `<INPUT_IMAGE>`, an edit can use that many pictures |
 | `IDLE_TIMEOUT_SECONDS` | `7200` | Log everyone off and close the volumes after this long with no activity and no running job. `0` disables |
 
 ### loras.json
