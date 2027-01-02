@@ -161,6 +161,30 @@ def _proposals(message):
     return [step for step in message.get("steps") or [] if step.get("kind") == "image"]
 
 
+# What a model is told when it proposes a picture, then and in later turns.
+PROPOSED = ("The picture is not made yet. Your prompt is shown to the user under your answer, with "
+            "a button that makes the picture. Now finish your answer with a sentence or two about "
+            "what you propose. Don't repeat the prompt, and don't say that the picture is ready.")
+
+
+def _proposal_calls(message):
+    """The tool calls that made the proposals of an answer, and their results, as they go before it.
+    Without them the model sees only answers that say there is a button, and learns to write those
+    and make no call."""
+    calls, results = [], []
+    for step in _proposals(message):
+        if "source" in step:
+            name, arguments = "edit_image", {"image": step["source"]["name"], "prompt": step["prompt"]}
+            if step.get("others"):
+                arguments["others"] = [item["name"] for item in step["others"]]
+        else:
+            name, arguments = "generate_image", {"prompt": step["prompt"], "shape": step.get("shape", "square")}
+        calls.append({"id": step["id"], "type": "function",
+                      "function": {"name": name, "arguments": json.dumps(arguments)}})
+        results.append({"role": "tool", "tool_call_id": step["id"], "content": PROPOSED})
+    return [{"role": "assistant", "content": "", "tool_calls": calls}, *results] if calls else []
+
+
 def _found_files(message):
     """The pictures from the web that an answer showed (web_tools.WebTools)."""
     return [item for step in message.get("steps") or [] if step.get("kind") == "pictures"
@@ -255,13 +279,14 @@ def _memory_instructions(memories):
               "details out of web searches unless the question needs them.")
 
 
-def basalt_messages(system, messages, earlier_media=True, memories=(), instructions=()):
+def basalt_messages(system, messages, earlier_media=True, memories=(), instructions=(), calls=False):
     """OpenAI-style messages for the stored ``messages``, which end with the new question.
 
     Pictures and videos travel inline, and data files as text (_data_text). Pictures made from a
     proposal or found on the web go with the message after it, as an answer can't carry any. The newest pictures
     and videos are kept while they fit MAX_MEDIA_BYTES; the rest, and those of earlier turns if
     ``earlier_media`` is false, become a short note.
+    With ``calls``, for a request that offers tools, answers have the calls that proposed pictures.
     The system prompt is ``system``, the chat's own, then today's date,
     ``memories``, what is known about the user, and ``instructions``, how to use the tools.
     """
@@ -287,6 +312,8 @@ def basalt_messages(system, messages, earlier_media=True, memories=(), instructi
         text = "\n".join([*_picture_notes(before), *notes, *([message["content"]] if message["content"] else [])])
         out.append({"role": message["role"],
                     "content": basalt.media_content(text, media) if media else text})
+        if calls:
+            out += reversed(_proposal_calls(message))
     out.append({"role": "system", "content": "\n\n".join(filter(None, [
         system, _date(), memories and _memory_instructions(memories), *instructions]))})
     return out[::-1]

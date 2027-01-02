@@ -90,6 +90,19 @@ class ToolSetsTests(unittest.TestCase):
         tools.check_answer("I ran a_one(x=1)")
         self.assertEqual(tools.steps, [{"kind": "a"}])
 
+    def test_an_answer_that_lacks_its_call(self):
+        tools = self.sets()
+        self.b.claims = lambda text: "did b" in text
+        self.assertIsNone(tools.missed("Fine", "Should I use a_one(x)?"))
+        self.assertIn("relied on a_one,", tools.missed("Fine", "<function=a_one>"))
+        self.assertIn("relied on b_one,", tools.missed("I did b"))
+        tools.check_answer("I did b")
+        self.assertEqual([(s["kind"], s["tool"]) for s in tools.steps], [("failed", "b_one")])
+        tools = self.sets()
+        self.b.claims = lambda _text: True
+        tools.run("b_one", '{"bad": 1}')            # it was called, and the user sees why it failed
+        self.assertIsNone(tools.missed("I did b"))
+
     def test_cancelling_does(self):
         tools = self.sets()
         self.a.cancel_event.set()

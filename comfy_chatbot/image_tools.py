@@ -31,6 +31,9 @@ MAX_EDIT_SIDE = 2048
 MAX_OTHER_SIDE = 1024
 # How a prompt names the pictures of an edit that has several.
 TAG_RE = re.compile(r"<image(\d+)>")
+# An answer that says there is a proposal, which needs a call. Seen from qwen4, in English.
+CLAIM_RE = re.compile(r"\b(?:press|click|tap|hit|use)\b[^.\n]{0,30}\bbutton\b"
+                      r"|\bI(?:['\u2019]ve| have)(?: just| now)? proposed\b", re.IGNORECASE)
 # Only for an edit template that has <DENOISE>, as the chat's ✨ button has it. Qwen's hasn't.
 EDIT_DENOISE = 0.30
 
@@ -191,6 +194,9 @@ class ImageTools(ToolSet):
     def card(self, _name, _arguments):
         return None
 
+    def claims(self, text):
+        return not self.steps and CLAIM_RE.search(text) is not None
+
     def _find(self, wanted):
         """({url, name} of the picture called ``wanted``, None), or (None, what is wrong)."""
         key = wanted.strip().lower() if isinstance(wanted, str) else None
@@ -247,9 +253,7 @@ class ImageTools(ToolSet):
             shape = arguments.get("shape")
             step["shape"] = shape if isinstance(shape, str) and shape in SHAPES else "square"
         self.steps.append(step)
-        return ("The picture is not made yet. Your prompt is shown to the user under your answer, with "
-                "a button that makes the picture. Now finish your answer with a sentence or two about "
-                "what you propose. Don't repeat the prompt, and don't say that the picture is ready.")
+        return llm_chats.PROPOSED
 
 
 def _edit_source(url, max_side=MAX_EDIT_SIDE):

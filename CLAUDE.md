@@ -833,6 +833,8 @@ The model proposes a picture or an edit with a prompt it wrote, and the user's c
   See `ADR/llm-multi-image-edits.md`.
 - A proposal is a step of kind `image` in the answer, and its `files` are gallery files that go with
   the chat. Only `add_images` writes them, and the names it gives never change.
+- Past proposals go back to the model as tool calls (`_proposal_calls`), or it learns to claim a proposal
+  without making one. See `ADR/llm-proposals-without-a-call.md`.
 - `_wait_for_images` must come before `llm_session`, and the history be read after it.
 
 ### Web search in LLM chats (`web_tools.py`)

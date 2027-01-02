@@ -83,6 +83,10 @@ class ToolSet:
             self.failures.append(failed_step(name, result.removeprefix("Error: "), arguments))
         return result
 
+    def claims(self, _text):
+        """Whether an answer says that a tool of this set was used, when none was called."""
+        return False
+
     def discard(self):
         """The answer wasn't saved: delete whatever the calls stored."""
 
@@ -130,12 +134,36 @@ class ToolSets:
         """Record that the answer was written without any tools, as the model refused them."""
         self._failures.append({"kind": "no_tools", "error": error})
 
+    def _written(self, text, loosely=True):
+        """The tools whose calls are written out in ``text`` and were never made. Only what looks
+        like a call counts, as an answer may well mention a tool."""
+        return [name for name in sorted(self._owners.keys() - self._tried)
+                if re.search(rf'"name"\s*:\s*"{name}"|<function={name}\b'
+                             + (rf"|\b{name}\s*[({{]" if loosely else ""), text)]
+
+    def _claimed(self, text):
+        """The sets that ``text`` says were used, though none of their tools was called."""
+        return [gate.tools for gate in self.gates
+                if self._tried.isdisjoint(gate.tools.names()) and gate.tools.claims(text)]
+
+    def missed(self, text, thoughts=""):
+        """What to tell the model if its answer lacks a call that it seems to think it made, or None."""
+        names = [*self._written(text), *self._written(thoughts, loosely=False),
+                 *(name for tools in self._claimed(text) for name in tools.names())]
+        if not names:
+            return None
+        return (f"[Your first try at this answer was discarded: it relied on {' or '.join(dict.fromkeys(names))}, "
+                "but you made no tool call, so nothing happened. If you meant to, make the call now. "
+                "Otherwise answer without saying that you did.]")
+
     def check_answer(self, text):
-        """Record the calls that the model wrote out in its answer instead of making them. Only
-        what looks like a call counts, as an answer may well mention a tool."""
-        for name in self._owners.keys() - self._tried:
-            if re.search(rf'"name"\s*:\s*"{name}"|<function={name}\b|\b{name}\s*[({{]', text):
-                self.failed(name, "the model wrote the call in its answer instead of making it")
+        """Record the calls that the final answer lacks: see ``missed``."""
+        written = self._written(text)
+        for name in written:
+            self.failed(name, "the model wrote the call in its answer instead of making it")
+        for tools in self._claimed(text):
+            if not set(written) & set(tools.names()):
+                self.failed(tools.names()[-1], "the model said it had done this, but never made the call")
 
     def discard(self):
         for gate in self.gates:

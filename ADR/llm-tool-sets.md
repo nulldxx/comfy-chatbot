@@ -25,7 +25,7 @@ to guess it.
   the model `sent`). Before, only the model was told, so a failed call looked like an answer that had
   ignored the question. They cover calls a tool refused, tools that broke or don't exist, calls cut off
   or past the round limit (`basalt.chat` tells `tools.failed`), and calls written out as text in the
-  answer (`check_answer`). A tool's result starting with "Error" is recorded unless the tool added a step
+  answer, or only claimed there (`check_answer`, after `missed` has had the model try once more). A tool's result starting with "Error" is recorded unless the tool added a step
   of its own. A no from the user isn't a failure. `no_tools` marks an answer that was asked for again
   without tools because Basalt refused them. Only a tool's name is logged.
 - **`WebTools` takes readable addresses only from `search` and `page` steps.** Another tool's step

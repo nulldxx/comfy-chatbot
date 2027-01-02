@@ -52,8 +52,10 @@ one model don't fit another.
 
 A failed `generate_image` or `edit_image` is listed under the answer as **⚠️ failed tool call**, with the
 reason and what the model sent (`ADR/llm-tool-sets.md`). The list is open unless the answer has a proposal
-anyway. If the chat's pictures can't be edited, because their files or the workflow are gone, the model is
-told why. With neither a card nor a ⚠️, the model made no call, even if it says it did.
+anyway. An answer that says there is a proposal, but never called a tool, is asked for once more, and if
+that doesn't help it gets a ⚠️ too (`ADR/llm-proposals-without-a-call.md`). If the chat's pictures can't be edited, because their files or the workflow are gone, the model is
+told why. With neither a card nor a ⚠️, the model made no call, and didn't say so in words that
+`CLAIM_RE` knows.
 
 ## Limits
 

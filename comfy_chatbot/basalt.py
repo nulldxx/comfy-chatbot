@@ -280,13 +280,13 @@ def _ask(host, model, messages, cancel_event, on_progress, on_delta, options):
     finally:
         connection.close()
     ran_out = finish == "length" and used is not None and used < MIN_REPLY_TOKENS
-    message = {"role": "assistant", "content": "".join(parts).strip()}
+    message = {"role": "assistant", "content": "".join(parts).strip(),
+               "reasoning_content": "".join(thoughts)}
     if calls:
         made = [calls[index] for index in sorted(calls)]
         if finish == "length":                  # a call that was cut off may still look whole
             message["lost_calls"] = made
         else:
-            message["reasoning_content"] = "".join(thoughts)
             message["tool_calls"] = made
     return message, ran_out
 
@@ -366,6 +366,15 @@ def _place_pictures(messages, where):
     return out
 
 
+def _with_note(messages, note):
+    """``messages`` with ``note`` after the newest question. A message of its own would count as
+    a question in _drop_oldest."""
+    at = max(i for i, m in enumerate(messages) if m["role"] == "user")
+    content = messages[at]["content"]
+    content = ([*content, text_part(note)] if isinstance(content, list) else f"{content}\n\n{note}")
+    return [*messages[:at], {**messages[at], "content": content}, *messages[at + 1:]]
+
+
 def _ignore(*_args):
     pass
 
@@ -382,9 +391,10 @@ def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ign
     returns a call's result (llm_tools.ToolSets): text, or a list of text_part and media_part.
     If the model refuses pictures there, PICTURE_PLACES has what is tried next. What the model
     writes beside a call is not part of the reply. ``tools.failed(name, error, arguments)`` is told
-    of calls that were never run.
+    of calls that were never run. ``tools.missed(text, thoughts)`` returns a note if the answer lacks
+    a call that the model seems to think it made, and then it is asked once more.
     """
-    drop, rounds, places = 1, 0, list(PICTURE_PLACES)
+    drop, rounds, places, first = 1, 0, list(PICTURE_PLACES), None
     if tools:
         options["tools"] = tools.definitions
     while True:
@@ -406,6 +416,14 @@ def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ign
             if rounds == MAX_TOOL_ROUNDS:
                 options["tool_choice"] = "none"
             continue
+        if (tools and first is None and text and not ran_out and rounds < MAX_TOOL_ROUNDS
+                and not (message.get("tool_calls") or message.get("lost_calls"))):
+            note = tools.missed(text, message.get("reasoning_content", ""))
+            if note:
+                first = text
+                messages = _with_note(messages, note)
+                on_reset()
+                continue
         shorter = (_drop_oldest(messages, drop) or _drop_result(messages)) if ran_out else None
         if shorter is None:
             break
@@ -417,6 +435,9 @@ def chat(host, model, messages, cancel_event, on_progress=_ignore, on_delta=_ign
     unused = message.get("lost_calls") or message.get("tool_calls") or []
     why = ("the model ran out of room while writing the call" if message.get("lost_calls")
            else f"the limit of {MAX_TOOL_ROUNDS} rounds of tool calls was reached")
+    if not text and first:
+        text = first                            # better than nothing
+        on_delta(text)
     if not text:
         names = ", ".join(call["function"]["name"] for call in unused)
         raise BasaltError(f"{model} returned no text" + (

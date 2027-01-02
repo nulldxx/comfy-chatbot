@@ -718,7 +718,7 @@ def start_llm_chat_turn(name, question, system, settings, server_address):
                 return basalt.chat(
                     host, model,
                     llm_chats.basalt_messages(system, messages, earlier_media, memories or (),
-                                              tools.instructions if tools else ()),
+                                              tools.instructions if tools else (), calls=bool(tools)),
                     cancel_event, emit, reply.add, reply.reset, tools=tools)
 
             stopped = kept = False

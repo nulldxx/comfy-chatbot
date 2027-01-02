@@ -396,7 +396,7 @@ class NextTurnTests(_Images):
         self.make()
         self.proposes(("edit_image", {"image": "picture-1.png", "prompt": "Make it blue"}))
         self.ask(CHAT, text="bluer")
-        system, _, answer, question = self.asked[0][1]
+        system, _, _, _, _, answer, question = self.asked[0][1]
         self.assertEqual(answer["content"], "Here")
         self.assertEqual([part["type"] for part in question["content"]], ["image_url", "text"])
         self.assertEqual(question["content"][-1]["text"],
@@ -406,6 +406,30 @@ class NextTurnTests(_Images):
         self.assertIn("oldest first: cat.png, picture-1.png.", system["content"])
         self.assertEqual(self.doc(CHAT)["messages"][3]["steps"][0]["source"],
                          {"url": "/images/out1.png", "name": "picture-1.png"})
+
+    def test_its_past_proposals_are_sent_as_calls(self):
+        edit = {**STEP, "id": "p2", **PAIR}
+        del edit["shape"]
+        turns = [{"role": "user", "content": "draw"},
+                 {"role": "assistant", "content": "Here", "steps": [STEP, edit]},
+                 {"role": "user", "content": "bluer"}]
+        _, _, called, *results, answer, _ = llm_chats.basalt_messages("", turns, calls=True)
+        self.assertEqual([(c["id"], c["function"]["name"], json.loads(c["function"]["arguments"]))
+                          for c in called["tool_calls"]],
+                         [("p1", "generate_image", {"prompt": "a cat", "shape": "wide"}),
+                          ("p2", "edit_image", {"image": "cat.png", "prompt": "a cat", "others": ["dog.png"]})])
+        self.assertEqual([(r["role"], r["tool_call_id"]) for r in results], [("tool", "p1"), ("tool", "p2")])
+        self.assertEqual(answer, {"role": "assistant", "content": "Here"})
+        self.assertEqual(len(llm_chats.basalt_messages("", turns)), 4)
+
+    def test_answers_that_claim_a_proposal(self):
+        tools = image_tools.ImageTools([], threading.Event(), print)
+        for text, claims in (("The mug turns yellow. Press the button to generate it.", True),
+                             ("I've proposed a red mug.", True), ("I\u2019ve now proposed it.", True),
+                             ("His shirt has a button.", False), ("What colour should it be?", False)):
+            self.assertEqual(tools.claims(text), claims, text)
+        tools.run("generate_image", '{"prompt": "a mug"}')
+        self.assertFalse(tools.claims("Press the button to make it."))
 
     def test_a_model_that_cannot_see_is_asked_without_them(self):
         def answer(messages, _cancel, _on_delta):

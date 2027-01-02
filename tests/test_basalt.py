@@ -232,6 +232,7 @@ class _Tools:
     def __init__(self, run=None):
         self.ran, self.lost = [], []
         self._run = run or (lambda: f"result {len(self.ran)}")
+        self.checked = []
 
     def run(self, name, arguments):
         self.ran.append((name, arguments))
@@ -239,6 +240,10 @@ class _Tools:
 
     def failed(self, *call):
         self.lost.append(call)
+
+    def missed(self, text, thoughts=""):
+        self.checked.append((text, thoughts))
+        return "[call it]" if "button" in text else None
 
 
 class ToolTests(_Fixture):
@@ -301,6 +306,27 @@ class ToolTests(_Fixture):
         turns = [{"role": "user", "content": "1"}, {"role": "assistant", "content": "a"}, *self.ASK]
         self._chat(stream(*cut, delta("length", 3)), reply("ok"), tools=tools, messages=turns)
         self.assertEqual(tools.lost, [])
+
+    def test_an_answer_that_lacks_its_call_is_asked_for_once_more(self):
+        claim, tools, seen = reply("Press the button"), _Tools(), []
+        self.assertEqual(self._chat(claim, self.CALL, reply("Press the button"), tools=tools, seen=seen),
+                         "Press the button")
+        self.assertEqual(len(tools.ran), 1)
+        self.assertEqual(self.asked[1]["messages"], [{"role": "user", "content": "q\n\n[call it]"}])
+        self.assertEqual(seen[:2], ["Press the button", None])
+
+        self.asked.clear()                          # only once
+        self.assertEqual(self._chat(claim, claim), "Press the button")
+        self.assertEqual(len(self.asked), 2)
+
+        picture = [{"role": "user", "content": [basalt.text_part("q")]}]
+        self.assertEqual(self._chat(claim, reply(""), messages=picture), "Press the button")
+        self.assertEqual(self.asked[-1]["messages"][0]["content"],
+                         [basalt.text_part("q"), basalt.text_part("[call it]")])
+
+        tools = _Tools()
+        self._chat(stream(delta(reasoning_content="hm"), delta(content="Fine"), delta("stop", 9)), tools=tools)
+        self.assertEqual(tools.checked, [("Fine", "hm")])
 
     def test_a_full_context_loses_old_turns_then_old_results(self):
         full = error(400, "over the context")
